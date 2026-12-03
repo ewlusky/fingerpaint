@@ -29,7 +29,7 @@ void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
 
-/* the host simulator: the app's own checks (tests/*.txt "expect"), and what its "reboot" forgets */
+/* the host simulator: the app's own checks (the "expect" of the scripts in tests/), and what its "reboot" forgets */
 #define APP_HOST_EXPECT
 int app_expect(const char *what, int *got);
 #define APP_HOST_REBOOT

@@ -3,6 +3,7 @@ name = "FINGERPAINT"
 id_prefix = "FM-1_953"         # the package identity: dev builds FM-1_95300, releases FM-1_953XXYYZZ
 usb_manufacturer = "ewlusky"
 usb_product = "FINGERPAINT FM-1"
+usb_serial = true              # a serial number of its own: a computer takes it for a new device, not the firmware before it
 title = "FINGERPAINT"
 o2 = ["fpm_engine.c", "fpm_play.c"]   # the sound engine and the player: units of their own at -O2
 words = "words.tsv"

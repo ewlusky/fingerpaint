@@ -34,11 +34,17 @@ expect surf_n 4
 midi BLE-DEV D1 64
 wait 80
 expect vpress >70
+midi BLE-DEV E1 00 48
+wait 150
+expect vpitch >654
+expect vpitch <666
+shot finger.png
+# (a glide past the picture's edge: two octaves up; the dot stays at the edge)
 midi BLE-DEV E1 00 60
 wait 150
 expect vpitch >834
 expect vpitch <846
-shot finger.png
+shot far_glide.png
 midi BLE-DEV E1 00 40
 midi BLE-DEV B1 4A 64
 wait 150

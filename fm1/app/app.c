@@ -419,6 +419,7 @@ static void fa_link(uint32_t now)
             } else if (ev == BTDEV_LOST) {
                 app_say("PAD", "LOST");
                 fpp_post(PE_LINK_LOST, 0, 0);
+                fa_ui.surf_t = 0;
                 fa_hunt(now);
             }
         }
@@ -434,9 +435,14 @@ static void fa_link(uint32_t now)
     } else if (m == USBH_MSG_LOST) {
         app_say("USB PAD", "LOST");
     }
-    if (plat_usb_lost())                 /* a USB session ended: what its notes hold is let go */
+    if (plat_usb_lost()) {               /* a USB session ended: what its notes hold is let go */
         fpp_post(PE_LINK_LOST, 0, 0);
+        fa_ui.surf_t = 0;
+    }
 }
+
+#define FA_SURF_MS 60000u                /* a pad that came in by MIDI (through a computer) is named this long after it played */
+static int fa_surf(uint32_t now) { return fa_ui.surf_t && now - fa_ui.surf_t < FA_SURF_MS; }
 
 static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line */
 {
@@ -451,7 +457,7 @@ static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line
     } else if (FM1B_BLE_CENTRAL && btdev_busy()) {
         fa_ts(o, "LINKING ");
         fa_ts(o, btdev_name());
-    } else if (fa_ui.surf_t && now - fa_ui.surf_t < 5000u) {
+    } else if (fa_surf(now)) {
         fa_ts(o, "PAD: MIDI IN");
     } else if (fa_ui.hunt_until) {
         fa_ts(o, "LOOKING FOR ");
@@ -459,7 +465,7 @@ static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line
     } else if (fa_ui.usb_on) {
         fa_ts(o, "USB: LOOKING FOR A PAD");
     } else {
-        fa_ts(o, "NO PAD: PRESS GLO");
+        fa_ts(o, fa_ui.page == FA_PG_MAIN ? "NO PAD: PRESS GLO" : "NO PAD LINKED");
     }
 }
 
@@ -938,8 +944,8 @@ static void fa_pad_scene(void)
         fpp_note_pos(part, fp_st.v_note[i], fp_st.v_pitch[i], &u, &w);
         pr = pr < 0.0f ? 0.0f : pr > 1.0f ? 1.0f : pr;
         sl = sl < -1.0f ? -1.0f : sl > 1.0f ? 1.0f : sl;
-        x = (int32_t)(u * (float)cs);
-        y = FA_PAD - (int32_t)(w * (float)cs);
+        x = clamp((int32_t)(u * (float)cs), 2, FA_PAD - 3);         /* (a long glide: it stays at the picture's edge) */
+        y = clamp(FA_PAD - (int32_t)(w * (float)cs), 2, FA_PAD - 3);
         rad = clamp(3 + (int32_t)(pr * (float)(cs / 2 - 4)), 3, 28);
         fa_disc(x, y, rad, fa_col(part, fp_st.v_loop[i] ? 8u : amp > 0.3f ? 16u : 12u));
         cv_rect(x - 1, y - (int32_t)(sl * (float)rad) - 1, 3, 3, C_WHITE);   /* its slide: a spark up or down the dot */
@@ -1052,17 +1058,14 @@ static void fa_draw_knobs(uint32_t now, int all)
     cv_blit(0, 156);
 }
 
-/* the two lines at the foot: the knobs' page, the effects that are on, the loops' tempo and the keys' octave;
- * then the pad's link and the load */
+/* the two lines at the foot: the effects that are on or the knobs' page (a list page: what its controls do), the
+ * loops' tempo and the keys' octave; then the pad's link and the load */
 static void fa_draw_status(uint32_t now, int all)
 {
     int sel = fp_sel & 3, i, nfx = 0, first = -1;
     uint32_t mask = fp_fx_mask, h = 2166136261u, cpu = plat_cpu_pct();
     int32_t bpm = fp_st.master_len > 0 ? (int32_t)(fp_st.bpm + 0.5f) : 0;
     fa_txt a, b, c;
-    if (!all && now - fa_ui.sta_t < 200u)
-        return;
-    fa_ui.sta_t = now;
     for (i = 0; i < FP_FX; i++)
         if (mask >> i & 1u) {
             if (first < 0)
@@ -1078,6 +1081,10 @@ static void fa_draw_status(uint32_t now, int all)
             fa_ts(&a, " +");
             fa_ti(&a, nfx - 1);
         }
+    } else if (fa_ui.page == FA_PG_SETUP) {
+        fa_ts(&a, "SELECT: ROW, KNOB: VALUE");
+    } else if (fa_ui.page == FA_PG_LINK) {
+        fa_ts(&a, "GLO: SETUP");
     } else {
         fa_ts(&a, "KNOBS: ");
         fa_ts(&a, FA_KP_NAME[fa_set.kpage]);
@@ -1087,13 +1094,17 @@ static void fa_draw_status(uint32_t now, int all)
         }
     }
     fa_t0(&b);
-    if (bpm) {
-        fa_ti(&b, bpm);
-        fa_ts(&b, " BPM");
-    }
-    if (fa_set.octave) {
-        fa_ts(&b, bpm ? "  OCT " : "OCT ");
-        fa_tsigned(&b, fa_set.octave);
+    if (fa_ui.page == FA_PG_SETUP) {
+        fa_ts(&b, fa_dirty ? "SAVE KEEPS IT" : "HOME: BACK");
+    } else {
+        if (bpm) {
+            fa_ti(&b, bpm);
+            fa_ts(&b, " BPM");
+        }
+        if (fa_set.octave) {
+            fa_ts(&b, bpm ? "  OCT " : "OCT ");
+            fa_tsigned(&b, fa_set.octave);
+        }
     }
     h = fa_hs(fa_hs(h, a.t), b.t);
     h = fa_h(h, (uint32_t)nfx);
@@ -1105,7 +1116,10 @@ static void fa_draw_status(uint32_t now, int all)
         cv_text(234 - text_w(&FONT_XS, b.t), 6, &FONT_XS, b.t, C_AMB);
         cv_blit(0, 190);
     }
-    /* the second line */
+    /* the second line: five times a second (the load's figure would flicker) */
+    if (!all && now - fa_ui.sta_t < 200u)
+        return;
+    fa_ui.sta_t = now;
     fa_link_text(&a, now);
     fa_t0(&c);
     if (fp_voice_limit < FP_VOICES) {    /* voices were shed to keep the sound whole */
@@ -1117,8 +1131,7 @@ static void fa_draw_status(uint32_t now, int all)
     fa_ti(&c, (int32_t)cpu);
     h = fa_hs(fa_hs(2166136261u, a.t), c.t);
     if (all || h != fa_ui.h_stb) {
-        int linked = plat_usb_host_state() == USBH_CONNECTED || (FM1B_BLE_CENTRAL && btdev_ready()) ||
-                     (fa_ui.surf_t && now - fa_ui.surf_t < 5000u);
+        int linked = plat_usb_host_state() == USBH_CONNECTED || (FM1B_BLE_CENTRAL && btdev_ready()) || fa_surf(now);
         fa_ui.h_stb = h;
         cv_begin(240, 24, C_BLACK);
         cv_text(6, 4, &FONT_XS, a.t, linked ? C_HI : C_GRAY);
@@ -1209,8 +1222,12 @@ static void fa_draw_link(int all)
             for (i = top; i < cnt && r <= 4; i++)
                 if (btdev_found(i, name, 0))
                     fa_row(r++, name, i == pick ? "SAVE LINKS IT" : "", i == pick, all);
-            if (!cnt)
-                fa_row(r++, "TURN THE PAD ON", "AND ITS BLUETOOTH", 0, all);
+            if (!cnt) {
+                if (plat_usb_host_state() == USBH_CONNECTED)
+                    fa_row(r++, "THE PAD IS ON THE USB PORT", "", 0, all);
+                else
+                    fa_row(r++, "TURN THE PAD ON", "AND ITS BLUETOOTH", 0, all);
+            }
         }
         pk = plat_ble_passkey();
         if (pk >= 0 && r <= 4) {                     /* a pad that wants a code typed on it */
