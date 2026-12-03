@@ -16,8 +16,11 @@ peakreset
 wait 150
 expect peak_db_min -40
 shot key.png
+# let go, GLASS KEYS rings on for more than a second (a release is as long as the sound asks for)
 key 7 up
-wait 4000
+wait 1000
+expect live 1
+wait 3000
 expect live 0
 key 7 down 100 80
 wait 600
@@ -25,6 +28,14 @@ expect vpress >75
 key 7 up
 wait 4000
 expect live 0
+# a struck sound that has died away under a key still held gives its voice back
+key 7 down
+wait 3000
+expect live 1
+wait 4000
+expect live 0
+key 7 up
+wait 50
 # REC: a take, closed by REC again; then it plays
 tap REC
 wait 30

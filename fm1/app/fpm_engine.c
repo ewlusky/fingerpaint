@@ -39,13 +39,16 @@ static inline float fsin(float ph)                         /* ph in turns, any v
   float x = ph * 1024.0f; int i = (int)x;
   return SIN[i] + (SIN[i + 1] - SIN[i]) * (x - (float)i);
 }
-static float f_exp2(float x)                               /* 2^x */
+/* 2^x: the nearest whole number by the exponent, the rest (-0.5 to 0.5) by a series. Where x is small it has to be
+   right to a millionth: a one-pole's factor is 2^x just under 0, and an error of a ten-thousandth there (a series
+   run from 0 to 1 has it at 1) ends every decay and release within a quarter of a second, whatever was asked. */
+static float f_exp2(float x)
 {
   if (x < -100.0f) return 0.0f;
   if (x > 100.0f) x = 100.0f;
-  int i = (int)x; if ((float)i > x) i--;
+  int i = (int)(x + 100.5f) - 100;
   float f = x - (float)i;
-  float p = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f + f * (0.00961813f + f * 0.00133336f))));
+  float p = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f + f * (0.00961813f + f * (0.00133336f + f * 0.00015404f)))));
   fbits b; b.u = (uint32_t)(i + 127) << 23;
   return p * b.f;
 }
@@ -559,7 +562,8 @@ static void voice_render(vrender *v, int idx, float *out)
   }
   v->env = env; v->est = (uint8_t)est; v->f.ic1 = snap0(ic1); v->f.ic2 = snap0(ic2);
   v->fe *= fco; if (v->fe < 1e-6f) v->fe = 0;
-  if (v->est == 3 && v->env < 0.0006f) v->on = 0;
+  /* gone when it has faded: let go, or a struck sound (no sustain) under a key or a finger that still holds it */
+  if ((v->est == 3 || (v->est == 2 && v->sus <= 0.0f && v->kind != K_STR)) && v->env < 0.0006f) v->on = 0;
 }
 
 /* ---- the busses: what a core's voices sum into ---------------------------------------------------------------- */
@@ -570,6 +574,26 @@ typedef struct { float l0, r0, dl, dr, send[3]; } partmix;      /* a part's plac
 static partmix PMX[FP_PARTS];
 static int blk_frames, blk_sub;
 
+/* A voice taken for a new note while its own still sounds (eight are few, and a release is long): what it last put on
+   each bus fades out from there in a few milliseconds, so the note that is cut leaves no step, which would be a click. */
+#define FP_TAKEN_C 0.995f
+static float v_last[FP_VOICES][B_N], v_fade[FP_VOICES][B_N];
+static uint8_t v_fading[FP_VOICES];
+static void taken_run(bus_t *b, int i, int s0, int s1)
+{
+  if (!v_fading[i] || s1 <= s0) return;
+  int any = 0;
+  for (int k = 0; k < B_N; k++) {
+    float g = v_fade[i][k];
+    if (g == 0.0f) continue;
+    float *x = b->x[k] + s0 * FP_SUB;
+    for (int j = 0, n = (s1 - s0) * FP_SUB; j < n; j++) { g *= FP_TAKEN_C; x[j] += g; }
+    if (g < 1e-6f && g > -1e-6f) g = 0.0f; else any = 1;
+    v_fade[i][k] = g; b->used[k] = 1;
+  }
+  v_fading[i] = (uint8_t)any;
+}
+
 void fp_block_voices(int first, int last, int bus)
 {
   bus_t *b = &BUS[bus & 1];
@@ -578,10 +602,17 @@ void fp_block_voices(int first, int last, int bus)
   for (int t = 0; t < FP_PARTS; t++) b->pk[t] = 0;
   for (int i = first; i < last; i++) {
     voice *v = &V[i]; vrender *r = &v->r;
-    int op = 0, nops = v->nops;
-    if (!r->on && !nops) continue;
+    int op = 0, nops = v->nops, f0 = 0;
+    if (!r->on && !nops) { taken_run(b, i, 0, blk_sub); continue; }
     for (int s = 0; s < blk_sub; s++) {
-      while (op < nops && v->ops[op].sub <= s) op_apply(r, i, &v->ops[op++]);
+      while (op < nops && v->ops[op].sub <= s) {
+        if (v->ops[op].kind == OP_ON && r->on) {     /* taken: what it owed until now, then its last value on top */
+          taken_run(b, i, f0, s); f0 = s;
+          for (int k = 0; k < B_N; k++) v_fade[i][k] += v_last[i][k];
+          v_fading[i] = 1;
+        }
+        op_apply(r, i, &v->ops[op++]);
+      }
       if (!r->on) { if (op >= nops) break; continue; }
       int part = r->part;
       voice_render(r, i, vb);
@@ -589,8 +620,11 @@ void fp_block_voices(int first, int last, int bus)
       float gl = (0.5f - 0.5f * r->pan) * (m->l0 + m->dl * (float)s), gr = (0.5f + 0.5f * r->pan) * (m->r0 + m->dr * (float)s), gm = (gl + gr) * 0.5f;
       float *xl = b->x[B_L] + s * FP_SUB, *xr = b->x[B_R] + s * FP_SUB;
       for (int k = 0; k < FP_SUB; k++) { xl[k] += vb[k] * gl; xr[k] += vb[k] * gr; }
+      float vl = r->on ? vb[FP_SUB - 1] : 0.0f;
+      v_last[i][B_L] = vl * gl; v_last[i][B_R] = vl * gr;
       for (int e = 0; e < 3; e++) {
         float ge = gm * m->send[e];
+        v_last[i][B_CHO + e] = ge < 1e-5f ? 0.0f : vl * ge;
         if (ge < 1e-5f) continue;
         float *xe = b->x[B_CHO + e] + s * FP_SUB;
         for (int k = 0; k < FP_SUB; k++) xe[k] += vb[k] * ge;
@@ -600,6 +634,7 @@ void fp_block_voices(int first, int last, int bus)
       for (int k = 0; k < FP_SUB; k += 4) { float a = f_abs(vb[k]); if (a > pk) pk = a; }
       pk *= gm; if (pk > b->pk[part]) b->pk[part] = pk;
     }
+    taken_run(b, i, f0, blk_sub);
     v->nops = 0;
   }
 }

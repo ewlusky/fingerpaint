@@ -274,7 +274,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "part ", 96); cat(b, vg_itoa(sel + 1, t), 96); cat(b, " holds ", 96); cat(b, vg_itoa(fp_st.events[sel], t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_EVMAX, t), 96); cat(b, " moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.0.1 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
