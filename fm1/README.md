@@ -5,8 +5,11 @@ no computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on
 too, and the two can share the work in four ways. It is a separate build from the FINGERPAINT Vibe in this repository:
 the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20).
 
-**Status: 0.9, not yet tried on a real FM-1.** It is tested in fm1-base's host simulator (scripts press the buttons
-and keys and send the pad's MIDI) and its package is built on GitHub. Three things only an FM-1 can tell: how much of
+![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
+
+**Status: 0.9, not yet tried on a real FM-1.** It is tested in fm1-base's host simulator (five scripts press the
+buttons and keys and send the pad's MIDI: 235 checks, and a picture of the screen at every step) and its package is
+built on GitHub. Three things only an FM-1 can tell: how much of
 the chip's time eight voices and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on
 the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
 "Getting back".
@@ -143,7 +146,8 @@ files in Chrome or Edge, or with M-VAVE's own updater. Its identity is `FM-1_953
 ## Build
 
 `fm1/build.sh host` builds the app for fm1-base's host simulator (a C compiler, Python 3 with Pillow) and runs the
-scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in `fm1/out/host/`.
+scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in `fm1/out/host/`. The last picture of
+`5_card.txt` is `fm1/docs/screen.png`, the picture above.
 
 `fm1/build.sh` builds the package, `fm1/out/fingerpaint-fm1-<version>.fwsc`. It fetches fm1-base at a pinned commit
 (and the felucca-bsp commit fm1-base pins) into `fm1/work/` and runs fm1-base's own build, which needs JieLi's Linux

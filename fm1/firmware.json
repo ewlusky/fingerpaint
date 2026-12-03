@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "fingerpaint",
+  "name": "FINGERPAINT",
+  "author": "Evan (ewlusky)",
+  "license": "MIT",
+  "tagline": "an MPE pad synth and loop pedal",
+  "description": "An expressive synth and gesture loop pedal for an MPE pad. Link the pad by Bluetooth MIDI or a powered USB hub: every finger has its own glide, pressure and slide. Four parts, twenty sounds, loops with up to eight layers a part, sixteen punch-in effects on the keys. Four ways to play: pad and keys together, the pad plays while the keys are the loop pedal and the effects, the keys play while the pad shapes their notes, or the pad's squares punch the effects in.",
+  "tags": ["synth", "groovebox", "midi"],
+  "install": "https://evanlusky.com/fm1/native/",
+  "site": "https://github.com/ewlusky/fingerpaint",
+  "source": "https://github.com/ewlusky/fingerpaint",
+  "screenshot": "docs/screen.png",
+  "hardware": {
+    "models": ["FM-1"],
+    "flash": ["856014", "B36014"],
+    "features": ["bluetooth-midi", "bluetooth-midi-devices", "usb-audio-in", "usb-midi-host", "second-core", "velocity", "pressure", "screen-reader"]
+  },
+  "credits": "Built on fm1-base by Charles Vestal and felucca-bsp by Leo Kuroshita (MPL-2.0), with Henri David's Bluetooth stack."
+}
