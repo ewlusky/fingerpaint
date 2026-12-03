@@ -1,0 +1,1 @@
+{"name": "FINGERPAINT", "version": "1.0", "author": "Evan", "description": "An expressive MPE synth and loop pedal: strike, press, glide and slide on a pad (or the grid on screen), keep it as loop layers that replay every move, punch in sixteen effects", "license": "MIT", "stage": {"w": 960, "h": 540}, "touch": "drag"}
