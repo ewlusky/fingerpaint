@@ -18,6 +18,10 @@ controller works, and so do plain keys, the mouse and a touch screen.
 Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (54 s, played by a script the way the pad plays:
 four loops, then the effects).
 
+**On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
+by Bluetooth MIDI or USB. It is a separate build (8 voices, the FM-1's panel and screen); see
+[fm1/README.md](fm1/README.md).
+
 ## Try it
 
 1. Open the web player at <https://play.thefirmwarehub.com/> in Chrome or Edge.
