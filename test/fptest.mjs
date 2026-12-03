@@ -1,0 +1,143 @@
+// FINGERPAINT's own test bench (Node, no browser): plays scripted touches into the .wasm, renders the sound to a WAV,
+// the display and the stage to PNG. SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
+//   node test/fptest.mjs <fingerpaint.wasm> <scenario.mjs> <outdir> [rate] [latency frames]
+// A scenario exports default (S) => { ... } and uses S.* to lay events on a timeline, and `seconds`.
+import fs from 'fs';
+import zlib from 'zlib';
+import { pathToFileURL } from 'url';
+const [, , wasmFile, scenFile, outDir = '.', rateArg, latArg] = process.argv;
+const sr = rateArg ? +rateArg : 48000, block = 128, lat = latArg ? +latArg : 0;
+fs.mkdirSync(outDir, { recursive: true });
+const files = new Map();
+let inst;
+inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmFile)), { env: {
+  vibe_host_log: () => {}, vibe_host_request: () => {},
+  vibe_host_store: (op, np, nl, dp, len) => {
+    const name = Buffer.from(inst.exports.memory.buffer, np, nl).toString(), f = files.get(name);
+    if (op === 0) { if (!f) return -1; const n = Math.min(len, f.length); new Uint8Array(inst.exports.memory.buffer, dp, n).set(f.subarray(0, n)); return n; }
+    if (op === 1) { files.set(name, Buffer.from(new Uint8Array(inst.exports.memory.buffer, dp, len))); return 0; }
+    if (op === 2) return f ? f.length : -1;
+    return -1;
+  } } });
+const e = inst.exports;
+e.vibe_wasm_init(sr);
+const steps = [];
+const EV = { PAD: 1, KEY: 2, BUTTON: 3, ENCODER: 4, MIDI: 5, PEDAL: 6, TOUCH: 16, STAGE: 19 };
+const VB = { F1: 0, F2: 1, F3: 2, F4: 3, F5: 4, F6: 5, SHIFT: 6, ENTER: 9, K1: 10, K2: 11, K3: 12, K4: 13, K5: 14, K6: 15, RETURN: 16, HOME: 17, LEFT: 18, MENU: 19, RIGHT: 20, REC: 21, STOP: 22, PLAY: 23, DATA: 24 };
+const S = {
+  sr, EV, VB,
+  ev: (t, type, id, down, value = 0, midi = 0) => steps.push({ t, ev: [type, id, down, value, midi] }),
+  midi: (t, st, d1 = 0, d2 = 0) => S.ev(t, EV.MIDI, 0, 0, 0, st | (d1 << 8) | (d2 << 16)),
+  button: (t, id, len = 0.08) => { S.ev(t, EV.BUTTON, id, 1); S.ev(t + len, EV.BUTTON, id, 0); },
+  key: (t, k, len = 0.3, vel = 0.8) => { S.ev(t, EV.KEY, k, 1, vel); S.ev(t + len, EV.KEY, k, 0, 0); },
+  pad: (t, p, len = 0.3, vel = 0.9) => { S.ev(t, EV.PAD, p, 1, vel); S.ev(t + len, EV.PAD, p, 0, 0); },
+  enc: (t, id, det) => S.ev(t, EV.ENCODER, id, 0, det),
+  // one finger on an MPE surface: channel ch (1..15 = MIDI 2..16), bend range 48; press / bend / slide: numbers or f(x 0..1)
+  touch: (t, ch, note, len, o = {}) => {
+    const f = (v, x, d) => (typeof v === 'function' ? v(x) : v === undefined ? d : v);
+    const pb = (st) => { const v = Math.max(0, Math.min(16383, Math.round(8192 + st / 48 * 8192))); return [v & 127, v >> 7]; };
+    const send = (tt, x) => {
+      const b = pb(f(o.bend, x, 0)); S.midi(tt, 0xE0 | ch, b[0], b[1]);
+      S.midi(tt, 0xB0 | ch, 74, Math.max(0, Math.min(127, Math.round(64 + 63 * f(o.slide, x, 0)))));
+      S.midi(tt, 0xD0 | ch, Math.max(0, Math.min(127, Math.round(127 * f(o.press, x, 0.5)))));
+    };
+    send(t - 0.0005, 0);
+    S.midi(t, 0x90 | ch, note, Math.round(127 * (o.vel ?? 0.8)));
+    for (let tt = t + 0.01; tt < t + len; tt += 0.01) send(tt, (tt - t) / len);
+    S.midi(t + len, 0x80 | ch, note, Math.round(127 * (o.lift ?? 0.5)));
+  },
+  // one finger on the real pad's own note grid (what ROLI's Note Grid program sends): pad (col, row) from the bottom
+  // left of a g x g grid; o.dx / o.dy: how far it moves, in pads (numbers or f(x)); o.z: pressure 0..1; o.hide: the
+  // scale's notes only (major). Channels go round 2..16; like the web player, notes 36-51 on channel 10 arrive as pads.
+  pad_ch: 0,
+  finger: (t, col, row, len, o = {}) => {
+    const g = o.g ?? 5, f = (v, x, d) => (typeof v === 'function' ? v(x) : v === undefined ? d : v);
+    const MAJ = [0, 2, 4, 5, 7, 9, 11], idx = col + row * g;
+    const note = g === 5 ? 48 + (o.hide ? 12 * Math.floor(idx / 7) + MAJ[idx % 7] : idx) : 36 + idx;
+    const ch = 1 + (S.pad_ch++ % 15);
+    const x0 = (col + 0.5 + (o.x0 ?? 0)) * 2 / g, y0 = (g - 1 - row + 0.5 - (o.y0 ?? 0)) * 2 / g;      // 0..2, y from the top
+    const expr = (tt, x, first) => {
+      const X = x0 + f(o.dx, x, 0) * 2 / g, Y = y0 - f(o.dy, x, 0) * 2 / g;
+      const semis = first ? 0 : (g / 2.1) * (X - x0), pb = Math.max(0, Math.min(16383, Math.round(8192 + semis / 48 * 8191)));
+      if (!first) S.midi(tt, 0xD0 | ch, Math.max(0, Math.min(127, Math.round(127 * f(o.z, x, 0.5)))));
+      S.midi(tt, 0xB0 | ch, 74, Math.max(0, Math.min(127, 127 - Math.floor(Y * 63.5))));
+      S.midi(tt, 0xE0 | ch, pb & 127, pb >> 7);
+      if (first) S.midi(tt, 0xD0 | ch, Math.max(0, Math.min(127, Math.round(127 * f(o.z, 0, 0.5) * 0.4))));
+    };
+    const quirk = ch === 9 && note >= 36 && note <= 51;
+    expr(t - 0.0002, 0, true);
+    if (quirk) S.ev(t, EV.PAD, note - 36, 1, o.vel ?? 0.8); else S.midi(t, 0x90 | ch, note, Math.round(127 * (o.vel ?? 0.8)));
+    for (let tt = t + 0.008; tt < t + len; tt += 0.008) expr(tt, (tt - t) / len, false);
+    if (quirk) S.ev(t + len, EV.PAD, note - 36, 0, 0); else S.midi(t + len, 0x80 | ch, note, Math.round(127 * (o.lift ?? 0.5)));
+    return note;
+  },
+  note: (t, ch, note, len, vel = 0.8) => { S.midi(t, 0x90 | ch, note, Math.round(127 * vel)); S.midi(t + len, 0x80 | ch, note, 64); },
+  stage: (t, kind, x, y, ptr = 0, mod = 0) => S.ev(t, EV.STAGE, kind, kind === 2 ? 0 : 1, kind === 3 ? x : y * 4096 + x, ptr | (mod << 8)),
+  // a mouse stroke on the stage's canvas: from (u0, v0) to (u1, v1) in pads (v from the bottom)
+  stroke: (t, u0, v0, u1, v1, len, ptr = 0) => {
+    const X = (u) => Math.round(20 + u * 100), Y = (v) => Math.round(14 + (5 - v) * 100);
+    S.stage(t, 0, X(u0), Y(v0), ptr);
+    for (let tt = t + 0.016; tt < t + len; tt += 0.016) { const x = (tt - t) / len; S.stage(tt, 1, X(u0 + (u1 - u0) * x), Y(v0 + (v1 - v0) * x), ptr); }
+    S.stage(t + len, 2, X(u1), Y(v1), ptr);
+  },
+  touchscreen: (t, kind, x, y) => S.ev(t, EV.TOUCH, kind, kind === 2 ? 0 : 1, y * 512 + x),
+  shot: (t, name) => steps.push({ t, shot: name }),
+  stageShot: (t, name) => steps.push({ t, sshot: name }),
+  mark: (t, name) => steps.push({ t, mark: name }),
+};
+const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);
+scen.default(S);
+const seconds = scen.seconds || 8;
+steps.sort((a, b) => a.t - b.t);
+const total = Math.ceil(seconds * sr / block);
+const L = new Float32Array(total * block), R = new Float32Array(total * block);
+e.vibe_wasm_event(19, 8, 0, 0, 0);                    // the stage is shown
+let aMax = 0, aSum = 0, dMax = 0, sMax = 0, draws = 0;
+let si = 0;
+const marks = [], times = [];
+for (let b = 0; b < total; b++) {
+  const t = b * block / sr;
+  let shots = [], sshots = [];
+  { const vt = new Uint32Array(e.memory.buffer, e.vibe_wasm_time(), 8); vt[2] = lat; }
+  while (si < steps.length && steps[si].t <= t) {
+    const s = steps[si++];
+    if (s.ev) e.vibe_wasm_event(s.ev[0], s.ev[1], s.ev[2], s.ev[0] === 3 ? 0 : s.ev[3], s.ev[4]);
+    if (s.shot) shots.push(s.shot);
+    if (s.sshot) sshots.push(s.sshot);
+    if (s.mark) marks.push({ name: s.mark, frame: b * block });
+  }
+  const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
+  const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
+  L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);
+  if (b % 6 === 0 || shots.length || sshots.length) {
+    let t1 = performance.now(); const fb = e.vibe_wasm_draw(); let d = performance.now() - t1; if (d > dMax) dMax = d; draws++;
+    t1 = performance.now(); const sp = e.vibe_wasm_stage_draw(); d = performance.now() - t1; if (d > sMax) sMax = d;
+    for (const n of shots) png(new Uint16Array(e.memory.buffer, fb, 480 * 320), 480, 320, `${outDir}/${n}.png`);
+    for (const n of sshots) png(new Uint16Array(e.memory.buffer, sp, 960 * 540), 960, 540, `${outDir}/${n}.png`);
+  }
+}
+let peak = 0, nan = 0, clip = 0;
+for (let i = 0; i < L.length; i++) { if (!Number.isFinite(L[i]) || !Number.isFinite(R[i])) nan++; const a = Math.max(Math.abs(L[i]), Math.abs(R[i])); if (a > peak) peak = a; if (a >= 0.999) clip++; }
+// loudness a second, so a scenario's parts can be told apart
+const sec = []; for (let s = 0; s < seconds; s++) { let q = 0, n = 0; for (let i = s * sr; i < Math.min(L.length, (s + 1) * sr); i++) { q += L[i] * L[i] + R[i] * R[i]; n += 2; } sec.push(+Math.sqrt(q / Math.max(1, n)).toFixed(3)); }
+wav(`${outDir}/audio.wav`);
+times.sort((a, b) => b[0] - a[0]);
+const slow = times.slice(0, 4).map((x) => `${x[0].toFixed(2)}ms@${x[1].toFixed(2)}s`).join(' '), p999 = times[Math.floor(times.length * 0.001)][0];
+console.log(JSON.stringify({ rate: sr, latency: lat, peak: +peak.toFixed(3), clipped: clip, nan, block_ms_mean: +(aSum / total).toFixed(3), block_ms_p999: +p999.toFixed(3), slowest: slow,
+  block_budget_ms: +(block / sr * 1000).toFixed(2), draw_max_ms: +dMax.toFixed(2), stage_max_ms: +sMax.toFixed(2), rms_per_second: sec.join(' ') }));
+
+function png(px, w, h, file) {
+  const raw = Buffer.alloc(h * (w * 3 + 1));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = px[y * w + x], o = y * (w * 3 + 1) + 1 + x * 3; raw[o] = (v >> 11) << 3; raw[o + 1] = ((v >> 5) & 63) << 2; raw[o + 2] = (v & 31) << 3; }
+  const tab = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; tab[n] = c >>> 0; }
+  const crc = (b) => { let r = -1; for (const x of b) r = tab[(r ^ x) & 255] ^ (r >>> 8); return (r ^ -1) >>> 0; };
+  const chunk = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const ih = Buffer.alloc(13); ih.writeUInt32BE(w, 0); ih.writeUInt32BE(h, 4); ih[8] = 8; ih[9] = 2;
+  fs.writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ih), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
+}
+function wav(file) {
+  const n = L.length, b = Buffer.alloc(44 + n * 4);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 4, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 4, 40);
+  for (let i = 0; i < n; i++) { b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, L[i])) * 32767), 44 + i * 4); b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, R[i])) * 32767), 46 + i * 4); }
+  fs.writeFileSync(file, b);
+}

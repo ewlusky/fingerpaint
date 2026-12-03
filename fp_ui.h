@@ -1,0 +1,85 @@
+/* FINGERPAINT – what the control flow's two files share: main.c (parameters, MPE, the modes, the loop buttons) and
+ * fp_view.c (the display, the FM-1's screen, the stage).
+ * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
+#ifndef FP_UI_H
+#define FP_UI_H
+#include "fp_shared.h"
+#include "vibe_dsp.h"
+#include "vibe_gfx.h"
+
+#define BG     0x0B0B14
+#define PANEL  0x1A1A2A
+#define PANEL2 0x2A2A44
+#define LINE   0x3A3A58
+#define TEXT   0xF4F2FF
+#define DIM    0x8E8CAE
+#define PINK   0xFF4FA3
+#define CYAN   0x35D0FF
+#define YELLOW 0xFFD23F
+#define GREEN  0x5BE37A
+#define RED    0xFF3B4E
+#define ORANGE 0xFF9838
+#define VIOLET 0xA98BFF
+extern const uint32_t PCOL[FP_PARTS];                  /* a part's paint */
+extern const uint32_t FXCOL[FP_FX];
+
+enum { PG_PLAY, PG_SOUND, PG_TOUCH, PG_LOOP, PG_FX, PG_SETUP, PG_COUNT };
+extern const char *const PAGE_NAME[PG_COUNT];
+extern const uint32_t PAGE_COL[PG_COUNT];
+enum { FS_PADS, FS_SOFT, FS_STAGE, FS_KEYS, FS_SURF, FS_PTR, FS_COUNT };   /* who holds a punch-in effect */
+enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT };                  /* the last touch, for the TOUCH page */
+
+extern vibe_param PARAMS[P_COUNT];
+extern int page, help, shift, sel, mode_now;
+extern char toast[48]; extern int toast_t;
+extern uint32_t fx_latch;
+extern float tm[5];
+extern uint32_t mpe_seen;                              /* bit c: channel c + 1 sent a touch */
+extern int bend_from_surface;                          /* the surface said its bend range itself (RPN 0) */
+
+float pget(int i);
+void  pset(int i, float v);
+void  pturn(int i, float det, int fine);
+void  param_changed(int i);
+void  value_text(int i, char *b);
+void  cat(char *d, const char *a, int n);
+void  say(const char *s);
+int   enc_param(int pg, int sh, int c);
+const char *soft_cap(int k);
+int   soft_on(int k);
+int   fx_pick(void);
+int   sound_of(int part);
+int   surface_fx(void);
+int   keys_part(void);
+const char *mode_name(void);
+void  open_page(int p);
+void  select_part(int t);
+void  sound_step(int part, int d);
+void  sound_set(int part, int s);
+void  cycle_mode(void);
+void  set_mode(int m, int surf);
+void  part_button(int t, int down, int sh);            /* a part's loop button: tap = rec / play / new layer, held 1 s = undo */
+void  fx_hold(int src, int i, int down);
+int   paint_job(int k);                                /* PAINT: what key k (0 = C) does: 0-3 loop, 4-7 mute, 8 undo, 16+ an effect */
+
+/* the playing surface on screen: a grid like the pad's (5 x 5, or its small 4 x 4), u = columns from the left,
+   v = rows from the bottom, both in pads */
+int   grid_n(void);                                    /* pads a side: 5 or 4 */
+int   grid_base(int part);
+int   grid_note(int part, int col, int row);
+int   in_scale(int note);
+int   is_root(int note);
+void  note_pos(int part, int note, float pitch, float *u, float *v);
+void  ptr_down(int p, float u, float v);               /* pointers 0-9: the stage's; 10: the display's */
+void  ptr_move(int p, float u, float v);
+void  ptr_up(int p);
+void  ptr_wheel(float steps);
+int   ptr_is_on(int p);
+
+/* fp_view.c */
+void view_init(float sample_rate);
+void view_draw(uint16_t *fb);
+void view_touch(int id, int x, int y);
+void view_stage_event(const vibe_event *e);
+
+#endif
