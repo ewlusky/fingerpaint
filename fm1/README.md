@@ -8,7 +8,7 @@ the same sounds and the same rules for the loops, cut to the FM-1's memory (8 vo
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
 **Status: 0.9, not yet tried on a real FM-1.** It is tested in fm1-base's host simulator (five scripts press the
-buttons and keys and send the pad's MIDI: 235 checks, and a picture of the screen at every step) and its package is
+buttons and keys and send the pad's MIDI: 238 checks, and a picture of the screen at every step) and its package is
 built on GitHub. Three things only an FM-1 can tell: how much of
 the chip's time eight voices and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on
 the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
