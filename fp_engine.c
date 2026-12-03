@@ -24,6 +24,22 @@ static inline float fsin(float ph)
   float x = ph * 1024.0f; int i = (int)x;
   return SIN[i] + (SIN[i + 1] - SIN[i]) * (x - (float)i);
 }
+/* 2^x and a one-pole's factor, our own. The SDK's vd_exp2 runs its series from 0 to 1 and is a ten-thousandth off just
+   under a whole number, which is where a one-pole's factor lives (2^x just under 0): with vd_coef every decay and
+   release ended within a quarter of a second, whatever was asked. Here the nearest whole number goes by the exponent
+   and the rest, -0.5 to 0.5, by a series one term longer: right to a millionth. */
+typedef union { float f; uint32_t u; } fp_fbits;
+static float fp_exp2(float x)
+{
+  if (x < -100.0f) return 0.0f;
+  if (x > 100.0f) x = 100.0f;
+  int i = (int)(x + 100.5f) - 100;
+  float f = x - (float)i;
+  float p = 1.0f + f * (0.69314718f + f * (0.24022651f + f * (0.05550411f + f * (0.00961813f + f * (0.00133336f + f * 0.00015404f)))));
+  fp_fbits b; b.u = (uint32_t)(i + 127) << 23;
+  return p * b.f;
+}
+static inline float fp_coef(float s, float rate) { return s <= 0 ? 0.0f : fp_exp2(-1.442695f / (s * rate)); }   /* 1/e in s */
 static inline float pblep(float t, float dt)
 {
   if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
@@ -163,8 +179,8 @@ static void env_setup(voice *v, const fp_sound *s, const partprm *p)
   float a = s->atk * p->atk, r = s->rel * p->rel;
   if (a < 0.0005f) a = 0.0005f;
   v->a_inc = 1.0f / (a * SR);
-  v->d_coef = vd_coef(s->dec * 0.4f, SR);
-  v->r_coef = vd_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
+  v->d_coef = fp_coef(s->dec * 0.4f, SR);
+  v->r_coef = fp_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
   v->sus = s->sus;
 }
 
@@ -212,7 +228,7 @@ static void voice_off(uint32_t own, float lift)
   if (v->kind == K_DRUM) return;                       /* a drum rings out */
   /* LIFT: a quick lift ends the note short, a slow one lets it ring as the sound's release says */
   float r = v->s->rel * PR[v->part].rel * (1.6f - 1.3f * lift);
-  v->r_coef = vd_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
+  v->r_coef = fp_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
   v->est = 3;
 }
 static void voices_off_where(int part, int group, int loops_only)   /* group < 0: every group of the part; part < 0: all */
@@ -224,7 +240,7 @@ static void voices_off_where(int part, int group, int loops_only)   /* group < 0
     if (group >= 0 && v->group != group) continue;
     if (loops_only && !v->loop) continue;
     v->gate = 0; v->owner = 0;
-    if (v->kind != K_DRUM) { v->r_coef = vd_coef(0.03f, SR); v->est = 3; }
+    if (v->kind != K_DRUM) { v->r_coef = fp_coef(0.03f, SR); v->est = 3; }
   }
 }
 
@@ -250,16 +266,16 @@ static void voice_render(voice *v, float *out, int n)
 
   if (v->kind == K_DRUM) {
     const drumdef *d = &DRUMS[v->drum]; const kitdef *kt = &KITS[(int)s->shape];
-    float decm = kt->decay * vd_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f);
-    float pr = vd_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) / 12.0f) * kt->pitch;
-    float tco = vd_coef(d->tdec * decm * 0.45f, SR), nco = vd_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
-    float sw = d->sweep * kt->sweep, swc = vd_coef(d->tsw * 0.6f, SR);
+    float decm = kt->decay * fp_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f);
+    float pr = fp_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) / 12.0f) * kt->pitch;
+    float tco = fp_coef(d->tdec * decm * 0.45f, SR), nco = fp_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
+    float sw = d->sweep * kt->sweep, swc = fp_coef(d->tsw * 0.6f, SR);
     float f0 = d->f0 * pr * ISR;
     vd_svf_c c; vd_svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel), 0.9f, SR);
     float mf[4] = { 0, 0, 0, 0 };
     if (d->metal == 1) { mf[0] = 3160 * pr * ISR; mf[1] = 4273 * pr * ISR; mf[2] = 5391 * pr * ISR; mf[3] = 7101 * pr * ISR; }
     if (d->metal == 2) { mf[0] = 540 * pr * ISR; mf[1] = 800 * pr * ISR; }
-    float swv = sw * vd_exp2(-v->d_t / (d->tsw * 0.6f) * 1.44f);
+    float swv = sw * fp_exp2(-v->d_t / (d->tsw * 0.6f) * 1.44f);
     /* PRESS after the hit: held down hard it rolls, sixteenths, then thirty-seconds */
     if (v->gate && !v->autop && v->press_t * p->press > 0.42f) {
       v->roll += (float)n;
@@ -288,7 +304,7 @@ static void voice_render(voice *v, float *out, int n)
   }
 
   /* pitch: the note (gliding there if mono), the bend as far as GLIDE lets it, vibrato from PRESS and by itself */
-  if (s->porta > 0) { float pc = 1.0f - vd_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; } else v->note_cur = (float)v->note;
+  if (s->porta > 0) { float pc = 1.0f - fp_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; } else v->note_cur = (float)v->note;
   v->vibph += 5.6f * dts; if (v->vibph >= 1) v->vibph -= 1;
   float vd = s->pvib * press;
   if (s->vibd > 0 && v->t > s->vibdly) { float rmp = (v->t - s->vibdly) * 3.0f; vd += s->vibd * (rmp > 1 ? 1 : rmp); }
@@ -303,7 +319,7 @@ static void voice_render(voice *v, float *out, int n)
            + s->pcut * press + s->scut * slide + s->vcut * (v->vel - 0.5f) * 2.0f;
   if (cn > 136) cn = 136; if (cn < 16) cn = 16;
   vd_svf_c c; vd_svf_set(&c, vd_mtof(cn), 0.6f + s->res * 9.0f, SR);
-  float fco = vd_coef(s->fdec, SR / (float)n);
+  float fco = fp_coef(s->fdec, SR / (float)n);
   /* level */
   float pa = s->pamp, pe = press > 1 ? 1 : press;
   float vg = v->vel * (0.35f + 0.65f * v->vel); vg += (1.0f - vg) * pa * 0.5f;   /* (a sound that PRESS drives listens less to the strike) */
@@ -315,7 +331,7 @@ static void voice_render(voice *v, float *out, int n)
   if (v->kind == K_VA) {
     float tim = vd_clamp(s->shape + mod * 0.5f + tone * 0.15f, 0, 1);
     float sq = tim < 0.5f ? tim * 2.0f : 1.0f, pw = tim < 0.5f ? 0.5f : 0.5f - (tim - 0.5f) * 0.84f;
-    float r2 = vd_exp2((s->tune2 + s->det * 0.01f) / 12.0f), mix2 = s->mix2, sub = s->sub, nl = s->noise * (0.4f + 0.6f * pe);
+    float r2 = fp_exp2((s->tune2 + s->det * 0.01f) / 12.0f), mix2 = s->mix2, sub = s->sub, nl = s->noise * (0.4f + 0.6f * pe);
     float dt = dt0;
     for (int i = 0; i < n; i++) {
       dt += ddt;
@@ -333,7 +349,7 @@ static void voice_render(voice *v, float *out, int n)
   } else if (v->kind == K_FM) {
     float idx0 = s->shape + s->fenv * v->fe + mod * 2.2f + tone * 1.5f + (v->vel - 0.5f) * s->shape * 0.8f; if (idx0 < 0) idx0 = 0;
     float ix = idx0 * 0.159155f, fb = s->pw * 0.35f, rt = s->tune2, mix2 = s->mix2, sub = s->sub;
-    float r2 = vd_exp2(s->det * 0.01f / 12.0f);
+    float r2 = fp_exp2(s->det * 0.01f / 12.0f);
     float dt = dt0;
     for (int i = 0; i < n; i++) {
       dt += ddt;
@@ -353,7 +369,7 @@ static void voice_render(voice *v, float *out, int n)
     float D1 = SR / freq - (1.0f - damp) / damp - 1.0f; if (D1 < 2) D1 = 2; if (D1 > 4000) D1 = 4000;
     float D0 = v->dlen > 0 ? v->dlen : D1, dD = (D1 - D0) / (float)n; v->dlen = D1;
     float t60 = v->gate ? 0.25f + s->sus * 9.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);
-    float fbk = vd_exp2(-9.97f / (freq * t60)); if (fbk > 0.9995f) fbk = 0.9995f;
+    float fbk = fp_exp2(-9.97f / (freq * t60)); if (fbk > 0.9995f) fbk = 0.9995f;
     float bright = vd_clamp(0.15f + s->shape * 0.8f + v->vel * 0.25f + tone * 0.3f, 0.05f, 1.0f);
     float bow = (s->mix2 * 0.4f + mod * 0.4f) * (v->gate ? 1.0f : 0.0f) * 0.09f; if (bow < 0) bow = 0;
     float sub = s->sub, dcc = 31.4f * ISR;         /* (the loop forgets what stands still: no DC builds up under the bow) */
@@ -378,7 +394,8 @@ static void voice_render(voice *v, float *out, int n)
     }
   }
   v->fe *= fco;
-  if (v->est == 3 && v->env < 0.0006f) v->on = 0;
+  /* gone when it has faded: let go, or a struck sound (no sustain) under a key or a finger that still holds it */
+  if ((v->est == 3 || (v->est == 2 && v->sus <= 0.0f && v->kind != K_STR)) && v->env < 0.0006f) v->on = 0;
 }
 
 /* ================================================================ the looper ==================================== */
@@ -838,8 +855,8 @@ void fp_engine_audio(const float *in, float *out_l, float *out_r, int frames)
     partprm *p = &PR[i];
     int s = (int)(vibe_param_get(PT(i, TK_SOUND)) + 0.5f); p->sound = s < 0 ? 0 : s >= FP_SOUNDS ? FP_SOUNDS - 1 : s;
     p->tone = vibe_param_get(PT(i, TK_TONE));
-    p->atk = vd_exp2((vibe_param_get(PT(i, TK_ATTACK)) - 0.5f) * 8.0f);
-    p->rel = vd_exp2((vibe_param_get(PT(i, TK_RELEASE)) - 0.5f) * 6.0f);
+    p->atk = fp_exp2((vibe_param_get(PT(i, TK_ATTACK)) - 0.5f) * 8.0f);
+    p->rel = fp_exp2((vibe_param_get(PT(i, TK_RELEASE)) - 0.5f) * 6.0f);
     p->space = vibe_param_get(PT(i, TK_SPACE)) * 2.0f;
     p->press = vibe_param_get(PT(i, TK_PRESS)) * 2.0f;
     p->slide = vibe_param_get(PT(i, TK_SLIDE)) * 2.0f;
@@ -872,11 +889,11 @@ void fp_engine_audio(const float *in, float *out_l, float *out_r, int frames)
   if (tm != cur_tm) { rd_old = rd_cur; reader_init(&rd_cur, tm); cur_tm = tm; xf = 0; }
   float vol = vibe_param_get(P_VOLUME), drive = 1.0f + vibe_param_get(P_DRIVE) * 4.0f;
   float echo_lvl = vibe_param_get(P_ECHO), rev_lvl = vibe_param_get(P_REVERB);
-  float sm = vd_coef(0.02f, SR);
+  float sm = fp_coef(0.02f, SR);
   int wob_on = (mask >> FX_WOB) & 1, crush_on = (mask >> FX_CRUSH) & 1, lp_on = (mask >> FX_LP) & 1, hp_on = (mask >> FX_HP) & 1,
       gate_on = (mask >> FX_GATE) & 1, pump_on = (mask >> FX_PUMP) & 1, echo_on = (mask >> FX_ECHO) & 1, frz_on = (mask >> FX_FREEZE) & 1;
   float lp_target = lp_on ? 180.0f + (1.0f - depth) * 1600.0f : 19000.0f, hp_target = hp_on ? 300.0f + depth * 3600.0f : 20.0f;
-  float fcoef = vd_coef(0.09f, SR);
+  float fcoef = fp_coef(0.09f, SR);
   /* the echo's time: three sixteenths of the beat the first loop made */
   float dtg = beat_len * 0.75f; while (dtg > DN - 64) dtg *= 0.5f; if (dtg < 512) dtg = 512;
   float pk[FP_PARTS] = { 0 }, opk = 0;
