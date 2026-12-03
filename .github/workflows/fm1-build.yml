@@ -1,0 +1,114 @@
+# FINGERPAINT, FM-1 edition (fm1/): tests it and builds its package on GitHub.
+#   host     the app in fm1-base's host simulator on the runner: fm1/app/tests/*.txt press the buttons and the keys
+#            and send the pad's MIDI, the log says what was checked, the screenshots are in the log as base64 PNG
+#   package  the real thing: fm1/out/fingerpaint-fm1-<version>.fwsc, identity FM-1_953
+# Built with fm1-base (github.com/charlesvestal/fm1-base, MPL-2.0) at the commit fm1/build.sh pins, and the
+# felucca-bsp commit that fm1-base pins. The toolchain is fetched by fm1-base's own tools/setup_toolchain.sh, every
+# download checked against the hashes in its tools/toolchain.lock: JieLi's Linux toolchain from JieLi's server, three
+# files of the JieLi AC79 SDK from gitee.com at a fixed commit, uv and the Python packages of its uv.lock.
+# It releases nothing and writes nothing back to the repository.
+name: fm1-build
+
+on:
+  push:
+    branches: ['main', 'claude/**']
+    paths: ['.github/workflows/fm1-build.yml', 'fm1/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: fm1-base and felucca-bsp, pinned
+        run: sh fm1/build.sh prepare
+
+      - uses: actions/cache@v4
+        with:
+          path: fm1/work/fm1-base/.toolchain/downloads
+          key: fm1-host-${{ runner.os }}-${{ hashFiles('fm1/work/fm1-base/tools/toolchain.lock') }}
+
+      - name: Python for the build tool (pinned, hash-checked)
+        run: |
+          sudo apt-get install -y -qq libfribidi0
+          fm1/work/fm1-base/tools/setup_toolchain.sh --only uv,python
+
+      - name: The app in the host simulator, its scripts
+        run: sh fm1/build.sh host
+
+      # (as text in the log, between @@FILE and @@END: for a session that can read logs but not artifacts)
+      - name: The screenshots and the screen reader's words in the log (base64)
+        if: always()
+        run: |
+          for f in fm1/out/host/*/*.png fm1/app/web/words/*.json fm1/firmware.json; do
+            [ -f "$f" ] || continue
+            echo "@@FILE ${f#fm1/out/host/} $(stat -c %s "$f")"
+            base64 -w 120 "$f"
+            echo "@@END"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fingerpaint-fm1-host
+          path: |
+            fm1/out/host/
+            fm1/app/web/words/
+          if-no-files-found: warn
+
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: fm1-base and felucca-bsp, pinned
+        run: sh fm1/build.sh prepare
+
+      - uses: actions/cache@v4
+        with:
+          path: fm1/work/fm1-base/.toolchain/downloads
+          key: fm1-package-${{ runner.os }}-${{ hashFiles('fm1/work/fm1-base/tools/toolchain.lock') }}
+
+      - name: Toolchain, SDK files and Python (pinned, hash-checked)
+        run: |
+          sudo apt-get install -y -qq libfribidi0
+          fm1/work/fm1-base/tools/setup_toolchain.sh --only uv,python,jieli,ac79-sdk
+
+      - name: Build the package
+        run: sh fm1/build.sh package
+
+      - name: The package and its SHA-256
+        run: |
+          ls -l fm1/out/
+          sha256sum fm1/out/*.fwsc
+          cat fm1/app/build/firmware.json
+
+      - name: The package in the log (base64)
+        run: |
+          for f in fm1/out/*.fwsc; do
+            echo "@@FILE $(basename "$f") $(stat -c %s "$f")"
+            base64 -w 120 "$f"
+            echo "@@END"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerpaint-fm1-fwsc
+          path: |
+            fm1/out/*.fwsc
+            fm1/app/build/firmware.json
+          if-no-files-found: error
