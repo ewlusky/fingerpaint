@@ -1520,7 +1520,12 @@ static void command(const fp_cmd *c)
       voice_off((uint32_t)i + 1, 0.8f); LT[i].on = 0;
       if (p->t_rec[i]) { ev_put(LT[i].part, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
     }
-    for (int i = 0; i < FP_PARTS; i++) { group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); } }
+    for (int i = 0; i < FP_PARTS; i++) {
+      /* the pad let go of the keys' notes: a layer being written says so too, or it plays the last bend and pressure
+         on from its next round's first note (as C_GLOBAL's "off" does) */
+      if (gon[i][G_LIVE] && rec_open(&PP[i])) { ev_put(i, E_GOFF, 0xFFFF, 0); PP[i].g_last[0] = PP[i].g_last[1] = PP[i].g_last[2] = -99; }
+      group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); }
+    }
     break;
   default: break;
   }

@@ -496,6 +496,22 @@ def check_qa():
     ok(int(fl[8]) >= 3 and not live, "qa: ALL NOTES OFF ends a held finger but keeps the field", " ".join(fl[:9]))
     ok(int(fx[5], 16) & 1, "qa: and keeps the latched effect", " ".join(fx))
 
+    # SHAPE: the pad bends the keys' notes while a layer is written, and the way to play changes before the finger
+    # lifts: the layer must play back as it was played (its note starts unbent every round, not with the last bend)
+    sc = ["set sound0 %d" % ix("SAW HERO"), "set bend 4", "tap PART1", "wait 50", "tap REC", "key 7 100", "wait 1500",
+          "key 7 0", "tap REC", "wait 200", "set mode 2", "wait 50", "tap REC", "key 2 100", "wait 300"] + finger(60, 100, 100) \
+        + ["midi 0xE1 0x55 0x42", "wait 400", "set mode 0", "wait 50", "key 2 0"] + lift(60) + ["wait 300", "tap REC", "mark go"] \
+        + ["wait 25", "print voices"] * 120
+    _, tr = run(sc, "qa_goff")
+    starts = [int(l[1]) for l in lines(tr, "on") if l[3] == "55" and l[5] == "L"]
+    first = []
+    for v in lines(tr, "voices"):
+        t = int(v[1])
+        if any(0 < t - s0 < 4000 for s0 in starts):
+            first += [float(x.split()[3]) for x in " ".join(v).split("|")[1:] if x.split()[1] == "55" and x.split()[2] == "1"]
+    ok(len(starts) >= 2 and first and max(abs(x - 55.0) for x in first) < 0.05,
+       "qa: a SHAPE layer cut by a change of the way to play starts unbent every round", str(first[:4]))
+
 
 CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 
