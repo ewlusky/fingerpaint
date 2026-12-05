@@ -5,8 +5,9 @@
  * the screen reader (announce.c), the keys' touch (lib/touch.c) and the Bluetooth device helper (lib/btdev.c) are in
  * scope. The sound engine (fpm_engine.c) and the player (fpm_play.c) are units of their own.
  *
- * Who does what: the audio interrupt reads MIDI and runs the player and the engine (app_render); the main loop reads
- * the panel, posts what the keys and loop buttons did to the player (fpp_post), owns the settings and draws. */
+ * Who does what: the audio interrupt reads MIDI and runs the player and the engine (app_render); the 1 kHz tick reads
+ * the keys and the loop buttons and posts what they did to the player (app_tick, fpp_post); the main loop reads the
+ * rest of the panel, owns the settings and draws. */
 #include "fpm_engine.h"
 #include "fpm_play.h"
 
@@ -42,7 +43,7 @@ static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX", "D
 static struct {
     char msg[2][24];                     /* a short message over the header */
     uint32_t msg_until;
-    uint32_t keys, btn;                  /* held at the last input */
+    uint32_t keys, btn;                  /* held at the last input (the keys: at the last tick, app_tick's) */
     uint8_t prs[NKEYS];                  /* each key's pressure as last sent */
     uint8_t page, row, top;              /* the page; SETUP's row, and the first row shown */
     uint8_t all;                         /* draw everything again */
@@ -55,6 +56,13 @@ static struct {
     uint32_t surf_n, surf_t;             /* MIDI messages from a pad, and when their count last moved */
     uint32_t h_head, h_pad, h_knob, h_sta, h_stb, h_tile[FP_PARTS], h_row[FA_ROWS];   /* what each strip shows */
 } fa_ui;
+
+static void fa_post(int ev, int a, int b)    /* the main loop's word to the player: the tick (app_tick) posts too, */
+{                                            /* and the queue has one writer at a time */
+    uint32_t f = plat_lock();
+    fpp_post(ev, a, b);
+    plat_unlock(f);
+}
 
 /* ------------------------------------------------------------------- text --- */
 #define FA_TXT 96u                       /* a line of text: the longest is what a screen reader hears of the page */
@@ -392,7 +400,7 @@ static void fa_link_save(void)           /* SAVE on the link page: link the pad 
     ev = btdev_save();
     if (ev == BTDEV_LET_GO) {
         fa_ui.hunt_until = 0;
-        fpp_post(PE_LINK_LOST, 0, 0);    /* (a finger still down on the pad let go of: its note-off will not come) */
+        fa_post(PE_LINK_LOST, 0, 0);    /* (a finger still down on the pad let go of: its note-off will not come) */
     }
     if (ev == BTDEV_CONNECTING)
         app_say("LINKING", btdev_name());
@@ -443,12 +451,12 @@ static void fa_link(uint32_t now)
                     app_say("PAD", "NO ANSWER");
             } else if (ev == BTDEV_LOST) {
                 app_say("PAD", "LOST");
-                fpp_post(PE_LINK_LOST, 0, 0);
+                fa_post(PE_LINK_LOST, 0, 0);
                 fa_ui.surf_t = 0;
                 fa_hunt(now);
             } else if (ev == BTDEV_COMPUTER_GONE) {  /* a computer or a tablet that played over Bluetooth went away
                                                        * mid-note: what its notes hold is let go (as for the pad) */
-                fpp_post(PE_LINK_LOST, 0, 0);
+                fa_post(PE_LINK_LOST, 0, 0);
             }
         }
     }
@@ -464,7 +472,7 @@ static void fa_link(uint32_t now)
         app_say("USB PAD", "LOST");
     }
     if (plat_usb_lost()) {               /* a USB session ended: what its notes hold is let go */
-        fpp_post(PE_LINK_LOST, 0, 0);
+        fa_post(PE_LINK_LOST, 0, 0);
         fa_ui.surf_t = 0;
     }
 }
@@ -721,7 +729,7 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
                                                             way through the same loop or paint; the old number, the old way */
         fa_part_t *p = &fa_set.part[sel];
         int32_t v = clamp((int32_t)p->dice + e, 1, FP_DICE);
-        fpp_post(PE_FX_USED, 0, 0);                  /* (letting FX go is no tap now) */
+        fa_post(PE_FX_USED, 0, 0);                  /* (letting FX go is no tap now) */
         if (v != (int32_t)p->dice) {
             p->dice = (uint8_t)v;
             fa_dirty = 1;
@@ -734,7 +742,7 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         fa_ti(&s2, v);
         app_say(t.t, s2.t);
     } else if (enc == EN_SELECT) {
-        fpp_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
+        fa_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
     } else if (enc == EN_ALGO) {
         fa_kpage(e);
     } else if (enc == EN_PRESET) {
@@ -847,10 +855,38 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
     plat_leds(b, kl);
 }
 
-static void fa_input(uint32_t now)
+/* The keys and the player's buttons (FX, the parts, REC, PLAY, SEQ) are read in the 1 kHz tick, not in the main
+ * loop: on the FM-1 a frame of the screen takes up to ~77 ms and the main loop stalls 26 ms a second without USB, so
+ * a note, or the REC press that sets a loop's length, read there came late by that much, each time by another
+ * amount. The buttons before the keys: FX then a key a moment later is FX's key, as it was played */
+static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once the keys' readings are set up) */
+static uint32_t fa_tick_btn;             /* the player's buttons held at the last tick */
+#define FA_TICK_BTNS (1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT | 1u << B_REC | 1u << B_PLAY \
+                      | 1u << B_SEQ)
+
+void app_tick(void)
 {
-    uint32_t keys, btn = plat_buttons(), k;
-    int32_t e;
+    uint32_t keys, btn, k;
+    if (!fa_tick_on)
+        return;
+    btn = plat_buttons() & FA_TICK_BTNS;
+    for (k = 0; k < NB; k++) {
+        uint32_t bit = 1u << k;
+        int down = (btn & bit) != 0u;
+        if (down == ((fa_tick_btn & bit) != 0u))
+            continue;
+        if (k == B_FX)
+            fpp_post(PE_BTN, PB_FX, down);
+        else if (k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT)
+            fpp_post(PE_BTN, PB_PART1 + (k == B_SEL ? 0 : k == B_ENV ? 1 : k == B_LFO ? 2 : 3), down);
+        else if (k == B_REC)
+            fpp_post(PE_BTN, PB_REC, down);
+        else if (k == B_PLAY)
+            fpp_post(PE_BTN, PB_PLAY, down);
+        else if (k == B_SEQ)
+            fpp_post(PE_BTN, PB_REDO, down);
+    }
+    fa_tick_btn = btn;
     touch_poll();                        /* the sensed keys' presses, velocities and pressure */
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {
@@ -869,22 +905,19 @@ static void fa_input(uint32_t now)
             }
         }
     }
+    fa_ui.keys = keys;
+}
+
+static void fa_input(uint32_t now)
+{
+    uint32_t keys = fa_ui.keys, btn = plat_buttons(), k;     /* (the keys as the tick last read them) */
+    int32_t e;
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         int down = (btn & bit) != 0u;
         if (down == ((fa_ui.btn & bit) != 0u))
             continue;
-        if (k == B_FX) {
-            fpp_post(PE_BTN, PB_FX, down);
-        } else if (k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT) {
-            fpp_post(PE_BTN, PB_PART1 + (k == B_SEL ? 0 : k == B_ENV ? 1 : k == B_LFO ? 2 : 3), down);
-        } else if (k == B_REC) {
-            fpp_post(PE_BTN, PB_REC, down);
-        } else if (k == B_PLAY) {
-            fpp_post(PE_BTN, PB_PLAY, down);
-        } else if (k == B_SEQ) {
-            fpp_post(PE_BTN, PB_REDO, down);
-        } else if (!down) {
+        if (!down || (FA_TICK_BTNS & bit)) {         /* (the player's buttons: the tick's) */
             continue;
         } else if (k == B_ARP) {                     /* the way to play, round */
             fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
@@ -914,7 +947,6 @@ static void fa_input(uint32_t now)
     for (k = 0; k < NE; k++)
         if ((e = plat_enc((int)k)) != 0)
             fa_turn((int)k, e, now);
-    fa_ui.keys = keys;
     fa_ui.btn = btn;
     fa_leds(btn, keys, now);
 }
@@ -1400,9 +1432,11 @@ static void fa_draw(uint32_t now)
 
 void app_ui_init(void)
 {
+    fa_tick_on = 0;                      /* (the tick stands down while the keys' readings are set up) */
     touch_on(1);                         /* velocity and pressure: the keys' readings on */
     touch_curve(fa_set.curve);
     touch_sens(fa_set.sens);
+    fa_tick_on = 1;
     lcd_fill(0, 0, 240, 240, C_BLACK);
     fa_ui.all = 1;
     if (!fa_ui.started) {                /* once: the pad's link as it was left */
@@ -1433,6 +1467,7 @@ void app_frame(void)
 void app_host_reboot(void)               /* the script's "reboot": what the panel and the screen kept in RAM is forgotten */
 {
     memset(&fa_ui, 0, sizeof fa_ui);
+    fa_tick_btn = 0;
     memset(fa_pi, 0, sizeof fa_pi);
     fa_dirty = 0;
     fa_gain = 0.0f;

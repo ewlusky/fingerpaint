@@ -521,6 +521,22 @@ def check_qa():
     m, l0, l1 = int(st[5]), int(st[12]), int(st[18])
     ok(m > 0 and l0 > 0 and l1 > 0 and l0 % m == 0 and l1 % m == 0, "qa: two first loops recorded at once share one length", " ".join(st[4:]))
 
+    # the keys and the loop buttons are read in the 1 kHz tick (app_tick), not in the main loop that waits a screen's
+    # frame (~77 ms on the FM-1) between looks; the player's queue has one writer at a time: the tick, or the main loop
+    # with the tick locked out (fa_post). The simulator's main loop never waits, so this is checked in the source
+    src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), open(os.path.join(APP, "app.c")).read(), flags=re.S)
+    fn, where = None, {}
+    for ln in src.split("\n"):
+        d = re.match(r"(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\s*\([^;]*$", ln)
+        if d and not ln.startswith((" ", "#", "}")):
+            fn = d.group(1)
+        for call in ("fpp_post", "touch_poll", "touch_keys", "plat_buttons"):
+            if call + "(" in ln:
+                where.setdefault(call, set()).add(fn)
+    tick = "#define APP_TICK" in open(os.path.join(APP, "app.h")).read()
+    ok(tick and where.get("fpp_post") == {"app_tick", "fa_post"} and where.get("touch_poll") == {"app_tick"}
+       and where.get("touch_keys") == {"app_tick"}, "qa: the keys and the loop buttons are read in the tick; the main loop posts locked", str(where))
+
 
 CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 
