@@ -471,7 +471,22 @@ def check_field():
     ok(sts[2][11] == "0" and not [x for x in L if x[0] > m["c2"] + 3000], "field: FX + REC again clears the part")
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field)]
+# ------------------------------------------------------------------------------------- adversarial QA ----
+def held_after(tr):
+    """the notes still sounding at the last 'print voices' (a loop's or not)"""
+    return int(lines(tr, "voices")[-1][2])
+
+
+def check_qa():
+    pad = "set sound0 %d" % ix("SWELL PAD")                  # (a sound that holds as long as the note does)
+    # MPE changed in SETUP while a note is held: the note-off comes the other way (pad <-> keyboard), the note must end
+    _, tr = run([pad, "wait 50"] + finger(60, 100, 80) + ["wait 300", "set mpe 2", "wait 30"] + lift(60) + ["wait 4s", "print voices"], "qa_mpe1")
+    ok(held_after(tr) == 0, "qa: a pad's note held while MPE goes OFF ends when the finger lifts", " ".join(lines(tr, "voices")[-1]))
+    _, tr = run([pad, "wait 50", "midi 0x90 62 100", "wait 300", "set mpe 1", "wait 30", "midi 0x80 62 0", "wait 4s", "print voices"], "qa_mpe2")
+    ok(held_after(tr) == 0, "qa: a keyboard's note held while MPE goes EVERY CHANNEL ends when the key comes up", " ".join(lines(tr, "voices")[-1]))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
