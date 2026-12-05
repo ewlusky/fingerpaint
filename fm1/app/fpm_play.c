@@ -22,7 +22,7 @@ static float SR = 44100.0f;
 static uint32_t now;                                 /* frames since the start; it goes round, only differences count */
 static int mode_now, sel, fxbtn, fx_used;
 static uint32_t fx_t0;
-static int lay_now = LY_KEY, lay5 = LY_KEY, follow_off, grid_prev;
+static int lay_now = LY_KEY, lay5 = LY_KEY, follow_off, grid_prev, mpe_prev;
 static float bend_learned = 48.0f;
 
 static float f_clamp(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -386,7 +386,9 @@ void fpp_midi(int status, int d1, int d2)
     return;
   }
   if (st == 0xB0) {
-    if (d1 == 120 || d1 == 123) { release_all(1); fpp_st.fingers = 0; return; }
+    /* 123 ALL NOTES OFF (a DAW sends it on every channel when it stops) lets the held notes go and nothing else: the
+       painted fields and the latched effects are the player's. 120 ALL SOUND OFF silences those too */
+    if (d1 == 120 || d1 == 123) { release_all(d1 == 120); fpp_st.fingers = 0; return; }
     if (d1 == 101) { m->rpn_m = (uint8_t)d2; return; }
     if (d1 == 100) { m->rpn_l = (uint8_t)d2; return; }
     if (d1 == 6 && m->rpn_m == 0 && m->rpn_l == 0) {     /* the pad says how far its glide reaches (on its fingers' channels) */
@@ -582,7 +584,7 @@ void fpp_init(float sr)
   SR = sr > 8000.0f ? sr : 44100.0f;
   fp_fx_live = -1.0f; fp_fx_mask = 0; select_part(0);
   fpp_st.layout = lay_now; fpp_st.bend_st = (int32_t)bend_learned;
-  mode_now = fpp_set.mode; grid_prev = fpp_set.grid;
+  mode_now = fpp_set.mode; grid_prev = fpp_set.grid; mpe_prev = fpp_set.mpe;
 }
 
 void fpp_block(int frames)
@@ -592,6 +594,9 @@ void fpp_block(int frames)
   if (m < 0 || m >= FPM_MODES) m = FPM_DUO;
   if (m != mode_now) { release_all(0); mode_now = m; fpp_st.fingers = 0; }
   if (fpp_set.grid != grid_prev) { grid_prev = fpp_set.grid; follow_off = 0; }   /* set to FOLLOW again: it follows again */
+  /* MPE changed (SETUP) while a note is held: its note-off would go the other way (pad <-> keyboard) and miss it, and
+     the note would hang. What the pad and a keyboard hold is let go now, as when the link is lost */
+  if (fpp_set.mpe != mpe_prev) { mpe_prev = fpp_set.mpe; link_lost(); fpp_st.fingers = 0; }
   fpp_st.layout = layout();
   fpp_st.bend_st = (int32_t)bend_range();
   uint32_t w = pqw;
