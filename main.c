@@ -1007,7 +1007,7 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_PLAY) { fpv_send(C_PLAY, 0, 0, 0, 0, 0); break; }
     if (b == VB_STOP) {
       if (shift) {
-        if (armed(clear_all_until)) { fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("ALL LOOPS CLEARED"); clear_all_until = 0; }
+        if (armed(clear_all_until)) { fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }
         else { clear_all_until = now_f() + (uint64_t)(SR * 2.5f); say("SHIFT+STOP AGAIN: CLEAR ALL"); }
       } else fpv_send(C_STOP, 0, 0, 0, 0, 0);
       break;
