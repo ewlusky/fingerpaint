@@ -198,7 +198,12 @@ def check_v09():
     ok(len(a) == ref["frames"] and got.shape == want.shape, "v09: as long as it was", "%d frames, was %d" % (len(a), ref["frames"]))
     if got.shape == want.shape:
         loud = np.maximum(got, want) > -700
-        worst = int(np.abs(got - want)[loud].max()) if loud.any() else 0
+        # 0.9's echo started reading from before its buffer (its first time was 0.75 of a beat, the buffer 0.55):
+        # what it read there was whatever lay in memory. Its first time is now the beat's own, so the echo of the
+        # first 5 s (the first 64 windows) may differ by up to 1 dB; everything after must be as it was.
+        diff = np.abs(got - want)
+        diff[:64] = np.maximum(diff[:64] - 8, 0)
+        worst = int(diff[loud].max()) if loud.any() else 0
         ok(worst <= 2, "v09: its sounds, loops and effects as they were", "a window is %.1f dB off" % (worst / 10))
 
 
@@ -471,7 +476,74 @@ def check_field():
     ok(sts[2][11] == "0" and not [x for x in L if x[0] > m["c2"] + 3000], "field: FX + REC again clears the part")
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field)]
+# ------------------------------------------------------------------------------------- adversarial QA ----
+def held_after(tr):
+    """the notes still sounding at the last 'print voices' (a loop's or not)"""
+    return int(lines(tr, "voices")[-1][2])
+
+
+def check_qa():
+    pad = "set sound0 %d" % ix("SWELL PAD")                  # (a sound that holds as long as the note does)
+    # MPE changed in SETUP while a note is held: the note-off comes the other way (pad <-> keyboard), the note must end
+    _, tr = run([pad, "wait 50"] + finger(60, 100, 80) + ["wait 300", "set mpe 2", "wait 30"] + lift(60) + ["wait 4s", "print voices"], "qa_mpe1")
+    ok(held_after(tr) == 0, "qa: a pad's note held while MPE goes OFF ends when the finger lifts", " ".join(lines(tr, "voices")[-1]))
+    _, tr = run([pad, "wait 50", "midi 0x90 62 100", "wait 300", "set mpe 1", "wait 30", "midi 0x80 62 0", "wait 4s", "print voices"], "qa_mpe2")
+    ok(held_after(tr) == 0, "qa: a keyboard's note held while MPE goes EVERY CHANNEL ends when the key comes up", " ".join(lines(tr, "voices")[-1]))
+
+    # ALL NOTES OFF (CC 123, a DAW's stop, on any channel) lets held notes go; the field and the latched effects stay
+    sc = field_pre() + PAINT + ["wait 200", "btn FX 1", "key 0 100", "wait 30", "key 0 0", "wait 30", "key 0 100", "wait 30",
+                                "key 0 0", "btn FX 0", "wait 100"] + finger(67, 100, 80) + ["wait 200", "midi 0xB1 123 0",
+                                "wait 4s", "print field 0", "print voices", "print fx"] + finger(69, 100, 80) + ["wait 300"]
+    _, tr = run(sc, "qa_cc123")
+    fl = lines(tr, "field")[-1]
+    live = [v for v in " ".join(lines(tr, "voices")[-1]).split("|")[1:] if v.split()[2] == "0"]
+    fx = lines(tr, "fx")[-1]
+    ok(int(fl[8]) >= 3 and not live, "qa: ALL NOTES OFF ends a held finger but keeps the field", " ".join(fl[:9]))
+    ok(int(fx[5], 16) & 1, "qa: and keeps the latched effect", " ".join(fx))
+
+    # SHAPE: the pad bends the keys' notes while a layer is written, and the way to play changes before the finger
+    # lifts: the layer must play back as it was played (its note starts unbent every round, not with the last bend)
+    sc = ["set sound0 %d" % ix("SAW HERO"), "set bend 4", "tap PART1", "wait 50", "tap REC", "key 7 100", "wait 1500",
+          "key 7 0", "tap REC", "wait 200", "set mode 2", "wait 50", "tap REC", "key 2 100", "wait 300"] + finger(60, 100, 100) \
+        + ["midi 0xE1 0x55 0x42", "wait 400", "set mode 0", "wait 50", "key 2 0"] + lift(60) + ["wait 300", "tap REC", "mark go"] \
+        + ["wait 25", "print voices"] * 120
+    _, tr = run(sc, "qa_goff")
+    starts = [int(l[1]) for l in lines(tr, "on") if l[3] == "55" and l[5] == "L"]
+    first = []
+    for v in lines(tr, "voices"):
+        t = int(v[1])
+        if any(0 < t - s0 < 4000 for s0 in starts):
+            first += [float(x.split()[3]) for x in " ".join(v).split("|")[1:] if x.split()[1] == "55" and x.split()[2] == "1"]
+    ok(len(starts) >= 2 and first and max(abs(x - 55.0) for x in first) < 0.05,
+       "qa: a SHAPE layer cut by a change of the way to play starts unbent every round", str(first[:4]))
+
+    # a first loop over a field waits for its bar; its field is taken (FX + REC) and another part's first loop, of a
+    # free length, sets the length before the bar is up: the waiting one must fit that length, not drift against it
+    sc = field_pre() + PAINT + ["wait 300", "tap REC", "wait 1000", "tap REC"] + fx_tap("REC") + ["tap PART2", "tap REC",
+         "wait 450", "tap REC", "wait 3s", "print st"]
+    _, tr = run(sc, "qa_lens")
+    st = lines(tr, "st")[-1]
+    m, l0, l1 = int(st[5]), int(st[12]), int(st[18])
+    ok(m > 0 and l0 > 0 and l1 > 0 and l0 % m == 0 and l1 % m == 0, "qa: two first loops recorded at once share one length", " ".join(st[4:]))
+
+    # the keys and the loop buttons are read in the 1 kHz tick (app_tick), not in the main loop that waits a screen's
+    # frame (~77 ms on the FM-1) between looks; the player's queue has one writer at a time: the tick, or the main loop
+    # with the tick locked out (fa_post). The simulator's main loop never waits, so this is checked in the source
+    src = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), open(os.path.join(APP, "app.c")).read(), flags=re.S)
+    fn, where = None, {}
+    for ln in src.split("\n"):
+        d = re.match(r"(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\s*\([^;]*$", ln)
+        if d and not ln.startswith((" ", "#", "}")):
+            fn = d.group(1)
+        for call in ("fpp_post", "touch_poll", "touch_keys", "plat_buttons"):
+            if call + "(" in ln:
+                where.setdefault(call, set()).add(fn)
+    tick = "#define APP_TICK" in open(os.path.join(APP, "app.h")).read()
+    ok(tick and where.get("fpp_post") == {"app_tick", "fa_post"} and where.get("touch_poll") == {"app_tick"}
+       and where.get("touch_keys") == {"app_tick"}, "qa: the keys and the loop buttons are read in the tick; the main loop posts locked", str(where))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

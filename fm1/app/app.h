@@ -28,6 +28,8 @@ void app_ui_init(void);
 void app_frame(void);
 void app_input_only(void);
 void app_say(const char *a, const char *b);
+#define APP_TICK                         /* the keys and the loop buttons, read every millisecond (app.c) */
+void app_tick(void);
 
 /* the host simulator: the app's own checks (the "expect" of the scripts in tests/), and what its "reboot" forgets */
 #define APP_HOST_EXPECT
