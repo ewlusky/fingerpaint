@@ -1,8 +1,8 @@
 // every sound once: a single touch (strike 0.8, pressed to 0.6), then a soft one and a hard pressed one
-export const seconds = 62;
+export const seconds = 92;
 export default (S) => {
-  const bass = new Set([4, 5, 6, 7]), drums = new Set([17, 18, 19]);
-  for (let s = 0; s < 20; s++) {
+  const bass = new Set([7, 8, 9, 10, 11]), drums = new Set([27, 28, 29]);   // (README "The sounds": thirty, B steps through them)
+  for (let s = 0; s < 30; s++) {
     const t = 0.5 + s * 3.0;
     if (s) S.enc(t - 0.3, 5, 1);
     const n = bass.has(s) ? 40 : 60;
