@@ -476,6 +476,56 @@ def check_field():
     ok(sts[2][11] == "0" and not [x for x in L if x[0] > m["c2"] + 3000], "field: FX + REC again clears the part")
 
 
+# ------------------------------------------------------------------------------------------------- MOTION ----
+def check_motion():
+    """GLIDE: a note slides in from the part's last one; VIBRATO and TREMOLO come in after DELAY"""
+    sq = ix("SQUEEZEBOX")                    # held, poly, no glide or vibrato of its own
+    hz = 440 * 2 ** ((67 - 69) / 12)
+
+    def two(extra):
+        s = ["set sound0 %d" % sq] + extra + ["wait 50"] + finger(60) + ["wait 500"] + lift(60) + ["wait 1500", "mark b"] \
+            + finger(67) + ["wait 2500"] + lift(67) + ["wait 300"]
+        a, tr = run(s, "motion")
+        b = [int(l.split()[1]) for l in tr if l.startswith("on")][1]
+        return a.mean(axis=1), b
+
+    def win(m, b, t0, t1):
+        return m[b + int(t0 * SR):b + int(t1 * SR)]
+
+    def cents(f):
+        return 1200 * np.log2(f / hz)
+
+    def pitch(x):                            # (near the note: its octaves are no answer here)
+        return globals()["pitch"](x, hz * 0.6, hz * 1.5)
+
+    m, b = two([])
+    ok(abs(cents(pitch(win(m, b, 0.01, 0.07)))) < 10, "motion: GLIDE 0, a note starts on its pitch", "%.1f c" % cents(pitch(win(m, b, 0.01, 0.07))))
+    m, b = two(["set porta0 0.5"])
+    e, l = cents(pitch(win(m, b, 0.01, 0.07))), cents(pitch(win(m, b, 0.7, 0.8)))
+    ok(e < -150 and abs(l) < 8, "motion: GLIDE 50, a note slides in from the part's last one, a second and a half later too",
+       "%.0f c, then %.1f c" % (e, l))
+    st = [cents(pitch(win(m, b, t, t + 0.05))) for t in np.arange(0.0, 0.6, 0.05)]
+    ok(all(st[i + 1] >= st[i] - 3 for i in range(len(st) - 1)), "motion: and it slides one way, no overshoot", " ".join("%.0f" % c for c in st))
+
+    m, b = two(["set vib0 0.7", "set vdelay0 0.5"])
+    pre = [cents(pitch(win(m, b, t, t + 0.05))) for t in np.arange(0.1, 0.55, 0.05)]
+    post = [cents(pitch(win(m, b, t, t + 0.04))) for t in np.arange(1.0, 2.2, 0.03)]
+    ok(max(abs(c) for c in pre) < 6, "motion: VIBRATO waits for DELAY (0.6 s)", "%.1f c" % max(abs(c) for c in pre))
+    ok(max(post) - min(post) > 50, "motion: then it sways", "%.0f c either way" % ((max(post) - min(post)) / 2))
+    m, b = two(["set vib0 0.7", "set vdelay0 0"])
+    early = [cents(pitch(win(m, b, t, t + 0.04))) for t in np.arange(0.3, 1.2, 0.03)]
+    ok(max(early) - min(early) > 50, "motion: DELAY 0, it sways almost at once", "%.0f c" % ((max(early) - min(early)) / 2))
+
+    m2, b2 = two([])                         # (the sound's own beating, for comparison)
+    r0, r1 = wobble(win(m2, b2, 0.08, 0.34), 441), wobble(win(m2, b2, 0.9, 2.2), 441)
+    m, b = two(["set trem0 0.8", "set vdelay0 0.3"])
+    w0, w1 = wobble(win(m, b, 0.08, 0.34), 441), wobble(win(m, b, 0.9, 2.2), 441)
+    ok(w0 < r0 * 1.15 + 0.01 and w1 > r1 * 2.0, "motion: TREMOLO waits for DELAY, then the level pulses",
+       "%.3f then %.3f (without it %.3f, %.3f)" % (w0, w1, r0, r1))
+    lv = [rms(win(m, b, t, t + 0.02)) for t in np.arange(0.9, 2.2, 0.02)]
+    ok(min(lv) < 0.45 * max(lv), "motion: TREMOLO 80 dips the level deep", "%.2f" % (min(lv) / max(lv)))
+
+
 # ------------------------------------------------------------------------------------- adversarial QA ----
 def held_after(tr):
     """the notes still sounding at the last 'print voices' (a loop's or not)"""
@@ -543,7 +593,7 @@ def check_qa():
        and where.get("touch_keys") == {"app_tick"}, "qa: the keys and the loop buttons are read in the tick; the main loop posts locked", str(where))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("motion", check_motion), ("qa", check_qa)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

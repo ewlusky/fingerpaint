@@ -219,7 +219,7 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w)
 enum { OP_ON = 1, OP_RETRIG, OP_OFF, OP_KILL, OP_CHOKE, OP_BEND, OP_PRESS, OP_SLIDE, OP_GBEND, OP_GPRESS, OP_GSLIDE, OP_GOFF };
 typedef struct { uint8_t sub, kind, a, pad; float v; } vop;
 #define FP_OPS 16
-typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed, lane; float vel, gb, gp, gs; } onrec;
+typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed, lane; float vel, gb, gp, gs, from; } onrec;   /* from: the pitch it glides from */
 #define FP_ONR 24
 static onrec ONR[FP_ONR];
 static int n_onr;
@@ -230,7 +230,9 @@ typedef struct {                                     /* what sounds: the voices'
   float vel, lift;
   float bend_t, press_t, slide_t, bend, press, slide;   /* what the finger says, and smoothed */
   float gb, gp, gs;                                  /* what the pad says to every key of the voice's group */
-  float note_cur;                                    /* the pitch it glides from (mono) */
+  float note_cur;                                    /* the pitch it is on, gliding to its note */
+  float gl;                                          /* GLIDE: semitones a second, to arrive in the knob's time (0: the sound's own glide) */
+  float mt;                                          /* time since the note began (a mono note: since it was taken over): MOTION's vibrato and tremolo come after DELAY */
   float ph1, ph2, ph3, phs, fbz, dt, g;
   float env, a_inc, d_coef, r_coef, sus;
   float fe;                                          /* the filter's envelope, 1 -> 0 */
@@ -262,7 +264,10 @@ static int cur_sub;                                  /* the step of the block th
 typedef struct {
   int sound; float tone, atk, rel, space, press, slide, glide; int oct; float level, pan; int mute;
   uint32_t dens, dp, seed; float drift; int hold, rate, stay;   /* DENSITY and DRIFT of 65536, the dice, a variation's stay, the field's step and paint */
+  float porta, vib, vdly, trem;                      /* MOTION: glide added (s), vibrato (semitones), its delay (s), tremolo's depth */
 } partprm;
+static float g_last[FP_PARTS], g_from[FP_PARTS];     /* MOTION's glide: a part's last note, and where the notes of that moment glide from */
+static uint32_t g_stamp[FP_PARTS];                   /* (the block and step of that moment: a chord's notes glide from one place) */
 static partprm PR[FP_PARTS];
 static uint32_t drift_t;                             /* where DRIFT's slow wander is: 256 a move, a move every two beats */
 #ifdef FP_TEST_TRACE
@@ -313,6 +318,13 @@ static void voice_on(uint32_t own, int group, int part, int note, float vel, int
   onrec *o = &ONR[n_onr];
   o->part = (uint8_t)part; o->note = (uint8_t)note; o->autop = (uint8_t)autop; o->loop = (own & (OWN_LOOP | OWN_FIELD)) != 0; o->sound = (uint8_t)si;
   o->vel = vel; o->seed = ++vage; o->lane = o->loop ? dice_lane(p->seed, own) | 1u : 0u;
+  o->from = (float)note;
+  if (s->kind != K_DRUM) {                            /* GLIDE: a note slides in from the part's last one, a chord's notes from one place */
+    uint32_t stamp = (fp_st.blocks << 6) + (uint32_t)cur_sub + 1u;
+    if (stamp != g_stamp[part]) { g_from[part] = g_stamp[part] ? g_last[part] : (float)note; g_stamp[part] = stamp; }
+    if (p->porta > 0) o->from = g_from[part];
+    g_last[part] = (float)note;
+  }
 #ifdef FP_TEST_TRACE
   fp_test_note(part, note, vel, own, cur_sub);
 #endif
@@ -392,7 +404,8 @@ static void op_apply(vrender *v, int idx, const vop *op)
     const onrec *o = &ONR[op->a]; const fp_sound *s = &SOUNDS[o->sound];
     memset(v, 0, sizeof *v);
     v->on = 1; v->gate = 1; v->part = o->part; v->note = o->note; v->kind = (uint8_t)s->kind; v->autop = o->autop; v->loop = o->loop;
-    v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = (float)o->note;
+    v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = o->from;
+    if (PR[o->part].porta > 0) v->gl = f_abs((float)o->note - o->from) / (s->porta + PR[o->part].porta);
     v->nz = 0x9E3779B9u ^ (o->seed * 2654435761u); if (!v->nz) v->nz = 1;
     { int w = o->note * 37, q = (int)((float)w * (1.0f / 13.0f) + 0.01f);   /* w mod 13, without an integer divide (felucca-bsp docs/CPU.md) */
       v->pan = ((float)(w - 13 * q) - 6.0f) * (0.3f / 6.0f); }
@@ -412,7 +425,8 @@ static void op_apply(vrender *v, int idx, const vop *op)
   case OP_RETRIG: {
     const onrec *o = &ONR[op->a];
     if (!v->on) break;
-    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1;
+    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0;
+    v->gl = PR[o->part].porta > 0 ? f_abs((float)o->note - v->note_cur) / (v->s->porta + PR[o->part].porta) : 0.0f;
     break; }
   case OP_OFF:
     if (!v->on || !v->gate) break;
@@ -514,10 +528,17 @@ static void voice_render(vrender *v, int idx, float *out)
   }
 
   /* pitch: the note (gliding there if mono), the bend as far as GLIDE lets it, vibrato from PRESS and by itself */
-  if (s->porta > 0) { float pc = 1.0f - f_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; } else v->note_cur = (float)v->note;
+  if (p->porta > 0 && v->gl > 0) {                    /* GLIDE: straight there, in the knob's time (added to the sound's own) */
+    float d = (float)v->note - v->note_cur, st = v->gl * dts;
+    v->note_cur = d > st ? v->note_cur + st : d < -st ? v->note_cur - st : (float)v->note;
+  } else if (s->porta > 0) { float pc = 1.0f - f_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; }
+  else v->note_cur = (float)v->note;
   v->vibph += 5.6f * dts; if (v->vibph >= 1) v->vibph -= 1;
   float vd = s->pvib * press;
   if (s->vibd > 0 && v->t > s->vibdly) { float rmp = (v->t - s->vibdly) * 3.0f; vd += s->vibd * (rmp > 1 ? 1 : rmp); }
+  float mr = 0;                                       /* MOTION: the late vibrato and tremolo, faded in over a quarter of a second after DELAY */
+  v->mt += dts;
+  if ((p->vib > 0 || p->trem > 0) && v->mt > p->vdly) { mr = (v->mt - p->vdly) * 4.0f; if (mr > 1) mr = 1; vd += p->vib * mr; }
   float pn = v->note_cur + v->bend * p->glide + (vd != 0 ? vd * fsin(v->vibph) : 0.0f);
   float freq = f_mtof(pn);
   if (freq > SR * 0.45f) freq = SR * 0.45f;
@@ -534,6 +555,7 @@ static void voice_render(vrender *v, int idx, float *out)
   float pa = s->pamp, pe = press > 1 ? 1 : press;
   float vg = v->vel * (0.35f + 0.65f * v->vel); vg += (1.0f - vg) * pa * 0.5f;   /* (a sound that PRESS drives listens less to the strike) */
   float g1 = vg * (1.0f - pa + pa * pe * (0.3f + 0.7f * pe) * 1.25f) * s->gain;
+  if (mr > 0 && p->trem > 0) g1 *= 1.0f - p->trem * mr * (0.5f - 0.5f * fsin(v->vibph + 0.25f));   /* (in step with the vibrato) */
   float g0 = v->g, dg = (g1 - g0) * (1.0f / (float)n);
   v->g = g1;
   float mod = s->pmod * press + s->smod * slide;
@@ -1458,6 +1480,7 @@ void fp_engine_init(float sr)
     p->tone = p->attack = p->release = p->space = p->press = p->slide = 0.5f; p->glide = 1.0f;
     p->level = 0.8f; p->pan = i == 2 ? 0.2f : i == 0 ? -0.1f : 0.0f;
     p->density = 1.0f; p->drift = 0.0f; p->rate = 1; p->stay = 2; p->dice = 1;
+    p->porta = p->vib = p->trem = 0.0f; p->vdelay = 0.3f;
     PR[i].dens = 65536u; PR[i].rate = 1; PR[i].stay = 2; PR[i].hold = 4; FD[i].k = -1;
     PR[i].atk = PR[i].rel = 1; PR[i].press = PR[i].slide = PR[i].glide = 1; PR[i].tone = 0.5f; PR[i].space = 1.0f; PR[i].level = 0.8f; PR[i].sound = DEF_SOUND[i];
     smooth_lvl[i] = p->level; smooth_pan[i] = p->pan;
@@ -1586,6 +1609,10 @@ void fp_block_begin(int frames)
     p->oct = u->oct < -2 ? -2 : u->oct > 2 ? 2 : u->oct;
     p->dens = (uint32_t)(f_clamp(u->density, 0, 1) * 65536.0f);
     p->drift = f_clamp(u->drift, 0, 1); p->dp = (uint32_t)(p->drift * 65536.0f);
+    { float k = f_clamp(u->porta, 0, 1); p->porta = k * k * 0.6f;              /* GLIDE: up to 0.6 s more (half way: 0.15 s) */
+      p->vib = f_clamp(u->vib, 0, 1);                                            /* VIBRATO: up to a semitone either way (30: a chip lead's) */
+      p->vdly = f_clamp(u->vdelay, 0, 1) * 1.2f;                                 /* DELAY: up to 1.2 s */
+      p->trem = f_clamp(u->trem, 0, 1) * 0.9f; }                                 /* TREMOLO: down to a tenth at its deepest */
     p->hold = p->drift > 0.66f ? 1 : p->drift > 0.33f ? 2 : 4;
     p->rate = u->rate < 0 ? 0 : u->rate >= FP_RATES ? FP_RATES - 1 : u->rate;
     p->stay = u->stay < 0 ? 0 : u->stay >= FP_STAYS ? FP_STAYS - 1 : u->stay;

@@ -13,9 +13,9 @@ expect dice0 1
 expect tempo 120
 expect field0 0
 expect fstep0 -1
-# the knobs' fifth page: a click of ALGO to the left of PLAY
+# the knobs' sixth page: a click of ALGO to the left of PLAY
 turn ALGO -1
-expect kpage 4
+expect kpage 5
 shot dice.png
 turn K1 -5
 expect density0 90
@@ -148,7 +148,7 @@ expect stay0 5
 expect dice0 7
 expect tempo 90
 expect mode 4
-expect kpage 4
+expect kpage 5
 # a screen reader hears the page's knobs and the dice number
 listen
 wait 100

@@ -12,11 +12,12 @@
 #include "fpm_play.h"
 
 /* ---------------------------------------------------------------- settings --- */
-#define FA_MAGIC 0x46504132u             /* the settings record; another magic loads the defaults */
+#define FA_MAGIC 0x46504133u             /* the settings record; another magic loads the defaults */
 typedef struct {
     uint8_t sound, tone, attack, release, space, press, slide, glide, level, pan;   /* a sound, then 0..100 each */
     uint8_t density, drift;              /* what the part plays by itself: how much of it (100 = all), how far it wanders (0 = not) */
     uint8_t rate, stay, dice, rsv;       /* its field: the step, how long paint stays, the dice number 1..FP_DICE */
+    uint8_t porta, vib, vdelay, trem;    /* MOTION: GLIDE, VIBRATO, DELAY, TREMOLO, 0..100 */
 } fa_part_t;
 typedef struct {
     uint32_t magic;
@@ -33,8 +34,8 @@ static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N };
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX", "DICE"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE"};
 #define FA_TEMPO_LO 75
 #define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
@@ -194,6 +195,7 @@ static void fa_defaults(void)
         p->rate = 1;                                         /* a field: eighths, its paint gone in four bars */
         p->stay = 2;
         p->dice = 1;
+        p->vdelay = 30;                                      /* MOTION: no glide, no vibrato or tremolo; when they come, after 0.36 s */
     }
 }
 
@@ -247,6 +249,10 @@ static void fa_load(void)                /* the saved settings, or the defaults 
         p->rate = fa_lim(p->rate, FP_RATES - 1);
         p->stay = fa_lim(p->stay, FP_STAYS - 1);
         p->dice = (uint8_t)clamp((int32_t)p->dice, 1, FP_DICE);
+        p->porta = fa_lim(p->porta, 100);
+        p->vib = fa_lim(p->vib, 100);
+        p->vdelay = fa_lim(p->vdelay, 100);
+        p->trem = fa_lim(p->trem, 100);
     }
     fa_set.pad_name[20] = 0;
 }
@@ -285,6 +291,10 @@ static void fa_apply(void)
         p->rate = s->rate;
         p->stay = s->stay;
         p->dice = s->dice;
+        p->porta = (float)s->porta * 0.01f;
+        p->vib = (float)s->vib * 0.01f;
+        p->vdelay = (float)s->vdelay * 0.01f;
+        p->trem = (float)s->trem * 0.01f;
     }
     fp_prm.fx_depth = (float)fa_set.fx_depth * 0.01f;
     fp_prm.drive = (float)fa_set.drive * 0.01f;
@@ -638,7 +648,8 @@ static void fa_item(int it, int32_t d, fa_txt *o)
 static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob i of a page: its setting and name */
 {
     static const char *const NAME[FA_KP_N][4] = {{"TONE", "SPACE", "PRESS", "SLIDE"},
-                                                 {"ATTACK", "RELEASE", "GLIDE", "PAN"},
+                                                 {"ATTACK", "RELEASE", "BEND", "PAN"},
+                                                 {"GLIDE", "VIBRATO", "DELAY", "TREMOLO"},
                                                  {"PART 1", "PART 2", "PART 3", "PART 4"},
                                                  {"DEPTH", "ECHO", "REVERB", "DRIVE"},
                                                  {"DENSITY", "DRIFT", "RATE", "STAY BARS"}};
@@ -649,6 +660,8 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
         return i == 0 ? &p->tone : i == 1 ? &p->space : i == 2 ? &p->press : &p->slide;
     case FA_KP_SOUND:
         return i == 0 ? &p->attack : i == 1 ? &p->release : i == 2 ? &p->glide : &p->pan;
+    case FA_KP_MOTION:
+        return i == 0 ? &p->porta : i == 1 ? &p->vib : i == 2 ? &p->vdelay : &p->trem;
     case FA_KP_MIX:
         return &fa_set.part[i].level;
     case FA_KP_DICE:
@@ -674,6 +687,16 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
             fa_ti(o, BARS[v]);
         else
             fa_ts(o, "ALWAYS");
+    } else if (page == FA_KP_MOTION && (i == 0 || i == 2)) {   /* GLIDE (added to the sound's own) and DELAY: in ms */
+        int32_t ms = i == 0 ? (int32_t)(v * v * 6u / 100u) : (int32_t)v * 12;
+        if (ms < 1)
+            ms = 1;
+        if (i == 0 && v == 0u) {
+            fa_ts(o, "OFF");
+        } else {
+            fa_ti(o, ms);
+            fa_ts(o, "MS");
+        }
     } else if (page == FA_KP_SOUND && i == 3) {      /* PAN: L50 .. C .. R50 */
         if (v == 50u)
             fa_ts(o, "C");
@@ -686,7 +709,7 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
-static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MIX, FX and round */
+static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MOTION, MIX, FX, DICE and round */
 {
     fa_set.kpage = (uint8_t)(((int32_t)fa_set.kpage + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N);
     app_say("KNOBS", FA_KP_NAME[fa_set.kpage]);
@@ -1533,6 +1556,14 @@ int app_expect(const char *what, int *got)
         *got = fa_set.part[i].level;
     else if (!strncmp(what, "density", 7))
         *got = fa_set.part[i].density;
+    else if (!strncmp(what, "porta", 5))
+        *got = fa_set.part[i].porta;
+    else if (!strncmp(what, "vib", 3))
+        *got = fa_set.part[i].vib;
+    else if (!strncmp(what, "vdelay", 6))
+        *got = fa_set.part[i].vdelay;
+    else if (!strncmp(what, "trem", 4))
+        *got = fa_set.part[i].trem;
     else if (!strncmp(what, "drift", 5))
         *got = fa_set.part[i].drift;
     else if (!strncmp(what, "rate", 4))

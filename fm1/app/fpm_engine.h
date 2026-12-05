@@ -58,6 +58,7 @@ typedef struct {
   float tone, attack, release, space, press, slide, glide;   /* 0..1, 0.5 = as the sound was made (glide: 1 = all the way) */
   float level, pan;                   /* 0..1, -1..1 */
   float density, drift;               /* what the part plays by itself: how much of it sounds (1 = all), how far it wanders (0 = not) */
+  float porta, vib, vdelay, trem;     /* MOTION, 0..1: notes glide into each other, a vibrato and a tremolo come in late (0 = as the sound was made) */
   int32_t rate, stay, dice;           /* its field: the step 0..FP_RATES-1, how long paint stays 0..FP_STAYS-1, the dice 1..FP_DICE */
 } fp_part_prm;
 typedef struct {
