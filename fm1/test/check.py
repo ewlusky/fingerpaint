@@ -198,7 +198,12 @@ def check_v09():
     ok(len(a) == ref["frames"] and got.shape == want.shape, "v09: as long as it was", "%d frames, was %d" % (len(a), ref["frames"]))
     if got.shape == want.shape:
         loud = np.maximum(got, want) > -700
-        worst = int(np.abs(got - want)[loud].max()) if loud.any() else 0
+        # 0.9's echo started reading from before its buffer (its first time was 0.75 of a beat, the buffer 0.55):
+        # what it read there was whatever lay in memory. Its first time is now the beat's own, so the echo of the
+        # first 5 s (the first 64 windows) may differ by up to 1 dB; everything after must be as it was.
+        diff = np.abs(got - want)
+        diff[:64] = np.maximum(diff[:64] - 8, 0)
+        worst = int(diff[loud].max()) if loud.any() else 0
         ok(worst <= 2, "v09: its sounds, loops and effects as they were", "a window is %.1f dB off" % (worst / 10))
 
 

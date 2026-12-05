@@ -38,6 +38,7 @@ static float SIN[1025];
 static inline float fsin(float ph)                         /* ph in turns, any value */
 {
   ph -= (float)(int)ph; if (ph < 0) ph += 1.0f;
+  if (ph >= 1.0f) ph = 0.0f;                               /* -1e-9 + 1 rounds to 1.0: SIN[i + 1] would be SIN[1025] */
   float x = ph * 1024.0f; int i = (int)x;
   return SIN[i] + (SIN[i + 1] - SIN[i]) * (x - (float)i);
 }
@@ -1446,7 +1447,8 @@ void fp_engine_init(float sr)
   }
   ap_len[0] = (int)(142 * sr * (0.5f / 48000.0f)); ap_len[1] = (int)(379 * sr * (0.5f / 48000.0f));
   for (int i = 0; i < 2; i++) { if (ap_len[i] > 250) ap_len[i] = 250; if (ap_len[i] < 4) ap_len[i] = 4; }
-  beat_len = sr * 0.5f; ec_time = beat_len * 0.75f;
+  beat_len = sr * 0.5f;
+  ec_time = beat_len * 0.375f; while (ec_time > FP_ECHO_N - 8) ec_time *= 0.5f;   /* as the render's own target: 0.75 of a beat is past the buffer's end */
   cho_d1 = 0.012f * sr; cho_d2 = 0.016f * sr;
   ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (uint8_t)i;
   static const int DEF_SOUND[FP_PARTS] = { 27, 7, 0, 12 };
