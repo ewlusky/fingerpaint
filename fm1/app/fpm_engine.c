@@ -1610,7 +1610,7 @@ void fp_block_begin(int frames)
     p->dens = (uint32_t)(f_clamp(u->density, 0, 1) * 65536.0f);
     p->drift = f_clamp(u->drift, 0, 1); p->dp = (uint32_t)(p->drift * 65536.0f);
     { float k = f_clamp(u->porta, 0, 1); p->porta = k * k * 0.6f;              /* GLIDE: up to 0.6 s more (half way: 0.15 s) */
-      k = f_clamp(u->vib, 0, 1); p->vib = k * k;                                 /* VIBRATO: up to a semitone either way */
+      p->vib = f_clamp(u->vib, 0, 1);                                            /* VIBRATO: up to a semitone either way (30: a chip lead's) */
       p->vdly = f_clamp(u->vdelay, 0, 1) * 1.2f;                                 /* DELAY: up to 1.2 s */
       p->trem = f_clamp(u->trem, 0, 1) * 0.9f; }                                 /* TREMOLO: down to a tenth at its deepest */
     p->hold = p->drift > 0.66f ? 1 : p->drift > 0.33f ? 2 : 4;
