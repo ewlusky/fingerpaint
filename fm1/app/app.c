@@ -11,9 +11,11 @@
 #include "fpm_play.h"
 
 /* ---------------------------------------------------------------- settings --- */
-#define FA_MAGIC 0x46504131u             /* the settings record; another magic loads the defaults */
+#define FA_MAGIC 0x46504132u             /* the settings record; another magic loads the defaults */
 typedef struct {
     uint8_t sound, tone, attack, release, space, press, slide, glide, level, pan;   /* a sound, then 0..100 each */
+    uint8_t density, drift;              /* what the part plays by itself: how much of it (100 = all), how far it wanders (0 = not) */
+    uint8_t rate, stay, dice, rsv;       /* its field: the step, how long paint stays, the dice number 1..FP_DICE */
 } fa_part_t;
 typedef struct {
     uint32_t magic;
@@ -23,14 +25,17 @@ typedef struct {
     uint8_t fx_depth, drive, echo, reverb;
     fa_part_t part[FP_PARTS];
     char pad_name[21];                   /* the pad last linked by Bluetooth: looked for at power-on */
-    uint8_t rsv[3];
+    uint8_t tempo;                       /* beats a minute while no loop has set the tempo: 75..148 */
+    uint8_t rsv[2];
 } fa_set_t;
 static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N };
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MIX, FA_KP_FX, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX", "DICE"};
+#define FA_TEMPO_LO 75
+#define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
 #define FA_ROW_H 22
 
@@ -44,6 +49,7 @@ static struct {
     uint8_t started, usb_on;
     uint32_t say_n;                      /* the player's message last shown */
     uint32_t knob_t[4];                  /* when each knob was last turned: its value is lit for a moment */
+    uint32_t field_keys;                 /* the keys lit for the notes of a field */
     uint32_t hunt_until;                 /* the remembered pad is looked for until then (0: not) */
     uint32_t pad_t, sta_t, calm_t;       /* the picture's and the status lines' last draw; the last look at the load */
     uint32_t surf_n, surf_t;             /* MIDI messages from a pad, and when their count last moved */
@@ -156,7 +162,7 @@ void app_panic(void) { fp_send(C_PANIC, 1, 0, 0, 0.0f, 0.0f); }
 /* --------------------------------------------------------------- settings --- */
 static void fa_defaults(void)
 {
-    static const uint8_t SND[FP_PARTS] = {0, 4, 8, 17};      /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808: as the VIBE FM edition */
+    static const uint8_t SND[FP_PARTS] = {0, 7, 12, 27};     /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808: as the VIBE FM edition */
     static const uint8_t PAN[FP_PARTS] = {42, 50, 58, 50};
     uint32_t i;
     memset(&fa_set, 0, sizeof fa_set);
@@ -168,6 +174,7 @@ static void fa_defaults(void)
     fa_set.drive = 15;
     fa_set.echo = 50;
     fa_set.reverb = 50;
+    fa_set.tempo = 120;
     for (i = 0; i < FP_PARTS; i++) {
         fa_part_t *p = &fa_set.part[i];
         p->sound = SND[i];
@@ -175,6 +182,10 @@ static void fa_defaults(void)
         p->glide = 100;
         p->level = 80;
         p->pan = PAN[i];
+        p->density = 100;                                    /* all of it, and nothing wanders: as it was played */
+        p->rate = 1;                                         /* a field: eighths, its paint gone in four bars */
+        p->stay = 2;
+        p->dice = 1;
     }
 }
 
@@ -210,6 +221,7 @@ static void fa_load(void)                /* the saved settings, or the defaults 
     fa_set.drive = fa_lim(fa_set.drive, 100);
     fa_set.echo = fa_lim(fa_set.echo, 100);
     fa_set.reverb = fa_lim(fa_set.reverb, 100);
+    fa_set.tempo = (uint8_t)clamp((int32_t)fa_set.tempo, FA_TEMPO_LO, FA_TEMPO_HI);
     for (i = 0; i < FP_PARTS; i++) {
         fa_part_t *p = &fa_set.part[i];
         p->sound = fa_lim(p->sound, FP_SOUNDS - 1);
@@ -222,6 +234,11 @@ static void fa_load(void)                /* the saved settings, or the defaults 
         p->glide = fa_lim(p->glide, 100);
         p->level = fa_lim(p->level, 100);
         p->pan = fa_lim(p->pan, 100);
+        p->density = fa_lim(p->density, 100);
+        p->drift = fa_lim(p->drift, 100);
+        p->rate = fa_lim(p->rate, FP_RATES - 1);
+        p->stay = fa_lim(p->stay, FP_STAYS - 1);
+        p->dice = (uint8_t)clamp((int32_t)p->dice, 1, FP_DICE);
     }
     fa_set.pad_name[20] = 0;
 }
@@ -255,6 +272,11 @@ static void fa_apply(void)
         p->glide = (float)s->glide * 0.01f;
         p->level = (float)s->level * 0.01f;
         p->pan = ((float)s->pan - 50.0f) * 0.02f;
+        p->density = (float)s->density * 0.01f;
+        p->drift = (float)s->drift * 0.01f;
+        p->rate = s->rate;
+        p->stay = s->stay;
+        p->dice = s->dice;
     }
     fp_prm.fx_depth = (float)fa_set.fx_depth * 0.01f;
     fp_prm.drive = (float)fa_set.drive * 0.01f;
@@ -262,6 +284,7 @@ static void fa_apply(void)
     fp_prm.reverb = (float)fa_set.reverb * 0.01f;
     fp_prm.volume = 0.8f;                            /* (MASTER is the volume) */
     fp_prm.after = fa_set.after;
+    fp_prm.tempo = fa_set.tempo;
     fp_prm.latency = 2 * (int32_t)APP_BLOCK;         /* a touch is heard about two blocks later: layers are laid that much earlier */
 }
 
@@ -470,12 +493,12 @@ static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line
 }
 
 /* ------------------------------------------------------------------ setup --- */
-enum { FA_S_MODE, FA_S_KEYS, FA_S_KPRESS, FA_S_AFTER, FA_S_MPE, FA_S_BEND, FA_S_SLIDE, FA_S_GRID, FA_S_KEY, FA_S_SCALE,
+enum { FA_S_MODE, FA_S_KEYS, FA_S_KPRESS, FA_S_AFTER, FA_S_TEMPO, FA_S_MPE, FA_S_BEND, FA_S_SLIDE, FA_S_GRID, FA_S_KEY, FA_S_SCALE,
        FA_S_GOCT, FA_S_VEL, FA_S_SENS, FA_S_BLE, FA_S_AUTO, FA_S_USB, FA_S_ABOUT, FA_S_N };
-static const char *const FA_S_NAME[FA_S_N] = {"WAY TO PLAY", "KEYS PLAY", "KEY PRESSURE", "AFTER THE FIRST PASS", "MPE",
-                                              "BEND RANGE", "SLIDE", "PAD GRID", "KEY", "SCALE", "GRID OCTAVE",
-                                              "KEY VELOCITY", "KEY PRESSURE FEEL", "BLUETOOTH", "AUTO LINK", "USB PORT",
-                                              "VERSION"};
+static const char *const FA_S_NAME[FA_S_N] = {"WAY TO PLAY", "KEYS PLAY", "KEY PRESSURE", "AFTER THE FIRST PASS",
+                                              "TEMPO BEFORE A LOOP", "MPE", "BEND RANGE", "SLIDE", "PAD GRID", "KEY",
+                                              "SCALE", "GRID OCTAVE", "KEY VELOCITY", "KEY PRESSURE FEEL", "BLUETOOTH",
+                                              "AUTO LINK", "USB PORT", "VERSION"};
 
 static int32_t fa_step(uint8_t *p, int32_t d, int32_t max)   /* a setting moved by d within 0..max */
 {
@@ -517,6 +540,19 @@ static void fa_item(int it, int32_t d, fa_txt *o)
         break;
     case FA_S_AFTER:
         fa_ts(o, fa_step(&fa_set.after, d, 1) ? "NEXT LAYER" : "PLAY");
+        break;
+    case FA_S_TEMPO:                                 /* (a first loop sets its own; a field that plays before one goes by this) */
+        v = clamp((int32_t)fa_set.tempo + d, FA_TEMPO_LO, FA_TEMPO_HI);
+        if (v != (int32_t)fa_set.tempo) {
+            fa_set.tempo = (uint8_t)v;
+            fa_dirty = 1;
+        }
+        fa_ti(o, v);
+        if (fp_st.master_len > 0) {
+            fa_ts(o, " (LOOPS: ");
+            fa_ti(o, (int32_t)(fp_st.bpm + 0.5f));
+            fa_ts(o, ")");
+        }
         break;
     case FA_S_MPE:
         fa_ts(o, MPE[fa_step(&fa_set.mpe, d, 2)]);
@@ -591,7 +627,8 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
     static const char *const NAME[FA_KP_N][4] = {{"TONE", "SPACE", "PRESS", "SLIDE"},
                                                  {"ATTACK", "RELEASE", "GLIDE", "PAN"},
                                                  {"PART 1", "PART 2", "PART 3", "PART 4"},
-                                                 {"DEPTH", "ECHO", "REVERB", "DRIVE"}};
+                                                 {"DEPTH", "ECHO", "REVERB", "DRIVE"},
+                                                 {"DENSITY", "DRIFT", "RATE", "STAY BARS"}};
     fa_part_t *p = &fa_set.part[part & 3];
     *name = NAME[page][i];
     switch (page) {
@@ -601,15 +638,30 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
         return i == 0 ? &p->attack : i == 1 ? &p->release : i == 2 ? &p->glide : &p->pan;
     case FA_KP_MIX:
         return &fa_set.part[i].level;
+    case FA_KP_DICE:
+        return i == 0 ? &p->density : i == 1 ? &p->drift : i == 2 ? &p->rate : &p->stay;
     default:
         return i == 0 ? &fa_set.fx_depth : i == 1 ? &fa_set.echo : i == 2 ? &fa_set.reverb : &fa_set.drive;
     }
 }
 
+static int32_t fa_knob_max(int page, int i)          /* a knob runs 0..100, but a field's step and its paint's stay: a click each */
+{
+    return page != FA_KP_DICE || i < 2 ? 100 : i == 2 ? FP_RATES - 1 : FP_STAYS - 1;
+}
+
 static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
 {
     fa_t0(o);
-    if (page == FA_KP_SOUND && i == 3) {             /* PAN: L50 .. C .. R50 */
+    if (page == FA_KP_DICE && i == 2) {              /* RATE: 1/4 .. 1/32 */
+        fa_ts(o, FP_RATE_NAME[v < FP_RATES ? v : 0u]);
+    } else if (page == FA_KP_DICE && i == 3) {       /* STAY BARS: 1 2 4 8 16 ALWAYS */
+        static const uint8_t BARS[FP_STAYS] = {1, 2, 4, 8, 16, 0};
+        if (v < FP_STAYS - 1u)
+            fa_ti(o, BARS[v]);
+        else
+            fa_ts(o, "ALWAYS");
+    } else if (page == FA_KP_SOUND && i == 3) {      /* PAN: L50 .. C .. R50 */
         if (v == 50u)
             fa_ts(o, "C");
         else {
@@ -630,7 +682,7 @@ static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MIX, F
 static void fa_turn(int enc, int32_t e, uint32_t now)
 {
     int sel = fp_sel & 3;
-    fa_txt t;
+    fa_txt t, s2;
     if (fa_ui.page == FA_PG_SETUP) {
         if (enc == EN_SELECT) {
             fa_ui.row = (uint8_t)clamp((int32_t)fa_ui.row + e, 0, FA_S_N - 1);
@@ -658,7 +710,23 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         }
         return;
     }
-    if (enc == EN_SELECT) {
+    if (enc == EN_SELECT && (fa_ui.btn >> B_FX & 1u)) {  /* FX held: the selected part's dice. Another number, another
+                                                            way through the same loop or paint; the old number, the old way */
+        fa_part_t *p = &fa_set.part[sel];
+        int32_t v = clamp((int32_t)p->dice + e, 1, FP_DICE);
+        fpp_post(PE_FX_USED, 0, 0);                  /* (letting FX go is no tap now) */
+        if (v != (int32_t)p->dice) {
+            p->dice = (uint8_t)v;
+            fa_dirty = 1;
+            fa_apply();
+        }
+        fa_t0(&t);
+        fa_part_text(&t, sel);
+        fa_ts(&t, " DICE");
+        fa_t0(&s2);
+        fa_ti(&s2, v);
+        app_say(t.t, s2.t);
+    } else if (enc == EN_SELECT) {
         fpp_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
     } else if (enc == EN_ALGO) {
         fa_kpage(e);
@@ -677,7 +745,8 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         const char *name;
         int i = enc - EN_K1;
         uint8_t *p = fa_knob(fa_set.kpage, i, sel, &name);
-        int32_t v = clamp((int32_t)*p + e * (e > 2 || e < -2 ? 4 : 2), 0, 100);
+        int32_t max = fa_knob_max(fa_set.kpage, i);
+        int32_t v = clamp((int32_t)*p + (max < 100 ? e : e * (e > 2 || e < -2 ? 4 : 2)), 0, max);
         if (v != (int32_t)*p) {
             *p = (uint8_t)v;
             fa_dirty = 1;
@@ -687,10 +756,15 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         if (ann_on()) {
             fa_txt s;
             fa_t0(&s);
-            fa_ts(&s, name);
-            fa_ts(&s, " ");
-            fa_knob_text(&t, fa_set.kpage, i, (uint32_t)v);
-            fa_ts(&s, t.t);
+            if (fa_set.kpage == FA_KP_DICE && i == 3) {  /* "STAY 4 BARS" */
+                fa_ts(&s, "STAY ");
+                fa_ts(&s, FP_STAY_NAME[v]);
+            } else {
+                fa_ts(&s, name);
+                fa_ts(&s, " ");
+                fa_knob_text(&t, fa_set.kpage, i, (uint32_t)v);
+                fa_ts(&s, t.t);
+            }
             ann_later(s.t, 0, 300u, now);
         }
     }
@@ -735,6 +809,7 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
         b |= 1u << B_SAVE;
     if (fa_ui.page != FA_PG_MAIN)
         b |= 1u << B_GLO;
+    fa_ui.field_keys = 0;
     if (fpp_keys_are_jobs()) {           /* the keys as the loop pedal: what is on, lit */
         for (i = 0; i < 16u; i++)
             if (mask >> i & 1u)
@@ -748,8 +823,17 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
         }
         if (run)
             kl |= 1u << BK[10];
-    } else {
-        kl = keys;
+    } else {                             /* the keys as keys: the held ones, and the notes of the field of the part they play */
+        int kp = fpp_keys_part(), n = fp_st.f_n[kp], base = fpp_key_note(0);
+        uint32_t fk = 0;
+        if (!fp_sound_is_drums(fa_set.part[kp].sound))
+            for (i = 0; i < (uint32_t)n && i < FP_FIELD; i++) {
+                int k = fp_st.f_note[kp][i] - base;
+                if (k >= 0 && k < (int)NKEYS)
+                    fk |= 1u << k;
+            }
+        fa_ui.field_keys = fk;
+        kl = keys | fk;
     }
     plat_play_red(rec);
     plat_glow(1);
@@ -891,6 +975,9 @@ static int fa_paint_step(void)
     }
     if (fpp_st.shaping || fpp_st.fingers)
         alive = 1;
+    for (i = 0; i < FP_PARTS; i++)       /* a field's paint fades, and its step goes round */
+        if (fp_st.f_n[i])
+            alive = 1;
     return alive;
 }
 
@@ -928,6 +1015,25 @@ static void fa_pad_scene(void)
             if (v)
                 cv_rect(c * 5, FA_PAD - 5 - r * 5, 5, 5, fa_col(fa_pp[r * FA_PG + c], 2u + (v >> 3)));
         }
+    for (i = 0; i < FP_PARTS; i++) {                 /* the fields: a frame round every painted note, as bright as it is heavy */
+        int n = fp_st.f_n[i], k;
+        float o = 12.0f * (float)fp_prm.part[i].oct + (float)fp_sound_oct(fa_set.part[i].sound);
+        for (k = 0; k < n && k < FP_FIELD; k++) {
+            int note = fp_st.f_note[i][k], q = cs - 4 - 2 * i;
+            float u, w, wt = fp_st.f_w[i][k];
+            int32_t x, y;
+            uint16_t col = fa_col(i, 5u + (uint32_t)((wt < 0.0f ? 0.0f : wt > 1.0f ? 1.0f : wt) * 11.0f));
+            fpp_note_pos(i, note + (int)o, (float)note + o, &u, &w);
+            x = clamp((int32_t)(u * (float)cs), 2, FA_PAD - 3) - q / 2;
+            y = clamp(FA_PAD - (int32_t)(w * (float)cs), 2, FA_PAD - 3) - q / 2;
+            if (q < 6)
+                continue;
+            cv_rect(x, y, q, 2, col);
+            cv_rect(x, y + q - 2, q, 2, col);
+            cv_rect(x, y + 2, 2, q - 4, col);
+            cv_rect(x + q - 2, y + 2, 2, q - 4, col);
+        }
+    }
     if (mode == FPM_SHAPE && fpp_st.shaping) {       /* the finger that shapes the keys' notes: glide across, slide up */
         float gl = fpp_st.tm[TM_GLIDE], sl = fpp_st.tm[TM_SLIDE], pr = fpp_st.tm[TM_PRESS];
         int32_t x = clamp(60 + (int32_t)(gl * 5.0f), 2, FA_PAD - 3), y = clamp(60 - (int32_t)(sl * 55.0f), 2, FA_PAD - 3);
@@ -982,11 +1088,14 @@ static void fa_draw_tile(int i, int all)
 {
     int st = fp_st.state[i], sel = (fp_sel & 3) == i, mute = fp_prm.part[i].mute, takes = fp_st.takes[i];
     int32_t len = fp_st.len[i], pos = fp_st.pos[i], bar = 0, pk;
+    int field = fp_st.f_n[i], fstep = fp_st.f_step[i], fsteps = fp_st.f_steps[i];
     float peak = fp_st.peak[i];
     uint32_t h = 2166136261u;
     fa_txt t;
     if (len > 0 && pos >= 0)
         bar = clamp((int32_t)((float)pos / (float)len * 96.0f), 0, 96);
+    else if (field && fstep >= 0 && fsteps > 0)      /* no loop: where its field is in the phrase */
+        bar = clamp((int32_t)((float)(fstep + 1) / (float)fsteps * 96.0f), 1, 96);
     pk = clamp((int32_t)((peak < 0.0f ? 0.0f : peak > 1.0f ? 1.0f : peak) * 26.0f), 0, 26);
     h = fa_h(h, (uint32_t)st);
     h = fa_h(h, (uint32_t)sel);
@@ -995,6 +1104,7 @@ static void fa_draw_tile(int i, int all)
     h = fa_h(h, (uint32_t)bar);
     h = fa_h(h, (uint32_t)pk);
     h = fa_h(h, fa_set.part[i].sound);
+    h = fa_h(h, (uint32_t)field);
     if (!all && h == fa_ui.h_tile[i])
         return;
     fa_ui.h_tile[i] = h;
@@ -1017,11 +1127,13 @@ static void fa_draw_tile(int i, int all)
             fa_ts(&t, " x");
             fa_ti(&t, takes);
         }
+        if (field && !mute)
+            fa_ts(&t, " + FIELD");
     } else {
-        fa_ts(&t, mute ? "MUTED" : "EMPTY");
+        fa_ts(&t, mute ? "MUTED" : field ? "FIELD" : "EMPTY");
     }
     cv_text(9, 13, &FONT_XS, t.t,
-            st == PS_REC || st == PS_DUB ? RGB(255, 80, 70) : st == PS_PLAY && !mute ? C_HI : C_DIM);
+            st == PS_REC || st == PS_DUB ? RGB(255, 80, 70) : (st == PS_PLAY || field) && !mute ? C_HI : C_DIM);
     if (bar)
         cv_rect(9, 27, bar, 2, fa_col(i, mute ? 6u : 14u));
     if (pk)
@@ -1066,6 +1178,9 @@ static void fa_draw_status(uint32_t now, int all)
     uint32_t mask = fp_fx_mask, h = 2166136261u, cpu = plat_cpu_pct();
     int32_t bpm = fp_st.master_len > 0 ? (int32_t)(fp_st.bpm + 0.5f) : 0;
     fa_txt a, b, c;
+    for (i = 0; i < FP_PARTS && !bpm; i++)           /* no loop yet, but a field plays: the tempo it goes by */
+        if (fp_st.f_n[i])
+            bpm = fa_set.tempo;
     for (i = 0; i < FP_FX; i++)
         if (mask >> i & 1u) {
             if (first < 0)
@@ -1088,7 +1203,11 @@ static void fa_draw_status(uint32_t now, int all)
     } else {
         fa_ts(&a, "KNOBS: ");
         fa_ts(&a, FA_KP_NAME[fa_set.kpage]);
-        if (fa_set.kpage < FA_KP_MIX) {
+        if (fa_set.kpage == FA_KP_DICE) {            /* the part's dice number (FX + SELECT) */
+            fa_ts(&a, " ");
+            fa_ti(&a, fa_set.part[sel].dice);
+        }
+        if (fa_set.kpage < FA_KP_MIX || fa_set.kpage == FA_KP_DICE) {
             fa_ts(&a, ", ");
             fa_part_text(&a, sel);
         }
@@ -1370,6 +1489,28 @@ int app_expect(const char *what, int *got)
         *got = fa_set.part[i].tone;
     else if (!strncmp(what, "level", 5))
         *got = fa_set.part[i].level;
+    else if (!strncmp(what, "density", 7))
+        *got = fa_set.part[i].density;
+    else if (!strncmp(what, "drift", 5))
+        *got = fa_set.part[i].drift;
+    else if (!strncmp(what, "rate", 4))
+        *got = fa_set.part[i].rate;
+    else if (!strncmp(what, "stay", 4))
+        *got = fa_set.part[i].stay;
+    else if (!strncmp(what, "dice", 4))
+        *got = fa_set.part[i].dice;
+    else if (!strncmp(what, "field", 5))             /* the notes painted into the part's field */
+        *got = fp_st.f_n[i];
+    else if (!strncmp(what, "fstep", 5))             /* the step its field is on (-1: it does not play) */
+        *got = fp_st.f_step[i];
+    else if (!strcmp(what, "fkeys")) {               /* keys lit for a field's notes */
+        uint32_t m = fa_ui.field_keys;
+        for (*got = 0; m; m &= m - 1u)
+            *got += 1;
+    } else if (!strcmp(what, "tempo"))
+        *got = fa_set.tempo;
+    else if (!strcmp(what, "bpm"))
+        *got = (int)(fp_st.bpm + 0.5f);
     else if (!strcmp(what, "running"))
         *got = fp_st.running;
     else if (!strcmp(what, "looplen"))

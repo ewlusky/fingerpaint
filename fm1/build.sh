@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT
 # FINGERPAINT, FM-1 edition: fm1/app built with fm1-base (github.com/charlesvestal/fm1-base, MPL-2.0) at a pinned
 # commit, with the felucca-bsp commit that fm1-base itself pins.
+#   fm1/build.sh check       the sound engine and the player on the bench (fm1/test): a C compiler and Python 3
+#                            with numpy; no fm1-base. It plays scripts through them and listens to what came out
 #   fm1/build.sh prepare     fetch fm1-base and felucca-bsp into fm1/work/fm1-base (once)
 #   fm1/build.sh host        prepare, then the app in fm1-base's host simulator: a C compiler and Python 3 with
 #                            Pillow; no FM-1, no toolchain. It runs fm1/app/tests/*.txt: the log, the screenshots
@@ -15,7 +17,7 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 PIN=0a31f39f6cf4d263e34debda6ebf03375c799ffb
 BSP_PIN=7a9d4da25e966b7635b6282f6da87025a4568e7e
-VERSION="${FINGERPAINT_FM1_VERSION:-0.9}"
+VERSION="${FINGERPAINT_FM1_VERSION:-1.0}"
 B="${FM1_BASE_DIR:-$HERE/work/fm1-base}"
 MODE="${1:-package}"
 
@@ -40,6 +42,8 @@ py() {           # fm1-base's own Python (its .venv, from tools/setup_toolchain.
 }
 
 case "$MODE" in
+check)
+    "${PYTHON:-python3}" "$HERE/test/check.py" ;;
 prepare)
     prepare ;;
 host)
@@ -77,5 +81,5 @@ package)
     ls -l "$HERE"/out/*.fwsc
     sha256sum "$HERE"/out/*.fwsc 2>/dev/null || shasum -a 256 "$HERE"/out/*.fwsc ;;
 *)
-    echo "usage: fm1/build.sh [prepare|host|package]" >&2; exit 2 ;;
+    echo "usage: fm1/build.sh [check|prepare|host|package]" >&2; exit 2 ;;
 esac

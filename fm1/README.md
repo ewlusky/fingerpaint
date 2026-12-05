@@ -2,14 +2,16 @@
 
 FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop pedal runs inside the FM-1, with
 no computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play
-too, and the two can share the work in four ways. It is a separate build from the FINGERPAINT Vibe in this repository:
-the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20).
+too, and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository:
+the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since
+1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 0.9, not yet tried on a real FM-1.** It is tested in fm1-base's host simulator (five scripts press the
-buttons and keys and send the pad's MIDI: 238 checks, and a picture of the screen at every step) and its package is
-built on GitHub. Three things only an FM-1 can tell: how much of
+**Status: 1.0, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
+120 checks listen to what they play, and hold everything 0.9 could do to how it sounded there), the whole firmware
+in fm1-base's host simulator (six scripts press the buttons and keys and send the pad's MIDI, with a picture of the
+screen at every step), and its package is built on GitHub. Three things only an FM-1 can tell: how much of
 the chip's time eight voices and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on
 the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
 "Getting back".
@@ -42,13 +44,15 @@ range of 48. MIDI channel 1 is taken for a keyboard. SETUP changes that (MPE: AU
 2. **REC**, play a phrase, **REC** again. That is the first loop. It sets the length and the tempo.
 3. **ENV** is part 2 (SUB PRESS, a bass: pressure opens it), **LFO** part 3 (SAW HERO, a lead), **EDIT** part 4
    (KIT 808: the pad's bottom left square is the kick). **REC** on each gives it a loop. **PRESETS** changes the
-   selected part's sound (twenty of them).
+   selected part's sound (thirty of them: "The sounds").
 4. **REC** on a part that plays adds a **layer**. Hold REC a second to take the last layer off; **SEQ** brings it
    back.
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap latches it.
-6. **ARP** changes who plays what: see "Four ways to play".
+6. **ARP** changes who plays what: see "Five ways to play".
+7. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
+   playing them by itself. That is the dice: see "The dice".
 
-## Four ways to play
+## Five ways to play
 
 | | The pad | The FM-1's keys |
 | --- | --- | --- |
@@ -56,6 +60,77 @@ range of 48. MIDI channel 1 is taken for a keyboard. SETUP changes that (MPE: AU
 | **PAINT** | plays the selected part | are the loop pedal (black keys) and the sixteen effects (white keys) |
 | **SHAPE** | one finger presses, bends and brightens the notes of the keys | play the notes |
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
+| **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
+
+## The dice
+
+Three things play by dice, and all three are worked out from a number, never drawn: the same number gives the same
+music every time, so nothing is lost by trying, and everything can be put back.
+
+**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME four times) belongs to the selected part:
+
+- **DENSITY** is how much of the part plays. At 100 a loop plays every note as it was recorded. Turned down, its soft
+  notes drop out first, the same ones every time round, and every lower setting is a thinning of the one above it:
+  turn it back up and they are all there again. A layer recorded while DENSITY is down plays back as it was heard.
+- **DRIFT** is how far the part wanders. At 0 nothing does: every round is the same. Turned up, a share of the notes
+  takes new dice from time to time (other notes drop out, strikes change), and a loop's or a field's notes are pressed
+  and slid a little as if a hand were on them. A change is heard again before the next one comes, so it sounds meant:
+  four times at low settings, twice in the middle; from about 70 up every round is new. Back at 0 it is the part as
+  it was.
+- **RATE** and **STAY BARS** are the field's (below).
+
+**The dice number.** Every part has one, 1 to 99: hold **FX** and turn **SELECT**. Another number is another way
+through the same loop or the same paint; the old number is the old way again. The DICE page shows it at the foot of
+the screen.
+
+**FIELD** (the fifth way to play, on ARP). What you play on the pad or the keys still sounds, and is also painted into
+the selected part's field: up to twelve notes, each as heavy as it was struck, and heavier the longer it is held or
+leaned on. The field plays on by itself, a step at a time:
+
+- **RATE** is the step: 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32.
+- **DENSITY** is the share of the steps that sound, to the note. The first beat of a bar is the last to go, then the
+  other beats, then the eighths between them.
+- Which note a step plays is drawn by weight: the notes you leaned on come up most. About one note in five is tied
+  into the next.
+- The phrase repeats exactly. It is two bars long before there is a loop, and as long as the first loop after (a
+  loop shorter than two bars counts twice or four times). DRIFT lets it change; the dice number picks another phrase.
+- **STAY BARS** is how long paint lasts: 1, 2, 4, 8 or 16 bars, or ALWAYS. As a note fades it is played softer and
+  less often, so the field follows your hands: play a new chord and the old one thins out. Its notes are framed on the
+  pad's picture and lit on the keys.
+
+The field plays in every way to play once it is painted, so you can paint, press ARP, and play over it. A muted part's
+field is quiet. Before there is a loop it goes by SETUP's TEMPO; after, by the loops' clock, and PLAY stops and starts
+it with them.
+
+**REC writes the field down.** A layer recorded on a part while its field plays gets the field's notes exactly as they
+were heard, beside whatever you play yourself, and the field is spent: the loop plays on in its place, and DENSITY and
+DRIFT go on working on it. A first loop recorded over a field is cut to whole bars (1, 2, 4 or 8) of its tempo.
+
+**To get rid of it:** **FX + REC** takes the selected part's field and leaves its loop; FX + REC again empties the
+part. DRIFT to 0 stops the wandering, DENSITY to 100 brings every note back.
+
+## The sounds
+
+PRESETS turns through thirty, in five groups. Twenty are the Vibe's; the ten in bold are the FM-1 edition's own.
+
+| Group | |
+| --- | --- |
+| KEYS | GLASS KEYS, NYLON, MALLETS, SQUEEZEBOX, **DRAWBARS**, **CHIP KEYS**, **GLASS HARP** |
+| BASS | SUB PRESS, ACID SLIDE, FM BASS, RUBBER BASS, **GROWL BASS** |
+| LEAD | SAW HERO, PULSE HERO, BREATH, BOWED, **SYNC HERO**, **SWARM**, **CHAOS** |
+| PAD | SWELL PAD, TAPE STRINGS, CHOIR GLASS, SHIMMER, DRONE, **VOWELS**, **HIVE**, **EMBERS** |
+| DRUMS | KIT 808, KIT TIGHT, KIT GLITCH |
+
+- **Six wavetable sounds** (DRAWBARS, CHIP KEYS, GLASS HARP, GROWL BASS, SYNC HERO, VOWELS): each is a row of eight
+  waves, and the finger moves through the row. PRESS and SLIDE morph the wave: more drawbars, a wider pulse, a harder
+  sync sweep, another vowel.
+- **SWARM and HIVE** are five sawtooths that pull on each other. Left alone they drift apart into a wide chorus;
+  PRESS pulls them into one hard voice, SLIDE up spreads them out of each other's reach, SLIDE down locks them.
+  HIVE is the slow, wide one.
+- **CHAOS and EMBERS** have no fixed wave at all: twelve points that wander a little every time they come round.
+  PRESS makes the wave rougher and brighter, SLIDE lets its pitch waver. EMBERS is the soft one.
+
+The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothing is sampled.
 
 ## The panel
 
@@ -63,12 +138,12 @@ range of 48. MIDI channel 1 is taken for a keyboard. SETUP changes that (MPE: AU
 | --- | --- |
 | Keys | Play the selected part (a kit: the lowest key is its first drum). They feel velocity and pressure: leaning on a held key presses harder. **OCT-** and **OCT+** move them by octaves. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
-| REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part is empty again. |
+| REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
 | PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below). Tapped alone: the latched effects let go. |
-| ARP | The way to play: DUO, PAINT, SHAPE, SHAPE FX. |
-| SELECT | The part. On a list page: the row. |
+| ARP | The way to play: DUO, PAINT, SHAPE, SHAPE FX, FIELD. |
+| SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
 | GLO | PAD LINK, then SETUP, then back. **HOME** goes back at once. |
@@ -83,6 +158,7 @@ The knobs' pages:
 | SOUND (the selected part) | ATTACK | RELEASE | GLIDE (how far a glide bends) | PAN |
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
 | FX | DEPTH (of the punch-in effects) | ECHO | REVERB | DRIVE |
+| DICE (the selected part) | DENSITY (how much of it plays) | DRIFT (how far it wanders) | RATE (its field's step) | STAY BARS (how long paint lasts) |
 
 The keys as the loop pedal (PAINT, or while FX is held):
 
@@ -94,14 +170,15 @@ The keys as the loop pedal (PAINT, or while FX is held):
 
 The lights follow: a part's button is lit when it is selected, REC while a take runs, PLAY while the loops run, SAVE
 while a change is unsaved. On the keys as a pedal, an effect that is on, a loop that plays (blinking while it records)
-and a muted part are lit.
+and a muted part are lit. On the keys as keys, the notes of the field of the part they play are lit.
 
 ## The screen
 
 The pad's picture is on the left: its grid with the scale lit (a kit: its sixteen drums; SHAPE FX: the effects), a
 dot for every note that sounds, as big as it is pressed, moved by its glide, in its part's colour, and the paint it
-leaves. The four parts are beside it: sound, what the loop does (EMPTY, REC, LOOP x3, LAYER 4, MUTED), where the
-loop is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the tempo and the
+leaves; a frame round every note of a field, as bright as the note is heavy. The four parts are beside it: sound,
+what the part does (EMPTY, REC, LOOP x3, LAYER 4, FIELD, LOOP + FIELD, MUTED), where the loop or the field's phrase
+is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the tempo and the
 keys' octave; the pad's link and how much of the chip's time the sound takes. When the chip runs out of time the
 firmware plays fewer voices at once (MAX 6) and gives them back when there is room.
 
@@ -118,6 +195,7 @@ GLO twice. SELECT picks a row, any knob changes it, SAVE keeps it.
 | KEYS PLAY | THE SELECTED PART, or always PART 1 to 4 |
 | KEY PRESSURE | OFF: a key plays as hard as it was struck, and stays there |
 | AFTER THE FIRST PASS | PLAY, or NEXT LAYER: the take goes straight on into a second layer |
+| TEMPO BEFORE A LOOP | 75 to 148: what a field goes by until a first loop sets the tempo |
 | MPE | AUTO (channel 1 a keyboard, 2 to 16 the pad), EVERY CHANNEL (channel 1 a finger too), OFF (all a keyboard) |
 | BEND RANGE | AUTO (48, or what the pad says), 2, 12, 24, 48, 96 semitones |
 | SLIDE | FROM THE TOUCH (where the finger landed), or FROM THE MIDDLE of the pad |
@@ -145,6 +223,9 @@ files in Chrome or Edge, or with M-VAVE's own updater. Its identity is `FM-1_953
 
 ## Build
 
+`fm1/build.sh check` builds the sound engine and the player for the bench (`fm1/test/fphost.c`: a C compiler and
+Python 3 with numpy, nothing else) and runs `fm1/test/check.py`, which plays scripts through them and listens.
+
 `fm1/build.sh host` builds the app for fm1-base's host simulator (a C compiler, Python 3 with Pillow) and runs the
 scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in `fm1/out/host/`. The last picture of
 `5_card.txt` is `fm1/docs/screen.png`, the picture above.
@@ -154,9 +235,11 @@ scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in
 toolchain and three files of JieLi's AC79 SDK: fm1-base's `tools/setup_toolchain.sh` fetches them, each checked
 against a pinned hash. `.github/workflows/fm1-build.yml` does all of it on GitHub on every push that touches `fm1/`.
 
-The sources: `fm1/app/fpm_engine.c` (the sound engine: voices, loops, effects; floats only, no maths library),
-`fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play) and `app.c` (the panel,
-the screen, the pad's link). The first two know no hardware and build anywhere.
+The sources: `fm1/app/fpm_engine.c` (the sound engine: voices, loops, fields, effects; floats only, no maths
+library), `fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play) and `app.c` (the
+panel, the screen, the pad's link). The first two know no hardware and build anywhere. `fpm_dice.h` is the dice: a
+roll is a pure function of a seed and of where it is asked, with no state. It is PIKOVIBE FM-1's `pv_dice.h`, copied
+unchanged. `fpm_wt.h` is the wavetables, written by `fm1/tools/wt_make.py`.
 
 ## Licence and credits
 
@@ -165,6 +248,11 @@ FINGERPAINT's files are MIT (see [LICENSE](../LICENSE)), copyright Evan (ewlusky
 [felucca-bsp](https://github.com/hugelton/felucca-bsp) by Leo Kuroshita (both MPL-2.0), with fm1-base's own Bluetooth
 stack by Henri David (used under MPL-2.0); a package also carries JieLi's boot files, as every FM-1 firmware does. All sounds are synthesized by the
 firmware. No samples ship with it.
+
+The dice owe their ideas to others, and none of their code: sawtooths coupled as Kuramoto's oscillators are in Vald
+Labs' Kurare; the wave that wanders is Iannis Xenakis' dynamic stochastic synthesis (GENDYN); a change that repeats
+before the next one comes is "legitimising" in Mr-Roboto's fm1-tangram; a density knob that thins and restores, and
+chance by step, are in the OXI One and Squarp's Hapax.
 
 ROLI and Lightpad are trademarks of their owner, M-VAVE and FM-1 of theirs; this project is not affiliated with or
 endorsed by either.

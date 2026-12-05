@@ -4,12 +4,13 @@
  * The same rules as the VIBE FM firmware's control flow, for the FM-1's panel: an MPE pad gives a finger a MIDI channel
  * (its glide is the channel's pitch bend, its pressure the channel pressure, its slide controller 74); the keys play
  * notes or, in PAINT and while FX is held, are the loop pedal (black keys) and the sixteen effects (white keys).
+ * In FIELD the pad and the keys play as in DUO, and every note they play is painted into its part's field.
  * No hardware, no `double`, no maths library. See fpm_play.h for who calls what. */
 #include "fpm_play.h"
 
 fpp_set_t fpp_set;
 fpp_state_t fpp_st;
-const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX" };
+const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
 const char *const FPP_KEY_NAME[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 const char *const FPP_SCALE_NAME[FPP_SCALES] = { "MAJOR", "MINOR", "DORIAN", "PHRYGIAN", "MIXOLYD", "HARM MIN", "PENTA MAJ", "PENTA MIN", "BLUES", "CHROMATIC" };
 const char *const FPP_LAYOUT_NAME[LY_N] = { "5x5 IN KEY", "5x5 ALL NOTES", "4x4", "2x2", "1x1" };
@@ -36,7 +37,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { "TAKE", "CANCELLED" }, { "LAYER", "TAKEN OFF" }, { "LAYER", "BACK" }, { "NOTHING", "TO BRING BACK" }, { 0, "CLEARED" },
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
-    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" } };
+    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
@@ -109,10 +110,12 @@ static void part_redo(int t)
 {
   if (fp_st.redo[t] > 0) { fp_send_audio(C_REDO, t, 0, 0, 0, 0); say(SAY_LAYER_BACK, t); } else say(SAY_NOTHING_BACK, t);
 }
-static void part_clear(int t)
+static void part_clear(int t)                          /* the field first, when it has one: what plays by dice goes, what was recorded stays */
 {
-  if (fp_st.state[t] == PS_EMPTY) { say(SAY_PART_EMPTY, t); return; }
-  fp_send_audio(C_CLEAR, t, 0, 0, 0, 0); say(SAY_PART_CLEARED, t);
+  int paint = fp_st.f_n[t] > 0, loop = fp_st.state[t] != PS_EMPTY;
+  if (!paint && !loop) { say(SAY_PART_EMPTY, t); return; }
+  fp_send_audio(C_CLEAR, t, paint && loop, 0, 0, 0);
+  say(paint ? SAY_FIELD_CLEARED : SAY_PART_CLEARED, t);
 }
 static void play_stop(void)
 {
@@ -181,7 +184,9 @@ static int ct_on(int src, int ch, int key, int note, int part, float vel, int au
   ctouch *t = &CT[s];
   t->on = 1; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->key = (uint8_t)key; t->part = (uint8_t)part; t->autop = (uint8_t)autop;
   t->drums = (uint8_t)is_drums(part); t->age = ++ct_age;
-  fp_send_audio(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, f_clamp(vel, 0.01f, 1.0f), autop ? (float)ON_AUTO : 0.0f);
+  /* FIELD: what is played is painted as well, into the field of the part it plays */
+  fp_send_audio(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, f_clamp(vel, 0.01f, 1.0f),
+                (float)((autop ? ON_AUTO : 0) | (mode_now == FPM_FIELD ? ON_PAINT : 0)));
   return s;
 }
 
@@ -598,6 +603,7 @@ void fpp_block(int frames)
     else if (ev == PE_BTN) button(a, b);
     else if (ev == PE_SELECT) select_part(a);
     else if (ev == PE_LINK_LOST) { link_lost(); fpp_st.fingers = 0; }
+    else if (ev == PE_FX_USED) fx_used = 1;
   }
   pqr = w;
   hold_tick();

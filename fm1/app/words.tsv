@@ -12,3 +12,9 @@ PENTA MAJ	major pentatonic
 HARM MIN	harmonic minor
 MIXOLYD	mixolydian
 BT	bluetooth
+1/4	quarter notes
+1/8T	eighth note triplets
+1/8	eighth notes
+1/16T	sixteenth note triplets
+1/16	sixteenth notes
+1/32	thirty-second notes

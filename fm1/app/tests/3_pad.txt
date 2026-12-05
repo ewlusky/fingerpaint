@@ -1,6 +1,6 @@
 # FINGERPAINT FM-1 in the host simulator: the pad linked by Bluetooth MIDI (the simulator's stand-in is "BLE MIDI"),
-# its MPE fingers, and the four ways to play: DUO, PAINT, SHAPE, SHAPE FX. Then a kit on the pad and the grid that
-# follows the pad.
+# its MPE fingers, and four of the ways to play: DUO, PAINT, SHAPE, SHAPE FX (FIELD has a script of its own). Then a
+# kit on the pad and the grid that follows the pad.
 wait 1300
 expect hunting 0
 tap GLO
@@ -145,13 +145,15 @@ wait 60
 expect fxmask 0
 expect fingers 0
 tap ARP
+expect mode 4
+tap ARP
 expect mode 0
 wait 4000
 expect live 0
 # a kit on the pad: the corner is its first drum. A note the grid cannot play changes the picture
 tap EDIT
 expect sel 3
-expect sound3 17
+expect sound3 27
 midi BLE-DEV 91 30 64
 wait 40
 expect vnote 36
