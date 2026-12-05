@@ -58,14 +58,16 @@ static void note_name(int n, char *b)
   char t[8];
   b[0] = 0; cat(b, NN[((n % 12) + 12) % 12], 8); cat(b, vg_itoa(n / 12 - 1, t), 8);
 }
-static const char *state_name(int t)
+static const char *state_name(int t)                 /* a part's loop, and "+FIELD" when it has paint too */
 {
-  int s = fp_st.state[t];
-  if (s == PS_EMPTY) return fp_st.f_n[t] ? "FIELD" : "EMPTY";
-  if (s == PS_REC) return fp_st.target[t] ? "CLOSING" : "REC";
-  if (s == PS_DUB) return "LAYER";
-  if (pget(PM_MUTE(t)) > 0.5f) return "MUTED";
-  return fp_st.running ? "PLAY" : "STOPPED";
+  static char b[FP_PARTS][16];
+  int s = fp_st.state[t], f = fp_st.f_n[t] > 0;
+  if (s == PS_EMPTY) return f ? "FIELD" : "EMPTY";
+  const char *n = s == PS_REC ? (fp_st.target[t] ? "CLOSING" : "REC") : s == PS_DUB ? "LAYER"
+                : pget(PM_MUTE(t)) > 0.5f ? "MUTED" : fp_st.running ? "PLAY" : "STOPPED";
+  if (!f) return n;
+  b[t][0] = 0; cat(b[t], n, 16); cat(b[t], "+FIELD", 16);
+  return b[t];
 }
 static uint32_t state_col(int t)
 {
@@ -92,13 +94,13 @@ static void length_text(int t, char *b)              /* "x2 · 3 LAYERS" */
   cat(b, "x", 24); cat(b, vg_itoa(r < 1 ? 1 : r, u), 24);
   cat(b, " · ", 24); cat(b, vg_itoa(fp_st.takes[t], u), 24); cat(b, fp_st.takes[t] == 1 ? " LAYER" : " LAYERS", 24);
 }
-static void field_text(int t, char *b)               /* "FIELD · 5 NOTES" */
+static void field_text(int t, char *b)               /* "5 NOTES PAINTED" */
 {
   char u[8];
   b[0] = 0;
   int n = fp_st.f_n[t];
   if (n <= 0) return;
-  cat(b, "FIELD · ", 24); cat(b, vg_itoa(n, u), 24); cat(b, n == 1 ? " NOTE" : " NOTES", 24);
+  cat(b, vg_itoa(n, u), 24); cat(b, n == 1 ? " NOTE PAINTED" : " NOTES PAINTED", 24);
 }
 static const uint32_t MODE_COL[MODE_COUNT] = { TEXT, PINK, CYAN, ORANGE, VIOLET };
 static uint32_t mode_col(void) { return MODE_COL[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
@@ -345,7 +347,7 @@ static void draw_setup(void)
   vg_text("keys C D E F loop · C# D# F# G# mute · G undo · A up: effects", 84, 118, VG_SMALL, DIM, VG_LEFT);
   b[0] = 0; cat(b, "sound out ", 96); cat(b, vg_itoa(vibe_latency_out(), t), 96); cat(b, " frames late: layers land where you heard them", 96);
   vg_text("TIME", 22, 138, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 138, VG_SMALL, DIM, VG_LEFT);
-  int fr = fp_st.ev_free * FP_EV_CHUNK; if (fr < 0) fr = 0;
+  int fr = fp_st.ev_free; if (fr < 0) fr = 0;
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
@@ -431,8 +433,10 @@ void view_draw(uint16_t *fb)
     int room = 376 - (24 + tw);
     vg_text(b, 24 + tw, vg_text_width(b, VG_BIG) > room ? 12 : 7, vg_text_width(b, VG_BIG) > room ? VG_MED : VG_BIG, PCOL[sel], VG_LEFT);
     vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
-    if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
+    if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
+    else if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
     else if (fp_st.master_len) { b[0] = 0; cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, fp_st.running ? TEXT : DIM, VG_RIGHT); }
+    else if (fp_st.f_n[0] + fp_st.f_n[1] + fp_st.f_n[2] + fp_st.f_n[3] > 0) { b[0] = 0; cat(b, vg_itoa((int)(pget(P_TEMPO) + 0.5f), t), 48); cat(b, " BPM FIELD", 48); vg_text(b, 468, 21, VG_SMALL, VIOLET, VG_RIGHT); }
     else vg_text("NO LOOP YET", 468, 21, VG_SMALL, DIM, VG_RIGHT);
   }
   /* tabs */
@@ -470,7 +474,6 @@ void view_draw(uint16_t *fb)
     vibe_link_encoder(VE_1 + c, nm, b);
     vf_encoder(VE_1 + c, x + 2, 202, 109, 76);
   }
-  if (shift) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 470, 188, VG_SMALL, YELLOW, VG_RIGHT); }
   vibe_link_page(PAGE_NAME[page]);
   b[0] = (char)('1' + sel); b[1] = 0; vibe_link_encoder(VE_A, "PART", b);
   vibe_link_encoder(VE_B, "SOUND", fp_sound_name(sound_of(sel)));
@@ -481,6 +484,13 @@ void view_draw(uint16_t *fb)
   for (int k = 0; k < 6; k++) {
     int x = k * 80, on = soft_on(k);
     uint32_t oc = k == 4 || page == PG_FX ? ORANGE : k == 3 ? DIM : k == 2 ? GREEN : PAGE_COL[page];
+    if (shift) {                                     /* SHIFT: the four loop buttons and FX OFF, whatever the page */
+      uint32_t sc = k < 4 ? (fp_st.state[k] == PS_REC ? RED : fp_st.state[k] == PS_DUB ? ORANGE : PCOL[k]) : YELLOW;
+      vg_round(x + 3, 285, 74, 31, 5, on ? sc : PANEL);
+      vg_text(soft_cap(k), x + 40, 293, VG_BOLD, on ? 0x000000 : k < 4 ? PCOL[k] : k == 4 && fx_latch ? YELLOW : 0x5A5880, VG_CENTER);
+      vf_key(VB_F1 + k, x + 3, 285, 74, 31);
+      continue;
+    }
     vg_round(x + 3, 285, 74, 31, 5, on && k != 2 ? oc : PANEL);
     if ((k == 4 && page != PG_FX) || (k == 5 && page == PG_FX)) {   /* the effect it punches, above its name */
       fit_text(FP_FX_NAME[fx_pick()], x + 40, 286, VG_SMALL, on ? 0x000000 : ORANGE, 72, VG_CENTER);
@@ -722,7 +732,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     fit_text(fp_sound_name(sound_of(t)), x + 78, y + 8, VG_BOLD, t == sel ? TEXT : DIM, 104, VG_LEFT);
     vg_text(state_name(t), x + 78, y + 26, VG_MED, c, VG_LEFT);
     length_text(t, b);
-    if (fp_st.f_n[t] > 0) { char f[24]; field_text(t, f); if (!b[0]) { vg_text(f, x + 78, y + 44, VG_SMALL, PCOL[t], VG_LEFT); } else { cat(b, " · F", 48); vg_text(b, x + 78, y + 44, VG_SMALL, DIM, VG_LEFT); } }
+    if (!b[0] && fp_st.f_n[t] > 0) { field_text(t, b); vg_text(b, x + 78, y + 44, VG_SMALL, PCOL[t], VG_LEFT); }
     else vg_text(b, x + 78, y + 44, VG_SMALL, DIM, VG_LEFT);
     field_bar(t, x + 8, y + 72, 64);
     b[0] = 0; cat(b, "SHIFT+F", 48); cat(b, vg_itoa(t + 1, u8), 48); if (t == sel) cat(b, " · REC", 48);
@@ -745,17 +755,18 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     static const char *const DN[2][5] = { { "DENS", "DRIFT", "", "", "#" }, { "GLIDE", "VIB", "DELAY", "TREM", "" } };
     int wide = fx_latch ? 312 : 396;
     vg_round(RP_X, DM_Y, wide, 36, 8, PANEL);
-    for (int row = 0; row < 2; row++) {
-      int y = DM_Y + 3 + row * 16, x = RP_X + 8;
+    for (int row = 0; row < 2; row++) {               /* (one after the other, as wide as each is) */
+      int y = DM_Y + 3 + row * 16, x = RP_X + 8, end = RP_X + wide - 6;
       vg_text(row ? "MOTION" : "DICE", x, y, VG_SMALL, row ? CYAN : VIOLET, VG_LEFT);
-      int cw = (wide - 64) / (row ? 4 : 5);
-      for (int k = 0; k < 5 && DK[row][k] >= 0; k++) {
+      x += 58;
+      for (int k = 0; k < 5 && DK[row][k] >= 0 && x < end; k++) {
         int pp = PT(sel, DK[row][k]);
         char v[24]; value_text(pp, v);
         b[0] = 0; cat(b, DN[row][k], 48); if (DN[row][k][0] && DN[row][k][0] != '#') cat(b, " ", 48); cat(b, v, 48);
         int lit = pget(pp) != PARAMS[pp].def;
         if (DK[row][k] == TK_VDELAY) lit = pget(PT(sel, TK_VIB)) > 0.005f || pget(PT(sel, TK_TREM)) > 0.005f;   /* (a delay of nothing is nothing) */
-        fit_text(b, x + 58 + k * cw, y, VG_SMALL, lit ? PCOL[sel] : 0x5A5880, cw - 4, VG_LEFT);
+        fit_text(b, x, y, VG_SMALL, lit ? PCOL[sel] : 0x5A5880, end - x, VG_LEFT);
+        x += vg_text_width(b, VG_SMALL) + 12;
       }
     }
     if (fx_latch) {                                 /* SHIFT + F5: every latched effect lets go */
@@ -787,7 +798,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     vg_round(RP_X, 484, 396, 50, 8, PANEL);
     b[0] = 0; cat(b, "THE KEYS PLAY PART ", 48); cat(b, vg_itoa(kp + 1, u8), 48); cat(b, " · ", 48); cat(b, fp_sound_name(sound_of(kp)), 48);
     vg_text(b, RP_X + 198, 489, VG_BOLD, PCOL[kp], VG_CENTER);
-    vg_text(mode_now == MODE_DUO ? "and so does the pad · PAINT: the keys become loop buttons and effects"
+    vg_text(mode_now == MODE_DUO ? "and so does the pad · PAINT: the keys loop and punch"
             : mode_now == MODE_FIELD ? "keys and pad paint the field · leaning in makes a note heavier"
             : surface_fx() ? "the pad's squares punch the effects in · harder = deeper" : "the pad bends, swells and brightens them", RP_X + 198, 510, VG_SMALL, DIM, VG_CENTER);
   }
