@@ -1,12 +1,13 @@
 // FINGERPAINT's own test bench (Node, no browser): plays scripted touches into the .wasm, renders the sound to a WAV,
 // the display and the stage to PNG. SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
-//   node test/fptest.mjs <fingerpaint.wasm> <scenario.mjs> <outdir> [rate] [latency frames]
-// A scenario exports default (S) => { ... } and uses S.* to lay events on a timeline, and `seconds`.
+//   node test/fptest.mjs <fingerpaint.wasm> <scenario.mjs> <outdir> [rate] [latency frames] [block]
+// A scenario exports default (S) => { ... } and uses S.* to lay events on a timeline, and `seconds`. It may export
+// check({ L, R, sr, S }) -> { name: true/false or a value }: printed with the result; any false makes the exit code 1.
 import fs from 'fs';
 import zlib from 'zlib';
 import { pathToFileURL } from 'url';
-const [, , wasmFile, scenFile, outDir = '.', rateArg, latArg] = process.argv;
-const sr = rateArg ? +rateArg : 48000, block = 128, lat = latArg ? +latArg : 0;
+const [, , wasmFile, scenFile, outDir = '.', rateArg, latArg, blockArg] = process.argv;
+const sr = rateArg ? +rateArg : 48000, block = blockArg ? +blockArg : 128, lat = latArg ? +latArg : 0;
 fs.mkdirSync(outDir, { recursive: true });
 const files = new Map();
 let inst;
@@ -22,6 +23,10 @@ inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmFile)
 const e = inst.exports;
 e.vibe_wasm_init(sr);
 const steps = [];
+// the parameters by their ids (README "Parameters"): S.param(t, 'p1_sound', 12)
+const pid = {};
+{ const n = e.vibe_wasm_param_count(), dv = new DataView(e.memory.buffer);
+  for (let i = 0; i < n; i++) { const a = e.vibe_wasm_param_info(i); let q = dv.getUint32(a, true), id = ''; while (dv.getUint8(q)) id += String.fromCharCode(dv.getUint8(q++)); pid[id] = i; } }
 const EV = { PAD: 1, KEY: 2, BUTTON: 3, ENCODER: 4, MIDI: 5, PEDAL: 6, TOUCH: 16, STAGE: 19 };
 const VB = { F1: 0, F2: 1, F3: 2, F4: 3, F5: 4, F6: 5, SHIFT: 6, ENTER: 9, K1: 10, K2: 11, K3: 12, K4: 13, K5: 14, K6: 15, RETURN: 16, HOME: 17, LEFT: 18, MENU: 19, RIGHT: 20, REC: 21, STOP: 22, PLAY: 23, DATA: 24 };
 const S = {
@@ -29,6 +34,7 @@ const S = {
   ev: (t, type, id, down, value = 0, midi = 0) => steps.push({ t, ev: [type, id, down, value, midi] }),
   midi: (t, st, d1 = 0, d2 = 0) => S.ev(t, EV.MIDI, 0, 0, 0, st | (d1 << 8) | (d2 << 16)),
   button: (t, id, len = 0.08) => { S.ev(t, EV.BUTTON, id, 1); S.ev(t + len, EV.BUTTON, id, 0); },
+  down: (t, id) => S.ev(t, EV.BUTTON, id, 1), up: (t, id) => S.ev(t, EV.BUTTON, id, 0),
   key: (t, k, len = 0.3, vel = 0.8) => { S.ev(t, EV.KEY, k, 1, vel); S.ev(t + len, EV.KEY, k, 0, 0); },
   pad: (t, p, len = 0.3, vel = 0.9) => { S.ev(t, EV.PAD, p, 1, vel); S.ev(t + len, EV.PAD, p, 0, 0); },
   enc: (t, id, det) => S.ev(t, EV.ENCODER, id, 0, det),
@@ -84,11 +90,16 @@ const S = {
   shot: (t, name) => steps.push({ t, shot: name }),
   stageShot: (t, name) => steps.push({ t, sshot: name }),
   mark: (t, name) => steps.push({ t, mark: name }),
+  param: (t, id, v) => { if (!(id in pid)) throw new Error('no parameter ' + id); steps.push({ t, fn: () => e.vibe_wasm_param_set(pid[id], v) }); },
+  value: (id) => e.vibe_wasm_param_value(pid[id]),
+  at: (t, fn) => steps.push({ t, fn }),
+  log: {},
 };
 const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);
 scen.default(S);
 const seconds = scen.seconds || 8;
-steps.sort((a, b) => a.t - b.t);
+steps.forEach((s, i) => (s.i = i));
+steps.sort((a, b) => a.t - b.t || a.i - b.i);
 const total = Math.ceil(seconds * sr / block);
 const L = new Float32Array(total * block), R = new Float32Array(total * block);
 e.vibe_wasm_event(19, 8, 0, 0, 0);                    // the stage is shown
@@ -105,11 +116,12 @@ for (let b = 0; b < total; b++) {
     if (s.shot) shots.push(s.shot);
     if (s.sshot) sshots.push(s.sshot);
     if (s.mark) marks.push({ name: s.mark, frame: b * block });
+    if (s.fn) s.fn(S);
   }
   const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
   L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);
-  if (b % 6 === 0 || shots.length || sshots.length) {
+  if (b % Math.max(1, Math.round(6 * 128 / block)) === 0 || shots.length || sshots.length) {
     let t1 = performance.now(); const fb = e.vibe_wasm_draw(); let d = performance.now() - t1; if (d > dMax) dMax = d; draws++;
     t1 = performance.now(); const sp = e.vibe_wasm_stage_draw(); d = performance.now() - t1; if (d > sMax) sMax = d;
     for (const n of shots) png(new Uint16Array(e.memory.buffer, fb, 480 * 320), 480, 320, `${outDir}/${n}.png`);
@@ -123,8 +135,10 @@ const sec = []; for (let s = 0; s < seconds; s++) { let q = 0, n = 0; for (let i
 wav(`${outDir}/audio.wav`);
 times.sort((a, b) => b[0] - a[0]);
 const slow = times.slice(0, 4).map((x) => `${x[0].toFixed(2)}ms@${x[1].toFixed(2)}s`).join(' '), p999 = times[Math.floor(times.length * 0.001)][0];
-console.log(JSON.stringify({ rate: sr, latency: lat, peak: +peak.toFixed(3), clipped: clip, nan, block_ms_mean: +(aSum / total).toFixed(3), block_ms_p999: +p999.toFixed(3), slowest: slow,
-  block_budget_ms: +(block / sr * 1000).toFixed(2), draw_max_ms: +dMax.toFixed(2), stage_max_ms: +sMax.toFixed(2), rms_per_second: sec.join(' ') }));
+const checks = scen.check ? scen.check({ L, R, sr, S, marks }) : null;
+console.log(JSON.stringify({ rate: sr, block, latency: lat, peak: +peak.toFixed(3), clipped: clip, nan, block_ms_mean: +(aSum / total).toFixed(3), block_ms_p999: +p999.toFixed(3), slowest: slow,
+  block_budget_ms: +(block / sr * 1000).toFixed(2), draw_max_ms: +dMax.toFixed(2), stage_max_ms: +sMax.toFixed(2), rms_per_second: sec.join(' '), ...(checks ? { checks } : {}) }));
+if (nan || (checks && Object.values(checks).some((v) => v === false))) process.exitCode = 1;
 
 function png(px, w, h, file) {
   const raw = Buffer.alloc(h * (w * 3 + 1));

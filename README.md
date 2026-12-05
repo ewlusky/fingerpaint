@@ -15,13 +15,18 @@ controller works, and so do plain keys, the mouse and a touch screen.
 
 ![the stage](media/stage-lead.png)
 
-Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (54 s, played by a script the way the pad plays:
-four loops, then the effects).
+Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played by a script the way the pad plays:
+a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
+gets its vibrato late, then the effects and the dice).
+
+**What is new in 1.1:** FIELD, the fifth way to play (what you play stays painted and plays on by itself); DICE
+(DENSITY, DRIFT and a dice number for every part); MOTION (a glide between notes and a vibrato and tremolo that come
+late, as in a chip-game lead); thirty sounds instead of twenty; every value on exactly one knob. Settings saved by
+1.0 are taken over.
 
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
-by Bluetooth MIDI or USB. It is a separate build (8 voices, the FM-1's panel and screen), and has things this Vibe
-does not have yet: ten more sounds, and dice that thin a loop, let it wander, or play on the notes you painted; see
-[fm1/README.md](fm1/README.md).
+by Bluetooth MIDI or USB (8 voices, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
+play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twenty voices and longer lines.
 
 ## Try it
 
@@ -44,7 +49,8 @@ In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track 
 5. **Hold a pad of the VIBE (1 to 16)** to punch an effect in. Let go and it snaps back. Double tap to latch it.
 6. **F1** changes who plays what: **PAINT** turns the keys into loop buttons and effects while the pad plays;
    **SHAPE** lets the keys play while one finger on the pad bends and swells them; **SHAPE FX** turns the pad's
-   squares into the sixteen effects, pressure being how deep.
+   squares into the sixteen effects, pressure being how deep; **FIELD** keeps what you play painted, and it plays on.
+7. **SHIFT** shows every page's second row of knobs: on PLAY the part's **DICE**, on SOUND its **MOTION**.
 
 No pad at hand? Click and drag on the stage's grid: sideways glides, up and down slides, holding leans in, the mouse
 wheel presses harder. The VIBE's keys play too.
@@ -59,7 +65,8 @@ wheel presses harder. The VIBE's keys play too.
 | **SLIDE** | moving up and down | the filter or the timbre, counted from where the finger landed |
 | **LIFT** | how it leaves | a fast lift cuts the note short, a slow one lets it ring out |
 
-The amounts are per part, on the **TOUCH** page (Press, Slide, Glide). A loop keeps all five for every note.
+The amounts are per part: Press and Slide on the **PLAY** page, Bend (how far a glide bends) on **SOUND**. A loop
+keeps all five for every note.
 
 ### The picture follows the pad
 
@@ -74,16 +81,16 @@ The grid on the display and on the stage is the pad's own:
 
 Press the pad's side button to change its grid and play a note or two: FINGERPAINT works out which grid it is from the
 notes and from where the fingers land, and says so ("4 x 4 GRID, AS THE PAD PLAYS"). If you set the grid by hand
-(**SETUP**, SHIFT held: **Pad grid**, **Grid notes**) it stays as you set it.
+(**TOUCH**, SHIFT held: **Pad grid**, **Grid notes**) it stays as you set it, also the next time.
 
 A kit always starts in the bottom left corner: kick, rim, snare, clap, and on along the rows. A bass sound sits an
 octave under the pad, so the 5 x 5 plays it from C2.
 
-If the lit pads on screen differ from the pad's own lights, set **Key** and **Scale** (TOUCH page, SHIFT held) to what
+If the lit pads on screen differ from the pad's own lights, set **Key** and **Scale** (TOUCH page) to what
 the pad uses. The pad comes in C major; FINGERPAINT starts in C minor pentatonic, which is kinder to a mouse. The notes
 you hear are always the pad's.
 
-## The four ways to play (F1)
+## The five ways to play (F1)
 
 | Mode | The pad | The keys |
 |---|---|---|
@@ -91,6 +98,41 @@ you hear are always the pad's.
 | **PAINT** | plays the selected part | **C D E F** = the loop buttons of parts 1 to 4 · **C# D# F# G#** = mute 1 to 4 · **G** = undo · **A and up** = the sixteen effects, held |
 | **SHAPE** | one finger shapes what the keys play: sideways bends, pressure swells, up and down brightens | play the notes |
 | **SHAPE FX** | its squares are the sixteen effects, from the bottom left; pressure is the depth | play the notes |
+| **FIELD** | plays the selected part and paints what it plays into the part's field | play and paint too |
+
+In PAINT the VIBE's own keys count from their lowest key, whatever octave they are moved to. A keyboard on MIDI counts
+by the notes' names, in every octave: C D E F, C# D# F# G# and G as above, **A** = the effect DATA picked, **A#** =
+redo, **B** = play / stop.
+
+## FIELD, DICE and MOTION
+
+**FIELD.** What you play on the pad or the keys still sounds, and is also painted into the selected part's field: up
+to twelve notes, each as heavy as it was struck, and heavier the longer it is held or leaned on. Take your hands away
+and the field plays on by itself, a step at a time (**RATE**, 1/4 to 1/32), by dice whether a step sounds and which
+note it plays, each as likely as it is heavy. Paint fades over **STAY** (1 to 16 bars, or ALWAYS) unless you play it
+again. On the display and the stage the painted notes glow on their pads, as bright as they are heavy; the one that
+sounds flares. Before there is a loop the field goes by SETUP's **Tempo**; after, by the loops' clock.
+**REC writes the field down**: a layer recorded while it plays gets its notes as they were heard, and the loop plays on
+in its place (a first loop over a field is whole bars of its tempo). **F6 CLEAR** twice on a part with a field and a
+loop takes the field and leaves the loop; again empties the part. **SHIFT + STOP** twice clears every loop and field.
+
+**DICE** (PLAY page, SHIFT held) belongs to the selected part, and is worked out from a number, never drawn: the same
+number gives the same result every time round.
+
+- **Density**: how much of the part plays. Turned down, a loop's soft notes go first, the same ones every round; turn
+  it back up and they are all there again. In a field it is the share of steps that sound, the bar's first beat last.
+- **Drift**: how far the part wanders. At 0 every round is the same; turned up, some notes take new dice now and
+  then, and a change is heard again before the next one comes.
+- **Rate** and **Stay**: the field's step and how long its paint lasts.
+- **Dice** (FX page, SHIFT held): the part's number, 1 to 99. Another number is another way through the same loop or
+  paint; the old number is the old way again.
+
+**MOTION** (SOUND page, SHIFT held), for the selected part:
+
+- **Glide**: every note slides in from the part's last one, in this time (OFF to 600 ms). On the grid the note's dot
+  slides from pad to pad.
+- **Vibrato**, **Tremolo**: a pitch wobble and a level pulse, in step, that come in after **Delay** (up to 1.2 s), as
+  a held note in a chip-game lead.
 
 ## The loop station
 
@@ -102,7 +144,7 @@ you hear are always the pad's.
 - Playing part: press = a new **layer** on top, press again to end it. Up to eight layers a part.
 - **Hold** the loop button a second (or **F2 UNDO**): the last layer comes off. **F3 REDO** brings it back.
 - **F4 MUTE** (or SHIFT + REC): the part goes quiet and keeps its place. **F6 CLEAR** twice: the part is empty again.
-- **STOP** stops everything, **PLAY** starts all loops together. **SHIFT + STOP** twice clears every loop.
+- **STOP** stops everything, **PLAY** starts all loops together. **SHIFT + STOP** twice clears every loop and field.
 - **After rec** (FX page, SHIFT held): PLAY, or DUB to keep layering until you press again.
 - A loop is made of moves, not sound: change a part's sound, tone or octave afterwards and the loop plays with it.
 - Layers land where you heard them, also when the sound card is slow (the host's output latency is taken off).
@@ -121,6 +163,7 @@ lets it go. **Depth** (FX page, or an expression pedal) says how deep; in SHAPE 
 
 They sit on the VIBE's pads 1 to 16, on **F5** (the effect picked with **DATA**; DATA pushed latches it), on the FX
 page's F keys, on the stage's tiles, on the keys from A up in PAINT and on the pad's squares in SHAPE FX.
+**SHIFT + F5** (or SHIFT + ENTER, or ALL OFF on the stage) lets go of every latched effect at once.
 
 ## The sounds
 
@@ -130,28 +173,36 @@ page's F keys, on the stage's tiles, on the keys from A up in PAINT and on the p
 | NYLON | ACID SLIDE | PULSE HERO | TAPE STRINGS | KIT TIGHT |
 | MALLETS | FM BASS | BREATH | CHOIR GLASS | KIT GLITCH |
 | SQUEEZEBOX | RUBBER BASS | BOWED | SHIMMER | |
-| | | | DRONE | |
+| **DRAWBARS** | **GROWL BASS** | **SYNC HERO** | DRONE | |
+| **CHIP KEYS** | | **SWARM** | **VOWELS** | |
+| **GLASS HARP** | | **CHAOS** | **HIVE** | |
+| | | | **EMBERS** | |
 
-Four kinds of voice make them: two oscillators through a filter, FM, a plucked and bowed string, and a drum kit.
-SQUEEZEBOX, BREATH, BOWED and DRONE are driven by pressure: no pressure, little sound. SUB PRESS, ACID SLIDE and
-PULSE HERO play one note at a time and glide between notes. In a kit, pressure after the hit rolls the drum.
+Thirty, in five kinds; the SOUND page shows one kind at a time (tap a kind, then a sound; **B** steps through all).
+Two oscillators through a filter, FM, a plucked and bowed string and a drum kit make the first twenty. The ten new
+ones (bold) come from the FM-1 edition: six wavetables (DRAWBARS, CHIP KEYS, GLASS HARP, GROWL BASS, SYNC HERO,
+VOWELS) that PRESS and SLIDE move through, SWARM and HIVE (five sawtooths that pull on each other; pressure pulls them
+into one voice), CHAOS and EMBERS (a wave of twelve points that wanders). SQUEEZEBOX, BREATH, BOWED and DRONE are driven
+by pressure: no pressure, little sound. SUB PRESS, ACID SLIDE, GROWL BASS and PULSE HERO play one note at a time. In a
+kit, pressure after the hit rolls the drum.
 
 ## Controls
 
 | Control | Does |
 |---|---|
-| **Pad (MPE)** | plays, shapes or punches effects, depending on the mode |
+| **Pad (MPE)** | plays, shapes, paints or punches effects, depending on the mode |
 | **Keys** | notes, or in PAINT the loop buttons and effects |
-| **F1 MODE** | DUO → PAINT → SHAPE → SHAPE FX |
+| **F1 MODE** | DUO → PAINT → SHAPE → SHAPE FX → FIELD |
 | **F2 · F3 · F4 · F6** | undo · redo · mute · clear (press twice) for the selected part |
 | **F5 PUNCH** | the picked effect while held (double tap: latch) |
+| **SHIFT + F1 to F4** | the loop buttons of parts 1 to 4 (on every page) |
+| **SHIFT + F5 · SHIFT + ENTER** | every latched effect off |
 | **REC** | the selected part's loop button. Held 1 s: undo. SHIFT + REC: mute |
-| **SHIFT + F1 to F4** | the loop buttons of parts 1 to 4 |
-| **PLAY · STOP** | all loops from the top · stop. SHIFT + STOP twice: clear everything |
+| **PLAY · STOP** | all loops from the top · stop. SHIFT + STOP twice: clear every loop and field |
 | **Pads 1 to 16** | the sixteen effects while held (double tap: latch) |
 | **A · B** | select the part · choose its sound |
 | **◀ ▶** | previous / next part |
-| **Encoders 1 to 4** | the four values on the page (SHIFT: the second row) |
+| **Encoders 1 to 4** | the four values on the page (SHIFT: the second row; the header says which) |
 | **DATA** | pick the effect for F5. **DATA push / ENTER**: latch it |
 | **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY). **MENU**: SETUP |
 | **RETURN · HOME** | back to PLAY · what every control does on this page |
@@ -160,38 +211,43 @@ PULSE HERO play one note at a time and glide between notes. In a kit, pressure a
 
 ### Pages
 
+Every value is on one knob of one page, and nowhere else. The part's values are the selected part's.
+
 | Page | Encoder 1 | Encoder 2 | Encoder 3 | Encoder 4 |
 |---|---|---|---|---|
 | **PLAY** | Tone | Press | Slide | Space |
-| SHIFT | Glide | Octave | Level | Pan |
-| **SOUND** | Tone | Attack | Release | Space |
-| SHIFT | Octave | Level | Pan | |
-| **TOUCH** | Press | Slide | Glide | Bend range |
-| SHIFT | Slide (relative / absolute) | Key | Scale | Grid octave |
+| SHIFT: DICE | Density | Drift | Rate | Stay |
+| **SOUND** | Attack | Release | Octave | Bend |
+| SHIFT: MOTION | Glide | Vibrato | Delay | Tremolo |
+| **TOUCH** | Bend range | Slide (relative / absolute) | Key | Scale |
+| SHIFT: GRID | Grid octave | Grid notes | Pad grid | FM-1 screen |
 | **LOOP** | Level 1 | Level 2 | Level 3 | Level 4 |
-| SHIFT | Pan 1 | Pan 2 | Pan 3 | Pan 4 |
-| **FX** | the picked effect | Depth | Echo | Reverb |
-| SHIFT | Drive | Volume | After rec | |
-| **SETUP** | Mode | Surface (express / FX) | Keys play | MPE |
-| SHIFT | Pad grid | Grid notes | Scale | FM-1 screen |
+| SHIFT: PAN | Pan 1 | Pan 2 | Pan 3 | Pan 4 |
+| **FX** | Depth | Echo | Reverb | Drive |
+| SHIFT: MASTER | Volume | After rec | Dice | |
+| **SETUP** | Way to play | Keys play | MPE | Tempo (before a loop) |
 
-On the FX page F1 to F5 are REPEAT 1/2, REPEAT 1/4, REVERSE, TAPE STOP and LOWPASS, F6 the picked one.
+The sound is on **B**, the part on **A**, the effect F5 punches on **DATA**. On the FX page F1 to F5 are REPEAT 1/2,
+REPEAT 1/4, REVERSE, TAPE STOP and LOWPASS, F6 the picked one.
 
 ## The stage
 
-![four loops](media/stage-loops.png)
+![four loops and a field](media/stage-loops.png)
 
 The stage (960 x 540) is the same instrument, big: the grid with every sounding voice in its part's colour and the
-trail of its glide, the four parts with their loops, the sixteen effects, the mode. Everything on it is a control you
-also have on the device:
+trail of its glide, the selected part's field glowing on its pads, the four parts with their loops, the sixteen
+effects, the selected part's DICE and MOTION (lit where they differ from as-played), the mode. Its edge breathes on the
+beat. Everything on it is a control you also have on the device:
 
 - the grid: click and drag = one finger (sideways glide, up and down slide, hold = lean in, wheel = press harder)
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
 - `<` `>`: the selected part's sound
-- an effect's tile: punch it while held
-- DUO · PAINT · SHAPE · SHAPE FX: the mode
+- an effect's tile: punch it while held · **ALL OFF** (while any is latched): SHIFT + F5
+- DUO · PAINT · SHAPE · SHAPE FX · FIELD: the mode
 
 In SHAPE the grid turns into the field the pad's finger moves in; in SHAPE FX into the effects' squares.
+
+![a field](media/stage-field.png)
 
 ![SHAPE FX](media/stage-shapefx.png)
 
@@ -201,10 +257,11 @@ Nothing has to be set for a Lightpad Block M as it comes: MPE, fifteen channels 
 semitones, slide on controller 74, pressure as channel pressure. If yours is set up differently:
 
 - **Bend range** (TOUCH page): what a full pitch bend means on your pad. A pad that announces it (RPN 0) sets it itself.
-- **Slide** (TOUCH page, SHIFT): RELATIVE counts from where the finger landed, ABSOLUTE from the middle.
+- **Slide** (TOUCH page): RELATIVE counts from where the finger landed, ABSOLUTE from the middle.
 - **MPE** (SETUP): AUTO takes channel 1 as plain keys and 2 to 16 as fingers. ALL makes every channel a finger. OFF
   turns MPE off: the pitch wheel, the mod wheel and aftertouch then shape the keys' part.
-- **Key, Scale, Grid octave, Pad grid, Grid notes**: only what the picture shows. The sound is always the pad's notes.
+- **Key, Scale, Grid octave, Pad grid, Grid notes** (TOUCH page): only what the picture shows. The sound is always the
+  pad's notes.
 - The web player turns notes C2 to D#3 on MIDI channel 10 into its own sixteen pads. The pad's ninth finger plays on
   that channel; FINGERPAINT notices and plays it as the note it is.
 
@@ -216,25 +273,39 @@ FM-1 on the other: PAINT is made for that pair, the pad plays and the FM-1's key
 
 ## Build and test
 
+The sound engine is the FM-1 edition's own: `fp_host.c` includes `fm1/app/fpm_engine.c` (with `fpm_engine.h`,
+`fpm_dice.h`, `fpm_wt.h`), so those four files go into the SDK with the firmware. `build.sh` does that and builds:
+
 ```sh
-sh tools/build.sh fingerpaint                         # in the VIBE FM SDK, with this folder beside its examples
-node tools/vibe-check.mjs build/fingerpaint.wasm      # ends with PASSED
-node fingerpaint/test/fptest.mjs build/fingerpaint.wasm fingerpaint/test/s_pad.mjs out/
+sh build.sh /path/to/vibe-fm-sdk check                # copies this folder and the engine into <sdk>/fingerpaint/,
+                                                      # builds build/fingerpaint.wasm + .zip, runs vibe-check (PASSED)
+cd /path/to/vibe-fm-sdk
+node fingerpaint/test/fptest.mjs build/fingerpaint.wasm fingerpaint/test/s_field.mjs out/   # [rate] [latency] [block]
+sh fm1/build.sh check                                 # (in this repository) the FM-1 edition's bench: the engine too
 ```
 
+Zig 0.13 does the compiling (`zig` on the PATH, or `ZIG=/path/to/zig`). The engine's own settings for the VIBE
+(twenty voices, 204,800 moves of loop memory, lines long enough for 192 kHz, its output stage) are in `fp_shared.h`.
+
 `test/fptest.mjs` plays scripted touches into the firmware without a browser and writes the sound as a WAV and the
-display and stage as PNGs. `S.finger()` in it sends what the pad's own note grid sends. The scenarios: `s_basic` (keys,
-touches, pages), `s_pad` (the pad's four grids), `s_loop` and `s_edge` (the loop station), `s_shape` (SHAPE and
-SHAPE FX), `s_lat` (loop timing, also with a late output), `s_full` (a part filled to its last move), `s_sounds`
-(every sound once), `s_demo` (the demo recording).
+display and stage as PNGs; a scenario's `check()` decides, and the exit code says so. `S.finger()` sends what the pad's
+own note grid sends, `S.param()` sets a value by its id. The scenarios: `s_basic` (keys, touches, pages), `s_pad` (the
+pad's four grids), `s_loop` and `s_edge` (the loop station), `s_shape` (SHAPE and SHAPE FX), `s_lat` (loop timing,
+also with a late output), `s_full` (the loop memory filled to its last move), `s_sounds` (every sound once),
+`s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
+`s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording).
 
 ## Good to know
 
-- A part holds 60,000 moves. A normal loop uses a few hundred. When a part is full its take closes by itself and the
-  display says so.
+- The four parts share 204,800 moves. A normal loop uses a few hundred. When the memory is full the take closes by
+  itself and the display says so.
 - A note's end comes without its speed on this platform, so LIFT is read from the pressure just before the finger left.
-- Loops are not saved with the project yet; the sounds, levels and settings are.
-- Runs at any sample rate and block size. Two flows: the sound never waits for the picture.
+- Loops and fields are not saved with the project yet; the sounds, levels and settings are (by name, so a later
+  version still finds them; a damaged file is not read at all).
+- Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
+  half the voices go to a second core where the host has one.
+- Nothing clips: past 0.97 a limiter takes the peak and gives the level back in 60 ms. DRIVE saturates at the same
+  loudness.
 
 ## Licence
 

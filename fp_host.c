@@ -1,0 +1,130 @@
+/* FINGERPAINT – the sound engine on the VIBE: fm1/app/fpm_engine.c (the FM-1 edition's own, built here with twenty
+ * voices and long lines) and what the VIBE asks of it that the FM-1 does not: any block size, any sample rate, two
+ * flows that run at the same time, a worker core, and an output stage of its own.
+ * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
+ *
+ *   control flow (main.c)   fpv_send       commands into a ring, data first, then a release fence, then the count
+ *   audio flow              fpv_audio      the knobs into fp_prm, the ring into the engine, then blocks of 32..256
+ *                                          frames (multiples of FP_SUB) through a small FIFO: the host may ask for 1
+ *   a worker (VIBE_JOBS)    vibe_on_job    voices FP_VSPLIT..FP_VOICES-1 into the engine's second bus */
+#include "fp_shared.h"
+#include "fm1/app/fpm_engine.c"
+
+VIBE_JOBS(1)
+
+/* ================================================================ commands: control -> audio ===================== */
+#define CQN 1024
+static fp_cmd cq[CQN];
+static volatile uint32_t cqw, cqr;
+void fpv_send(int cmd, int a, int b, int c, float v, float w)
+{
+  uint32_t wi = cqw, ri = cqr;
+  if (wi - ri >= CQN - 64 && cmd >= C_BEND && cmd <= C_GLOBAL) return;   /* nearly full: a move may be lost, a note never */
+  if (wi - ri >= CQN) return;
+  fp_cmd *x = &cq[wi % CQN];
+  x->cmd = (uint8_t)cmd; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->v = v; x->w = w;
+  VIBE_RELEASE();
+  cqw = wi + 1;
+}
+static void cmds_in(void)                            /* into the engine's own queue for this block (it takes 160 at most) */
+{
+  uint32_t w = cqw;
+  VIBE_ACQUIRE();
+  uint32_t r = cqr;
+  for (int n = 0; r != w && n < 144; n++, r++) { const fp_cmd *x = &cq[r % CQN]; fp_send_audio(x->cmd, x->a, x->b, x->c, x->v, x->w); }
+  VIBE_RELEASE();
+  cqr = r;
+}
+
+/* ================================================================ the knobs: the host's parameters -> fp_prm ===== */
+extern vibe_param PARAMS[P_COUNT];
+static inline float pv(int i)                        /* (never a NaN or an infinity: -ffast-math, so by the bits) */
+{
+  union { float f; uint32_t u; } b; b.f = vibe_param_get(i);
+  return ((b.u >> 23) & 255u) != 255u ? b.f : PARAMS[i].def;
+}
+static inline int pvi(int i) { float v = pv(i); return (int)(v + (v < 0 ? -0.5f : 0.5f)); }
+static void params_in(int pend)
+{
+  for (int t = 0; t < FP_PARTS; t++) {
+    fp_part_prm *p = &fp_prm.part[t];
+    p->sound = pvi(PT(t, TK_SOUND)); p->oct = pvi(PT(t, TK_OCT)); p->mute = pv(PM_MUTE(t)) > 0.5f;
+    p->tone = pv(PT(t, TK_TONE)); p->attack = pv(PT(t, TK_ATTACK)); p->release = pv(PT(t, TK_RELEASE)); p->space = pv(PT(t, TK_SPACE));
+    p->press = pv(PT(t, TK_PRESS)); p->slide = pv(PT(t, TK_SLIDE)); p->glide = pv(PT(t, TK_GLIDE));
+    p->level = pv(PM_LEVEL(t)); p->pan = pv(PM_PAN(t));
+    p->density = pv(PT(t, TK_DENSITY)); p->drift = pv(PT(t, TK_DRIFT));
+    p->rate = pvi(PT(t, TK_RATE)); p->stay = pvi(PT(t, TK_STAY)); p->dice = pvi(PT(t, TK_DICE));
+    p->porta = pv(PT(t, TK_PORTA)); p->vib = pv(PT(t, TK_VIB)); p->vdelay = pv(PT(t, TK_VDELAY)); p->trem = pv(PT(t, TK_TREM));
+  }
+  fp_prm.fx_depth = pv(P_FXDEPTH); fp_prm.drive = pv(P_DRIVE); fp_prm.volume = pv(P_VOLUME);
+  fp_prm.echo = pv(P_ECHO); fp_prm.reverb = pv(P_REVERB); fp_prm.after = pv(P_AFTER) > 0.5f;
+  fp_prm.tempo = pvi(P_TEMPO);
+  int lat = vibe_latency_out(); if (lat < 0) lat = 0;
+  fp_prm.latency = lat + pend;                       /* (what the FIFO still holds is heard before this block too) */
+}
+
+/* ================================================================ the block ===================================== */
+void vibe_on_job(int k, int frames) { (void)frames; if (k == 0) fp_block_voices(FP_VSPLIT, FP_VOICES, 1); }
+
+static float ob_l[FP_BLOCK], ob_r[FP_BLOCK];
+static int ob_n, ob_pos;                             /* rendered and not yet given to the host */
+static void render(int want, int pend)
+{
+  int n = (want + FP_SUB - 1) / FP_SUB * FP_SUB;
+  if (n > FP_BLOCK) n = FP_BLOCK;
+  if (n < FP_SUB) n = FP_SUB;
+  params_in(pend);
+  cmds_in();
+  fp_block_begin(n);
+  vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */
+  fp_block_voices(0, FP_VSPLIT, 0);
+  vibe_jobs_wait();
+  fp_block_end(ob_l, ob_r);
+  ob_n = n; ob_pos = 0;
+}
+void fpv_audio(float *l, float *r, int frames)
+{
+  int done = 0, pend = ob_n - ob_pos;
+  while (done < frames) {
+    if (ob_pos >= ob_n) render(frames - done, pend);
+    int k = ob_n - ob_pos; if (k > frames - done) k = frames - done;
+    for (int i = 0; i < k; i++) { l[done + i] = ob_l[ob_pos + i]; r[done + i] = ob_r[ob_pos + i]; }
+    done += k; ob_pos += k;
+  }
+}
+
+/* ================================================================ the output stage ============================== */
+/* What leaves the VIBE: no DC (a bend of 96 semitones takes a saw down to nothing), DRIVE as a saturation that keeps
+   the level where it was (at 0 the path is straight), VOLUME, then a limiter that only moves when a peak would pass
+   0.97 and gives the level back in 60 ms. Below that nothing touches the sound: no clipping, at any setting. */
+#define OUT_CEIL 0.97f
+#define OUT_TRIM 1.53f                               /* (at the default DRIVE and VOLUME: as loud as 1.0.1 was) */
+#define OUT_REF  0.32f                               /* (the level a mix sits at: DRIVE is matched there) */
+static float o_dx[2], o_dy[2], o_R, o_rel, o_lim = 1.0f, o_g = -1.0f, o_drv = -1.0f, o_dg = 1.0f, o_mk = 1.0f, o_wet;
+static void drive_set(float d)
+{
+  o_drv = d; o_dg = 1.0f + 4.0f * d; o_wet = d * 8.0f > 1.0f ? 1.0f : d * 8.0f;
+  float a = 0, b = 0;                                /* the saturated sine's level against the straight one's */
+  for (int i = 0; i < 64; i++) { float s = OUT_REF * fsin(((float)i + 0.5f) * (0.25f / 64.0f)), y = f_tanh(o_dg * s); a += s * s; b += y * y; }
+  o_mk = b > 1e-12f ? __builtin_sqrtf(a / b) : 1.0f;
+}
+void fpv_output(float *l, float *r, int n)
+{
+  if (o_R == 0.0f) { o_R = 1.0f - 6.2831853f * 5.0f * ISR; o_rel = 1.0f - f_coef(0.06f, SR); }
+  float d = f_clamp(fp_prm.drive, 0, 1);
+  if (d != o_drv) drive_set(d);
+  float g1 = f_clamp(fp_prm.volume, 0, 1) * OUT_TRIM, g = o_g < 0 ? g1 : o_g, dg = (g1 - g) / (float)n;
+  o_g = g1;
+  float R = o_R, rel = o_rel, lim = o_lim, wet = o_wet, mk = o_mk, dr = o_dg;
+  for (int k = 0; k < n; k++) {
+    float xl = l[k], xr = r[k];
+    float yl = xl - o_dx[0] + R * o_dy[0], yr = xr - o_dx[1] + R * o_dy[1];
+    o_dx[0] = xl; o_dx[1] = xr; o_dy[0] = snap0(yl); o_dy[1] = snap0(yr);
+    if (wet > 0.0f) { yl += (mk * f_tanh(dr * yl) - yl) * wet; yr += (mk * f_tanh(dr * yr) - yr) * wet; }
+    g += dg; yl *= g; yr *= g;
+    float a = f_abs(yl), b = f_abs(yr); if (b > a) a = b;
+    if (a * lim > OUT_CEIL) lim = OUT_CEIL / a; else lim += (1.0f - lim) * rel;
+    l[k] = yl * lim; r[k] = yr * lim;
+  }
+  o_lim = lim;
+}

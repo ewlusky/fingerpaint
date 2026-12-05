@@ -17,7 +17,9 @@
 #include <stddef.h>
 
 #define FP_PARTS   4
-#define FP_VOICES  8
+#ifndef FP_VOICES
+#define FP_VOICES  8                  /* voices that may sound at once (a build may give more) */
+#endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
 #define FP_SOUNDS  30
@@ -89,6 +91,7 @@ typedef struct {
      the step of the phrase it is on and how many steps the phrase has (0: it does not play now) */
   volatile int32_t f_n[FP_PARTS], f_note[FP_PARTS][FP_FIELD], f_step[FP_PARTS], f_steps[FP_PARTS], f_dice[FP_PARTS];
   volatile float f_w[FP_PARTS][FP_FIELD];
+  volatile int32_t m_pos;              /* where the first loop's clock is in it (0..master_len-1) */
 } fp_state_t;
 extern fp_state_t fp_st;
 
