@@ -696,20 +696,22 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
             if (fa_ui.row >= fa_ui.top + FA_ROWS)
                 fa_ui.top = (uint8_t)(fa_ui.row - FA_ROWS + 1);
             fa_item(fa_ui.row, 0, &t);
-        } else {
+        } else if (enc == EN_K1) {                   /* KNOB 1 alone changes the row: no two knobs do the same */
             fa_item(fa_ui.row, e, &t);
+        } else {
+            return;
         }
         if (ann_on())
             ann_say(FA_S_NAME[fa_ui.row], t.t, ANN_NOW);
         return;
     }
     if (fa_ui.page == FA_PG_LINK) {
-        if (enc == EN_SELECT || enc == EN_ALGO) {
+        if (enc == EN_SELECT) {
             char name[21];
             btdev_choose(btdev_pick() + e);
             if (ann_on() && btdev_found(btdev_pick(), name, 0))
                 ann_say("PAD", name, ANN_NOW);
-        } else if (enc >= EN_K1) {                   /* a knob to the right: the USB port hosts a pad */
+        } else if (enc == EN_K1) {                   /* KNOB 1 to the right: the USB port hosts a pad */
             fa_item(FA_S_USB, e > 0 ? 1 : -1, &t);
             app_say("USB PORT", fa_set.usb_host ? "A PAD" : "COMPUTER");
         }
@@ -780,7 +782,7 @@ static void fa_page(int page)
     fa_ui.page = (uint8_t)page;
     fa_ui.all = 1;
     app_say(page == FA_PG_LINK ? "PAD LINK" : page == FA_PG_SETUP ? "SETUP" : APP_NAME,
-            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB" : "");
+            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB 1" : "");
 }
 
 static void fa_octave(int32_t d)
@@ -1202,7 +1204,7 @@ static void fa_draw_status(uint32_t now, int all)
             fa_ti(&a, nfx - 1);
         }
     } else if (fa_ui.page == FA_PG_SETUP) {
-        fa_ts(&a, "SELECT: ROW, KNOB: VALUE");
+        fa_ts(&a, "SELECT: ROW, KNOB 1: VALUE");
     } else if (fa_ui.page == FA_PG_LINK) {
         fa_ts(&a, "GLO: SETUP");
     } else {
