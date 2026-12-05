@@ -1,10 +1,11 @@
 /* FINGERPAINT – an expressive synth and loop pedal for VIBE FM, made for an MPE surface (a pad you strike, press,
  * glide and slide on) beside a keyboard. Every touch shapes the sound and leaves a stroke of paint; the looper keeps the
- * touches themselves, so a layer plays back with every move in it.
+ * touches themselves, so a layer plays back with every move in it, and the dice play on what you painted.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
  *
- * This file is the control flow's logic: the parameters, who is the surface and who the keyboard (MPE), the three
- * modes, the loop buttons and the punch-in effects. The pictures are in fp_view.c, the sound in fp_engine.c. */
+ * This file is the control flow's logic: the parameters, who is the surface and who the keyboard (MPE), the five ways
+ * to play, the loop buttons, the punch-in effects and what is saved. The pictures are in fp_view.c; the sound is the
+ * FM-1 edition's engine (fm1/app/fpm_engine.c), which fp_host.c runs on the VIBE. */
 #include "fp_ui.h"
 
 VIBE_PARALLEL_AUDIO
@@ -12,11 +13,12 @@ VIBE_PARALLEL_AUDIO
 static float SR;
 
 /* ================================================================ parameters ===================================== */
+/* Every parameter lives on exactly one page and layer of the encoders (enc_param), or on its own control (A, B, DATA,
+   the mixer's mutes): never two knobs for one thing. */
 vibe_param PARAMS[P_COUNT];
 static const char *GROUPS[P_COUNT];
 static char pid[P_COUNT][20], pname[P_COUNT][20];
-static const char *const MODES[] = { "DUO", "PAINT", "SHAPE" };
-static const char *const SURFS[] = { "EXPRESS", "FX" };
+static const char *const MODES[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
 static const char *const KPARTS[] = { "SELECTED", "PART 1", "PART 2", "PART 3", "PART 4" };
 static const char *const MPES[] = { "AUTO", "ALL", "OFF" };
 static const char *const BENDS[] = { "2", "12", "24", "48", "96" };
@@ -35,11 +37,18 @@ static const char *const PADGRIDS[] = { "5 x 5", "4 x 4", "2 x 2", "1 x 1" };
 static const char *SOUNDN[FP_SOUNDS];
 static const char *const PART_SOUND[FP_PARTS] = { "P1 · SOUND", "P2 · SOUND", "P3 · SOUND", "P4 · SOUND" };
 static const char *const PART_TOUCH[FP_PARTS] = { "P1 · TOUCH", "P2 · TOUCH", "P3 · TOUCH", "P4 · TOUCH" };
-static const int DEF_SOUND[FP_PARTS] = { 0, 4, 8, 17 };   /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808 */
+static const char *const PART_DICE[FP_PARTS] = { "P1 · DICE", "P2 · DICE", "P3 · DICE", "P4 · DICE" };
+static const char *const PART_MOTION[FP_PARTS] = { "P1 · MOTION", "P2 · MOTION", "P3 · MOTION", "P4 · MOTION" };
+static const int DEF_SOUND[FP_PARTS] = { 0, 7, 12, 27 };   /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808 */
 const uint32_t PCOL[FP_PARTS] = { PINK, CYAN, YELLOW, GREEN };
 const uint32_t FXCOL[FP_FX] = { CYAN, CYAN, CYAN, CYAN, ORANGE, ORANGE, ORANGE, ORANGE, PINK, PINK, PINK, PINK, VIOLET, VIOLET, VIOLET, VIOLET };
 const char *const PAGE_NAME[PG_COUNT] = { "PLAY", "SOUND", "TOUCH", "LOOP", "FX", "SETUP" };
 const uint32_t PAGE_COL[PG_COUNT] = { PINK, CYAN, YELLOW, GREEN, ORANGE, DIM };
+/* the ids a part's parameters carry for ever (p1_glide is how far a glide bends: its name is BEND since 1.1) */
+static const char *const TK_ID[TK_COUNT] = { "sound", "tone", "attack", "release", "space", "press", "slide", "glide", "octave",
+  "density", "drift", "rate", "stay", "dice", "porta", "vibrato", "vib_delay", "tremolo" };
+static const char *const TK_NAME[TK_COUNT] = { "Sound", "Tone", "Attack", "Release", "Space", "Press", "Slide", "Bend", "Octave",
+  "Density", "Drift", "Rate", "Stay", "Dice", "Glide", "Vibrato", "Delay", "Tremolo" };
 
 void cat(char *d, const char *a, int n) { int k = 0; while (d[k]) k++; for (int i = 0; a[i] && k < n - 1; i++) d[k++] = a[i]; d[k] = 0; }
 static void defp(int i, const char *id, const char *name, float mn, float mx, float df, const char *unit, int steps,
@@ -53,9 +62,9 @@ static void defp(int i, const char *id, const char *name, float mn, float mx, fl
 
 static void build_params(void)
 {
-  defp(P_MODE, "mode", "Mode", 0, MODE_COUNT - 1, MODE_DUO, "", MODE_COUNT, MODES, "SETUP · MODE");
-  defp(P_SURFACE, "surface", "Surface", 0, 1, 0, "", 2, SURFS, "SETUP · MODE");
+  defp(P_MODE, "mode", "Way to play", 0, MODE_COUNT - 1, MODE_DUO, "", MODE_COUNT, MODES, "SETUP · MODE");
   defp(P_KEYSPART, "keys_part", "Keys play", 0, 4, 0, "", 5, KPARTS, "SETUP · MODE");
+  defp(P_TEMPO, "tempo", "Tempo", 75, 148, 120, "BPM", 74, 0, "SETUP · MODE");
   defp(P_LINKPIC, "link_screen", "FM-1 screen", 0, 1, 0, "", 2, LINKS, "SETUP · MODE");
   defp(P_MPE, "mpe", "MPE", 0, 2, 0, "", 3, MPES, "SETUP · MPE");
   defp(P_BEND, "bend_range", "Bend range", 0, 4, 3, "", 5, BENDS, "SETUP · MPE");
@@ -81,25 +90,34 @@ static void build_params(void)
     defp(PM_PAN(t), a, nm, -1, 1, t == 2 ? 0.2f : t == 0 ? -0.1f : 0, "", 0, 0, "LOOP · MIXER");
     a[5] = 0; cat(a, "_mute", 20); nm[2] = 0; cat(nm, " Mute", 20);
     defp(PM_MUTE(t), a, nm, 0, 1, 0, "", 2, ONOFF, "LOOP · MIXER");
-    static const char *const K[TK_COUNT] = { "sound", "tone", "attack", "release", "space", "press", "slide", "glide", "octave" };
-    static const char *const N[TK_COUNT] = { "Sound", "Tone", "Attack", "Release", "Space", "Press", "Slide", "Glide", "Octave" };
     for (int k = 0; k < TK_COUNT; k++) {
-      a[0] = 'p'; a[1] = (char)('1' + t); a[2] = '_'; a[3] = 0; cat(a, K[k], 20);
-      nm[0] = 'P'; nm[1] = (char)('1' + t); nm[2] = ' '; nm[3] = 0; cat(nm, N[k], 20);
-      const char *g = k >= TK_PRESS && k <= TK_GLIDE ? PART_TOUCH[t] : PART_SOUND[t];
+      a[0] = 'p'; a[1] = (char)('1' + t); a[2] = '_'; a[3] = 0; cat(a, TK_ID[k], 20);
+      nm[0] = 'P'; nm[1] = (char)('1' + t); nm[2] = ' '; nm[3] = 0; cat(nm, TK_NAME[k], 20);
+      const char *g = k >= TK_PRESS && k <= TK_GLIDE ? PART_TOUCH[t] : k >= TK_DENSITY && k <= TK_DICE ? PART_DICE[t]
+                    : k >= TK_PORTA ? PART_MOTION[t] : PART_SOUND[t];
       int i = PT(t, k);
-      if (k == TK_SOUND) defp(i, a, nm, 0, FP_SOUNDS - 1, (float)DEF_SOUND[t], "", FP_SOUNDS, SOUNDN, g);
-      else if (k == TK_OCT) defp(i, a, nm, -2, 2, 0, "", 5, 0, g);
-      else defp(i, a, nm, 0, 1, k == TK_GLIDE ? 1.0f : 0.5f, "", 0, 0, g);
+      switch (k) {
+      case TK_SOUND: defp(i, a, nm, 0, FP_SOUNDS - 1, (float)DEF_SOUND[t], "", FP_SOUNDS, SOUNDN, g); break;
+      case TK_OCT: defp(i, a, nm, -2, 2, 0, "", 5, 0, g); break;
+      case TK_RATE: defp(i, a, nm, 0, FP_RATES - 1, 1, "", FP_RATES, FP_RATE_NAME, g); break;
+      case TK_STAY: defp(i, a, nm, 0, FP_STAYS - 1, 2, "", FP_STAYS, FP_STAY_NAME, g); break;
+      case TK_DICE: defp(i, a, nm, 1, FP_DICE, 1, "", FP_DICE, 0, g); break;
+      case TK_GLIDE: case TK_DENSITY: defp(i, a, nm, 0, 1, 1.0f, "", 0, 0, g); break;
+      case TK_DRIFT: case TK_PORTA: case TK_VIB: case TK_TREM: defp(i, a, nm, 0, 1, 0.0f, "", 0, 0, g); break;
+      case TK_VDELAY: defp(i, a, nm, 0, 1, 0.3f, "", 0, 0, g); break;
+      default: defp(i, a, nm, 0, 1, 0.5f, "", 0, 0, g); break;
+      }
     }
   }
   defp(P_SELECT, "mix_select", "Part", 1, FP_PARTS, 1, "", FP_PARTS, 0, "LOOP · MIXER");
 }
 
-float pget(int i) { return vibe_param_get(i); }
+static inline int finite_f(float v) { union { float f; uint32_t u; } b; b.f = v; return ((b.u >> 23) & 255u) != 255u; }   /* (-ffast-math: by the bits) */
+float pget(int i) { float v = vibe_param_get(i); return finite_f(v) ? v : PARAMS[i].def; }
 void pset(int i, float v)
 {
   const vibe_param *d = &PARAMS[i];
+  if (!finite_f(v)) v = d->def;
   v = vd_clamp(v, d->min, d->max);
   if (d->steps > 1) { float st = (d->max - d->min) / (d->steps - 1); v = d->min + (float)(int)((v - d->min) / st + 0.5f) * st; }
   vibe_param_set(i, v);
@@ -111,16 +129,24 @@ void pturn(int i, float det, int fine)
   pset(i, pget(i) + det * (d->max - d->min) / (fine ? 400.0f : 100.0f));
 }
 static int pint(int i) { float v = pget(i); return (int)(v + (v < 0 ? -0.5f : 0.5f)); }
+int part_key(int i) { return i >= P_PART0 && i < P_COUNT ? (i - P_PART0) % TK_COUNT : -1; }
 
 void value_text(int i, char *b)
 {
   const vibe_param *d = &PARAMS[i];
   float v = pget(i);
   char t[16];
+  int k = part_key(i);
   b[0] = 0;
+  if (k == TK_PORTA || k == TK_VDELAY) {               /* MOTION's times, in ms as the FM-1 shows them */
+    int ms = k == TK_PORTA ? (int)(v * v * 600.0f + 0.5f) : (int)(v * 1200.0f + 0.5f);
+    if (k == TK_PORTA && v < 0.005f) { cat(b, "OFF", 24); return; }
+    cat(b, vg_itoa(ms < 1 && k == TK_PORTA ? 1 : ms, t), 24); cat(b, " MS", 24); return;
+  }
+  if (i == P_TEMPO) { cat(b, vg_itoa(pint(i), t), 24); cat(b, " BPM", 24); return; }
   if (d->steps > 1) {
-    int k = (int)((v - d->min) / ((d->max - d->min) / (d->steps - 1)) + 0.5f);
-    if (d->choices) { cat(b, d->choices[k], 24); return; }
+    int s = (int)((v - d->min) / ((d->max - d->min) / (d->steps - 1)) + 0.5f);
+    if (d->choices) { cat(b, d->choices[s < 0 ? 0 : s >= d->steps ? d->steps - 1 : s], 24); return; }
     if (d->min < 0 && v > 0.5f) cat(b, "+", 24);
     cat(b, vg_itoa(pint(i), t), 24); return;
   }
@@ -134,9 +160,12 @@ char toast[48]; int toast_t;
 void say(const char *s) { toast[0] = 0; cat(toast, s, 48); toast_t = 110; }
 void open_page(int p) { page = p; help = 0; }
 int sound_of(int part) { int s = pint(PT(part, TK_SOUND)); return s < 0 ? 0 : s >= FP_SOUNDS ? FP_SOUNDS - 1 : s; }
-int surface_fx(void) { return pget(P_SURFACE) > 0.5f; }
+int surface_fx(void) { return mode_now == MODE_SHAPEFX; }
+int is_shape(void) { return mode_now == MODE_SHAPE || mode_now == MODE_SHAPEFX; }
 int keys_part(void) { int k = pint(P_KEYSPART); return k >= 1 && k <= FP_PARTS ? k - 1 : sel; }
-const char *mode_name(void) { return mode_now == MODE_SHAPE ? (surface_fx() ? "SHAPE FX" : "SHAPE") : MODES[mode_now]; }
+const char *mode_name(void) { return MODES[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
+static uint64_t now_f(void) { return vibe_frames(); }
+static int armed(uint64_t until) { return until && now_f() < until; }
 
 void select_part(int t)
 {
@@ -147,18 +176,25 @@ void select_part(int t)
 void sound_set(int part, int s) { pset(PT(part, TK_SOUND), (float)((s % FP_SOUNDS + FP_SOUNDS) % FP_SOUNDS)); }
 void sound_step(int part, int d) { sound_set(part, sound_of(part) + d); }
 
-/* the encoders 1-4 of each page: a parameter, -1 none (page, SHIFT, column) */
+/* the encoders 1-4 of each page: a parameter, -1 none (page, SHIFT, column). Each parameter is here once.
+   (The effect is picked with DATA alone: it is what F5 PUNCH and ENTER act on.) */
 int enc_param(int pg, int sh, int c)
 {
   int s = sel;
+  c &= 3; sh = sh ? 1 : 0;
   switch (pg) {
-  case PG_PLAY: { static const int K[2][4] = { { TK_TONE, TK_PRESS, TK_SLIDE, TK_SPACE }, { TK_GLIDE, TK_OCT, -2, -3 } }; int k = K[sh][c]; return k == -2 ? PM_LEVEL(s) : k == -3 ? PM_PAN(s) : PT(s, k); }
-  case PG_SOUND: { static const int K[2][4] = { { TK_TONE, TK_ATTACK, TK_RELEASE, TK_SPACE }, { TK_OCT, -2, -3, -1 } }; int k = K[sh][c]; return k == -2 ? PM_LEVEL(s) : k == -3 ? PM_PAN(s) : k < 0 ? -1 : PT(s, k); }
-  case PG_TOUCH: { if (sh) { static const int K[4] = { P_SLIDEMODE, P_KEY, P_SCALE, P_GRIDOCT }; return K[c]; } return c == 3 ? P_BEND : PT(s, TK_PRESS + c); }
+  case PG_PLAY: { static const int K[2][4] = { { TK_TONE, TK_PRESS, TK_SLIDE, TK_SPACE }, { TK_DENSITY, TK_DRIFT, TK_RATE, TK_STAY } }; return PT(s, K[sh][c]); }
+  case PG_SOUND: { static const int K[2][4] = { { TK_ATTACK, TK_RELEASE, TK_OCT, TK_GLIDE }, { TK_PORTA, TK_VIB, TK_VDELAY, TK_TREM } }; return PT(s, K[sh][c]); }
+  case PG_TOUCH: { static const int K[2][4] = { { P_BEND, P_SLIDEMODE, P_KEY, P_SCALE }, { P_GRIDOCT, P_GRIDLAY, P_PADGRID, P_LINKPIC } }; return K[sh][c]; }
   case PG_LOOP: return sh ? PM_PAN(c) : PM_LEVEL(c);
-  case PG_FX: { static const int K[2][4] = { { P_FXPICK, P_FXDEPTH, P_ECHO, P_REVERB }, { P_DRIVE, P_VOLUME, P_AFTER, -1 } }; return K[sh][c]; }
-  default: { static const int K[2][4] = { { P_MODE, P_SURFACE, P_KEYSPART, P_MPE }, { P_PADGRID, P_GRIDLAY, P_SCALE, P_LINKPIC } }; return K[sh][c]; }
+  case PG_FX: { static const int K[2][4] = { { P_FXDEPTH, P_ECHO, P_REVERB, P_DRIVE }, { P_VOLUME, P_AFTER, -2, -1 } }; int p = K[sh][c]; return p == -2 ? PT(s, TK_DICE) : p; }
+  default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { -1, -1, -1, -1 } }; return K[sh][c]; }
   }
+}
+const char *layer_name(int pg, int sh)                 /* what a page's second row is called */
+{
+  if (!sh) return pg == PG_LOOP ? "LEVEL" : "";
+  return pg == PG_PLAY ? "DICE" : pg == PG_SOUND ? "MOTION" : pg == PG_TOUCH ? "GRID" : pg == PG_LOOP ? "PAN" : pg == PG_FX ? "MASTER" : "";
 }
 
 /* ================================================================ the punch-in effects (control side) ============ */
@@ -170,7 +206,7 @@ int fx_pick(void) { int i = pint(P_FXPICK); return i < 0 ? 0 : i >= FP_FX ? FP_F
 static uint64_t fx_t_dn[FP_FX], fx_t_up[FP_FX];
 static void fx_tap(int i, int down)
 {
-  uint64_t now = vibe_frames(), win = (uint64_t)(SR * 0.3f);
+  uint64_t now = now_f(), win = (uint64_t)(SR * 0.3f);
   if (down) {
     if (fx_t_up[i] && now - fx_t_up[i] < win && fx_t_up[i] - fx_t_dn[i] < win) {
       fx_latch ^= 1u << i; say((fx_latch >> i) & 1 ? "LATCHED - DOUBLE TAP TO DROP" : "LATCH OFF");
@@ -186,27 +222,58 @@ void fx_hold(int src, int i, int down)
   if (src != FS_SURF) fx_tap(i, down);
   fx_publish();
 }
+void fx_drop_all(void)                               /* SHIFT + F5, SHIFT + ENTER, the stage's ALL OFF: every latch lets go */
+{
+  if (!fx_latch) { say("NO EFFECT IS LATCHED"); return; }
+  fx_latch = 0;
+  for (int i = 0; i < FP_FX; i++) fx_t_dn[i] = fx_t_up[i] = 0;
+  fx_publish(); say("EVERY LATCHED EFFECT LET GO");
+}
 
 /* ================================================================ the loop buttons ============================== */
 static void mute_toggle(int t) { int m = pget(PM_MUTE(t)) > 0.5f; vibe_param_set(PM_MUTE(t), m ? 0 : 1); say(m ? "UNMUTED" : "MUTED"); }
+static int memory_short(void) { return fp_st.ev_free < 3 * FP_EV_CHUNK; }
 static void part_cycle(int t)
 {
   if (fp_st.state[t] == PS_PLAY) {                   /* a new layer: is there room for one? */
-    if (fp_st.events[t] >= FP_EVMAX - 64) { say("PART FULL: TAKE A LAYER OFF OR CLEAR"); return; }
+    if (memory_short()) { say("LOOP MEMORY FULL: TAKE A LAYER OFF"); return; }
     if (fp_st.takes[t] >= FP_TAKES) { say("8 LAYERS: TAKE ONE OFF FIRST"); return; }
   }
   if (pget(PM_MUTE(t)) > 0.5f) vibe_param_set(PM_MUTE(t), 0);
-  fp_send(C_REC, t, 0, 0, 0, 0);
+  fpv_send(C_REC, t, 0, 0, 0, 0);
 }
 static void part_undo(int t)
 {
   int st = fp_st.state[t];
   if (!fp_st.takes[t]) { say("NOTHING TO TAKE OFF"); return; }
-  fp_send(C_UNDO, t, 0, 0, 0, 0);
+  fpv_send(C_UNDO, t, 0, 0, 0, 0);
   say(st == PS_REC || st == PS_DUB ? "TAKE CANCELLED" : "LAYER TAKEN OFF");
 }
+static void part_redo(int t)
+{
+  if (fp_st.redo[t] > 0) { fpv_send(C_REDO, t, 0, 0, 0, 0); say("LAYER BACK"); } else say("NOTHING TO BRING BACK");
+}
+static void play_stop(void)
+{
+  if (fp_st.running && fp_st.master_len > 0) { fpv_send(C_STOP, 0, 0, 0, 0, 0); say("STOPPED"); }
+  else if (fp_st.master_len > 0) { fpv_send(C_PLAY, 0, 0, 0, 0, 0); say("FROM THE TOP"); }
+  else say("NO LOOP YET");
+}
+/* F6 twice: the field first, when the part has one (what plays by dice goes, what was recorded stays), then the loop */
+static uint64_t clear_until, clear_all_until; static int clear_part;
+static void part_clear(int t)
+{
+  int paint = fp_st.f_n[t] > 0, loop = fp_st.state[t] != PS_EMPTY;
+  if (!paint && !loop) { say("THIS PART IS EMPTY"); return; }
+  if (armed(clear_until) && clear_part == t) {
+    fpv_send(C_CLEAR, t, paint && loop, 0, 0, 0);
+    say(paint && loop ? "FIELD CLEARED - THE LOOP PLAYS ON" : "PART CLEARED");
+    clear_until = 0;
+  } else { clear_until = now_f() + (uint64_t)(SR * 2.5f); clear_part = t; say(paint ? "CLEAR ITS FIELD? F6 AGAIN" : "CLEAR THIS PART? F6 AGAIN"); }
+}
 /* tap = record / play / a new layer; held a second = take the last layer off. A playing part waits for the key to
-   come up before it starts a layer, so a hold never records one. */
+   come up before it starts a layer, so a hold never records one. Whether it was held is decided by how long it was
+   down, also when the host draws nothing (a plugin with its window shut); the display only makes it happen sooner. */
 typedef struct { int down, fired, defer; uint64_t t0; } holdk;
 static holdk hold_part[FP_PARTS];
 void part_button(int t, int down, int sh)
@@ -216,11 +283,12 @@ void part_button(int t, int down, int sh)
   if (down) {
     if (sh) { mute_toggle(t); h->down = 0; return; }
     select_part(t);
-    h->down = 1; h->fired = 0; h->t0 = vibe_frames();
+    h->down = 1; h->fired = 0; h->t0 = now_f();
     h->defer = fp_st.state[t] == PS_PLAY;
     if (!h->defer) part_cycle(t);
   } else if (h->down) {
-    if (h->defer && !h->fired) part_cycle(t);
+    if (!h->fired && now_f() - h->t0 >= (uint64_t)SR) { h->fired = 1; part_undo(t); }
+    else if (h->defer && !h->fired) part_cycle(t);
     h->down = 0;
   }
 }
@@ -229,16 +297,17 @@ static void hold_tick(void)
   static uint8_t open[FP_PARTS];
   for (int t = 0; t < FP_PARTS; t++) {
     holdk *h = &hold_part[t];
-    if (h->down && !h->fired && vibe_frames() - h->t0 >= (uint64_t)SR) { h->fired = 1; part_undo(t); }
+    if (h->down && !h->fired && now_f() - h->t0 >= (uint64_t)SR) { h->fired = 1; part_undo(t); }
     int o = fp_st.state[t] == PS_REC || fp_st.state[t] == PS_DUB;       /* a part that ran out of room closed its take itself */
-    if (open[t] && !o && fp_st.events[t] >= FP_EVMAX - 64) say("PART FULL: ITS LOOP IS CLOSED");
+    if (open[t] && !o && memory_short()) say("LOOP MEMORY FULL: THE LAYER IS CLOSED");
     open[t] = (uint8_t)o;
   }
 }
 
 /* ================================================================ touches ======================================== */
 /* A touch is one finger on the surface, one key or one pointer. The control flow gives each a slot and tells the audio
-   flow when it begins, how it moves and when it ends (fp_send). */
+   flow when it begins, how it moves and when it ends. In FIELD every touch also paints its note into the field of the
+   part it plays (ON_PAINT). */
 enum { SRC_KEYB = 1, SRC_MPE, SRC_PTR };
 typedef struct { uint8_t on, src, ch, note, part; uint32_t age; } ctouch;
 static ctouch CT[FP_TOUCH];
@@ -256,7 +325,7 @@ static void touch_off(int s, float lift)
 {
   if (s < 0 || !CT[s].on) return;
   CT[s].on = 0;
-  fp_send(C_OFF, s, 0, 0, lift, 0);
+  fpv_send(C_OFF, s, 0, 0, lift, 0);
 }
 static int touch_on(int src, int ch, int key, int note, int part, float vel, int autop)   /* key: who it is; note: what it plays */
 {
@@ -267,50 +336,60 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
   }
   ctouch *t = &CT[s];
   t->on = 1; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->note = (uint8_t)key; t->part = (uint8_t)part; t->age = ++ct_age;
-  fp_send(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, vel < 0.01f ? 0.01f : vel > 1 ? 1 : vel, autop ? ON_AUTO : 0);
+  fpv_send(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, vel < 0.01f ? 0.01f : vel > 1 ? 1 : vel,
+           (float)((autop ? ON_AUTO : 0) | (mode_now == MODE_FIELD ? ON_PAINT : 0)));
   return s;
 }
 
 /* ---- the keyboard ------------------------------------------------------------------------------------------------ */
-/* PAINT: the keys are the loop pedal and the effects. From any C: C D E F = the four loop buttons, C# D# F# G# = their
-   mutes, G = undo, and the sixteen keys from A up = the punch-in effects. */
+/* PAINT: the keys are the loop pedal and the effects. The VIBE's keys by where they are, from the lowest (a C,
+   whatever OCT says): C D E F = the four loop buttons, C# D# F# G# = their mutes, G = undo, and the sixteen keys from
+   A up = the punch-in effects. A keyboard on MIDI by the notes' names, in every octave: C D E F, C# D# F# G#, G as
+   above, A = the effect DATA picked, A# = redo, B = play / stop. */
+enum { JOB_UNDO = 8, JOB_REDO, JOB_PLAY, JOB_PUNCH, JOB_FX = 16 };
 int paint_job(int k)
 {
   static const int8_t LOW[9] = { 0, 4, 1, 5, 2, 3, 6, 8, 7 };
   if (k < 0) k = 0; if (k > 24) k = 24;
-  return k < 9 ? LOW[k] : 16 + (k - 9);
+  return k < 9 ? LOW[k] : JOB_FX + (k - 9);
 }
-static uint8_t pk_held[128];
-static void paint_key(int note, int down)
+static int paint_job_name(int pc) { static const int8_t J[12] = { 0, 4, 1, 5, 2, 3, 6, 8, 7, JOB_PUNCH, JOB_REDO, JOB_PLAY }; return J[((pc % 12) + 12) % 12]; }
+static uint8_t pk_held[128];                         /* what a held key does: its job + 1 */
+static void paint_key(int note, int f, int down)
 {
   if (!down) {
-    int f = pk_held[note]; pk_held[note] = 0;
-    if (!f) return;
-    f--;
-    if (f < 4) part_button(f, 0, 0); else if (f >= 16) fx_hold(FS_KEYS, f - 16, 0);
+    int j = pk_held[note]; pk_held[note] = 0;
+    if (!j) return;
+    j--;
+    if (j < 4) part_button(j, 0, 0); else if (j >= JOB_FX) fx_hold(FS_KEYS, j - JOB_FX, 0);
     return;
   }
-  int f = paint_job(note >= 48 && note <= 72 ? note - 48 : note < 48 ? note % 12 : 12 + note % 12);
+  if (f == JOB_PUNCH) f = JOB_FX + fx_pick();         /* (it lets go of the effect it took, whatever DATA does meanwhile) */
   pk_held[note] = (uint8_t)(f + 1);
   if (f < 4) part_button(f, 1, 0);
   else if (f < 8) mute_toggle(f - 4);
-  else if (f == 8) part_undo(sel);
-  else fx_hold(FS_KEYS, f - 16, 1);
+  else if (f == JOB_UNDO) part_undo(sel);
+  else if (f == JOB_REDO) part_redo(sel);
+  else if (f == JOB_PLAY) play_stop();
+  else if (f >= JOB_FX) fx_hold(FS_KEYS, f - JOB_FX, 1);
 }
 static void keyb_note(int ch, int note, int down, float vel, int src)
 {
   int host = src == VIBE_NOTE_HOST;
   if (!down) {
-    if (pk_held[note]) { paint_key(note, 0); return; }
+    if (pk_held[note]) { paint_key(note, 0, 0); return; }
     touch_off(ct_find(SRC_KEYB, ch, note), 0.5f);
     return;
   }
-  if (mode_now == MODE_PAINT && !host) { paint_key(note, 1); return; }   /* (a DAW's notes always play) */
+  if (mode_now == MODE_PAINT && !host) {             /* (a DAW's notes always play) */
+    paint_key(note, src == VIBE_NOTE_KEYS ? paint_job(note - 36 - 12 * vibe_keys_octave_get()) : paint_job_name(note), 1);
+    return;
+  }
   int kp = keys_part();
   int play = src == VIBE_NOTE_KEYS && fp_sound_is_drums(sound_of(kp)) ? note - 12 * vibe_keys_octave_get() : note;   /* a kit: the lowest C is its first drum */
   touch_on(SRC_KEYB, ch, note, play, kp, vel, 1);
+  tm[TM_STRIKE] = vel;
 }
-
 /* ---- the surface (MPE: a channel a finger) ---------------------------------------------------------------------- */
 typedef struct { float bend, press; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint64_t pt[8]; int pn; } mchan;
 static mchan MC[16];
@@ -334,24 +413,24 @@ static void surf_note(int ch, int note, int down, float vel)
     m->nheld++;
     m->origin = m->fs ? m->cc74 : -1;
     tm[TM_STRIKE] = vel; tm[TM_PRESS] = m->fp ? m->press : 0; tm[TM_GLIDE] = m->fb ? m->bend : 0; tm[TM_SLIDE] = slide_of(m);
-    if (mode_now == MODE_SHAPE) {
+    if (is_shape()) {
       if (surface_fx()) {
         int i = surf_pad(note) % FP_FX;                  /* the pad's squares, from the bottom left: the effects in their order */
         sfx_note[ch][note] = (uint8_t)(i + 1); fx_hold(FS_SURF, i, 1);
         fp_fx_live = 0.15f + 0.85f * (m->fp ? m->press : vel);
       } else {
-        if (xp_ch >= 0 && xp_ch != ch) fp_send(C_GLOBAL, xp_part, 3, 0, 0, 0);
+        if (xp_ch >= 0 && xp_ch != ch) fpv_send(C_GLOBAL, xp_part, 3, 0, 0, 0);
         xp_ch = ch; xp_part = keys_part();
-        fp_send(C_GLOBAL, xp_part, 1, 0, m->fp ? m->press : 0.3f, 0);
-        if (m->fb) fp_send(C_GLOBAL, xp_part, 0, 0, m->bend, 0);
+        fpv_send(C_GLOBAL, xp_part, 1, 0, m->fp ? m->press : 0.3f, 0);
+        if (m->fb) fpv_send(C_GLOBAL, xp_part, 0, 0, m->bend, 0);
       }
       return;
     }
     int play = fp_sound_is_drums(sound_of(sel)) ? 36 + surf_pad(note) : note;   /* a kit: the pad's corner is its first drum */
     int s = touch_on(SRC_MPE, ch, note, play, sel, vel, 0);
-    if (m->fb) fp_send(C_BEND, s, 0, 0, m->bend, 0);
-    if (m->fp) fp_send(C_PRESS, s, 0, 0, m->press, 0);
-    if (m->fs) fp_send(C_SLIDE, s, 0, 0, slide_of(m), 0);
+    if (m->fb) fpv_send(C_BEND, s, 0, 0, m->bend, 0);
+    if (m->fp) fpv_send(C_PRESS, s, 0, 0, m->press, 0);
+    if (m->fs) fpv_send(C_SLIDE, s, 0, 0, slide_of(m), 0);
     return;
   }
   /* LIFT: a note's end comes without its speed here, so it is read from the pressure: how hard the finger still
@@ -368,7 +447,7 @@ static void surf_note(int ch, int note, int down, float vel)
     fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0); sfx_note[ch][note] = 0;
     if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
   }
-  if (ch == xp_ch) { fp_send(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
+  if (ch == xp_ch) { fpv_send(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
   touch_off(ct_find(SRC_MPE, ch, note), lift);
   if (m->nheld > 0) m->nheld--;
   if (!m->nheld) { m->fb = m->fp = m->fs = 0; m->bend = 0; m->press = 0; m->pn = 0; }   /* what the channel said belongs to that finger only */
@@ -376,12 +455,12 @@ static void surf_note(int ch, int note, int down, float vel)
 static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 1 press 0..1, 2 slide -1..1 */
 {
   if (MC[ch].nheld > 0) tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
-  if (mode_now == MODE_SHAPE) {
+  if (is_shape()) {
     if (surface_fx()) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = 0.15f + 0.85f * v; }
-    else if (ch == xp_ch) fp_send(C_GLOBAL, xp_part, k, 0, v, 0);
+    else if (ch == xp_ch) fpv_send(C_GLOBAL, xp_part, k, 0, v, 0);
     return;
   }
-  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send(C_BEND + k, s, 0, 0, v, 0);
+  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && CT[s].src == SRC_MPE && CT[s].ch == ch) fpv_send(C_BEND + k, s, 0, 0, v, 0);
 }
 
 /* nothing may hang when the mode changes or a controller says "all notes off" */
@@ -390,10 +469,10 @@ static ptr_t PTR[11];
 static int grid_user;
 static void release_all(int hard)
 {
-  fp_send(C_PANIC, hard, 0, 0, 0, 0);
+  fpv_send(C_PANIC, hard, 0, 0, 0, 0);
   for (int i = 0; i < FP_TOUCH; i++) CT[i].on = 0;
   for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; }
-  for (int n = 0; n < 128; n++) pk_held[n] = 0;
+  for (int n = 0; n < 128; n++) { if (pk_held[n]) { int j = pk_held[n] - 1; if (j < 4) hold_part[j].down = 0; } pk_held[n] = 0; }
   for (int i = 0; i < 11; i++) PTR[i].on = 0;
   for (int t = 0; t < FP_PARTS; t++) hold_part[t].down = 0;
   fx_src[FS_KEYS] = fx_src[FS_SURF] = fx_src[FS_PTR] = 0;
@@ -402,28 +481,25 @@ static void release_all(int hard)
   fx_publish();
 }
 
-void set_mode(int m, int surf)
+static const char *const MODE_SAY[MODE_COUNT] = { "DUO: PAD AND KEYS BOTH PLAY", "PAINT: PAD PLAYS, KEYS LOOP + PUNCH",
+  "SHAPE: KEYS PLAY, PAD BENDS THEM", "SHAPE FX: KEYS PLAY, PAD PUNCHES", "FIELD: WHAT YOU PLAY PLAYS ON" };
+void set_mode(int m)
 {
   release_all(0);
-  pset(P_MODE, (float)m); pset(P_SURFACE, (float)surf);
+  pset(P_MODE, (float)m);
   mode_now = pint(P_MODE);
-  say(mode_now == MODE_DUO ? "DUO: PAD AND KEYS BOTH PLAY" : mode_now == MODE_PAINT ? "PAINT: PAD PLAYS, KEYS LOOP + PUNCH"
-      : surface_fx() ? "SHAPE FX: KEYS PLAY, PAD PUNCHES" : "SHAPE: KEYS PLAY, PAD BENDS THEM");
+  say(MODE_SAY[mode_now]);
 }
-void cycle_mode(void)                                /* DUO -> PAINT -> SHAPE -> SHAPE FX -> DUO */
-{
-  if (mode_now == MODE_DUO) set_mode(MODE_PAINT, 0);
-  else if (mode_now == MODE_PAINT) set_mode(MODE_SHAPE, 0);
-  else if (!surface_fx()) set_mode(MODE_SHAPE, 1);
-  else set_mode(MODE_DUO, 0);
-}
+void cycle_mode(void) { set_mode((mode_now + 1) % MODE_COUNT); }   /* DUO -> PAINT -> SHAPE -> SHAPE FX -> FIELD -> DUO */
+static int state_dirty;
 void param_changed(int i)
 {
-  if (i == P_MODE || i == P_SURFACE) { release_all(0); mode_now = pint(P_MODE); }
+  if (i == P_MODE) { int m = pint(P_MODE); if (m != mode_now) { release_all(0); mode_now = m; } }
   if (i == P_KEY || i == P_SCALE) vibe_scale_set(pint(P_KEY), pint(P_SCALE), 0);
-  if (i == P_GRIDLAY || i == P_PADGRID) grid_user = 1;   /* set by hand: it no longer follows the pad */
+  if (i == P_GRIDLAY || i == P_PADGRID) grid_user = 1;   /* set by hand: it no longer follows the pad (and that is kept) */
   if (i == P_BEND) bend_from_surface = 0;
   if (i == P_SELECT) { int t = pint(P_SELECT) - 1; if (t >= 0 && t < FP_PARTS) { sel = t; fp_sel = t; } }
+  state_dirty = 1;
 }
 
 /* ---- MIDI that is not a note ------------------------------------------------------------------------------------ */
@@ -436,13 +512,14 @@ static int is_surface(int ch, int src)
 }
 /* A host without a profile for the controller turns notes 36-51 on MIDI channel 10 into pads. For an MPE surface
    channel 10 is a finger like any other: a pad that comes right with channel 10's glide / press / slide is that
-   finger's note, and plays as one. */
+   finger's note, and plays as one. Only while no finger is held on channel 10 (MPE: one note a channel): a finger
+   that is held there keeps sending, and the VIBE's own pads stay the effects meanwhile. */
 static uint64_t ch10_t, pad_t[16];
 static uint8_t pad_note[16], pad_fx[16];
 static float pad_vel[16];
 static void pad_rescue(void)
 {
-  uint64_t now = vibe_frames();
+  uint64_t now = now_f();
   for (int p = 0; p < 16; p++) if (pad_fx[p] && now - pad_t[p] < (uint64_t)(SR * 0.06f)) {
     fx_hold(FS_PADS, p, 0); pad_fx[p] = 0; fx_t_dn[p] = fx_t_up[p] = 0;
     pad_note[p] = 1; surf_note(9, 36 + p, 1, pad_vel[p]);
@@ -459,19 +536,25 @@ static void midi_in(int st, int ch, int d1, int d2)
       for (int i = 0; i < 5; i++) if (BEND_ST[i] == d2 && pint(P_BEND) != i) { pset(P_BEND, (float)i); bend_from_surface = 1; }
       return;
     }
+    if (d1 == 121) {                                 /* reset all controllers: the channel's bend, slide and pressure */
+      if (!is_surface(ch, VIBE_NOTE_MIDI)) { fpv_send(C_GLOBAL, keys_part(), 3, 0, 0, 0); return; }
+      m->bend = 0; m->press = 0; m->cc74 = 64; m->origin = m->nheld > 0 ? 64 : -1;
+      surf_expr(ch, 0, 0.0f); surf_expr(ch, 1, 0.0f); surf_expr(ch, 2, slide_of(m));
+      return;
+    }
   }
   if (!is_surface(ch, VIBE_NOTE_MIDI)) {             /* a keyboard's wheels: for every note the keys play */
     int kp = keys_part();
-    if (st == 0xE0) fp_send(C_GLOBAL, kp, 0, 0, (float)((d1 | (d2 << 7)) - 8192) / 8192.0f * 2.0f, 0);
-    else if (st == 0xB0 && d1 == 1) fp_send(C_GLOBAL, kp, 2, 0, (float)d2 / 127.0f, 0);
-    else if (st == 0xD0) fp_send(C_GLOBAL, kp, 1, 0, 0.72f + 0.28f * (float)d1 / 127.0f, 0);
+    if (st == 0xE0) fpv_send(C_GLOBAL, kp, 0, 0, (float)((d1 | (d2 << 7)) - 8192) / 8192.0f * 2.0f, 0);
+    else if (st == 0xB0 && d1 == 1) fpv_send(C_GLOBAL, kp, 2, 0, (float)d2 / 127.0f, 0);
+    else if (st == 0xD0) fpv_send(C_GLOBAL, kp, 1, 0, 0.72f + 0.28f * (float)d1 / 127.0f, 0);
     return;
   }
   int expr = st == 0xE0 || st == 0xD0 || (st == 0xB0 && d1 == 74);
-  if (ch == 9 && expr) { ch10_t = vibe_frames() + 1; pad_rescue(); }
+  if (ch == 9 && expr && !m->nheld) { ch10_t = now_f() + 1; pad_rescue(); }
   if (st == 0xE0) { m->bend = (float)((d1 | (d2 << 7)) - 8192) / 8192.0f * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
-  else if (st == 0xD0) { m->press = (float)d1 / 127.0f; m->fp = 1; m->ph[m->pn & 7] = m->press; m->pt[m->pn & 7] = vibe_frames(); m->pn++; surf_expr(ch, 1, m->press); }
-  else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) fp_send(C_PRESS, s, 0, 0, (float)d2 / 127.0f, 0); }
+  else if (st == 0xD0) { m->press = (float)d1 / 127.0f; m->fp = 1; m->ph[m->pn & 7] = m->press; m->pt[m->pn & 7] = now_f(); m->pn++; surf_expr(ch, 1, m->press); }
+  else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) fpv_send(C_PRESS, s, 0, 0, (float)d2 / 127.0f, 0); }
   else if (st == 0xB0 && d1 == 74) {
     m->cc74 = d2; m->fs = 1;
     if (m->nheld > 0 && m->origin < 0) m->origin = d2;
@@ -616,9 +699,9 @@ void ptr_down(int p, float u, float v)
   int g = grid_n(), col = (int)u, row = (int)v;
   if (col < 0) col = 0; if (col > g - 1) col = g - 1; if (row < 0) row = 0; if (row > g - 1) row = g - 1;
   q->u0 = u; q->v0 = v; q->t0 = vibe_frames(); q->add = 0; q->on = 1;
-  if (mode_now == MODE_SHAPE) {
+  if (is_shape()) {
     if (surface_fx()) { q->kind = PK_FX; q->fx = (uint8_t)((col + row * g) % FP_FX); fx_hold(FS_PTR, q->fx, 1); }
-    else { q->kind = PK_XP; q->part = (uint8_t)keys_part(); q->press = 0.72f; fp_send(C_GLOBAL, q->part, 1, 0, q->press, 0); tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0; }
+    else { q->kind = PK_XP; q->part = (uint8_t)keys_part(); q->press = 0.72f; fpv_send(C_GLOBAL, q->part, 1, 0, q->press, 0); tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0; }
     return;
   }
   float fy = v - (float)row; if (fy < 0) fy = 0; if (fy > 1) fy = 1;
@@ -627,7 +710,7 @@ void ptr_down(int p, float u, float v)
   float vel = 0.5f + 0.45f * fy;                       /* higher on the pad = harder */
   q->deg = col + row * g; q->note = grid_note(sel, col, row);
   q->slot = touch_on(SRC_PTR, p, q->note, q->note, sel, vel, 0);
-  fp_send(C_PRESS, q->slot, 0, 0, q->press, 0);
+  fpv_send(C_PRESS, q->slot, 0, 0, q->press, 0);
   tm[TM_STRIKE] = vel; tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0;
 }
 void ptr_move(int p, float u, float v)
@@ -638,11 +721,11 @@ void ptr_move(int p, float u, float v)
   if (q->kind == PK_NOTE) {
     if (!q->drums) gl = deg_to_pitch((float)q->deg + gl) - (float)q->note;   /* from pad to pad: the scale's notes */
     sl = sl > 1 ? 1 : sl < -1 ? -1 : sl;
-    fp_send(C_BEND, q->slot, 0, 0, gl, 0); fp_send(C_SLIDE, q->slot, 0, 0, sl, 0);
+    fpv_send(C_BEND, q->slot, 0, 0, gl, 0); fpv_send(C_SLIDE, q->slot, 0, 0, sl, 0);
     tm[TM_GLIDE] = gl; tm[TM_SLIDE] = sl;
   } else if (q->kind == PK_XP) {
     sl *= 0.5f; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl;
-    fp_send(C_GLOBAL, q->part, 0, 0, gl, 0); fp_send(C_GLOBAL, q->part, 2, 0, sl, 0);
+    fpv_send(C_GLOBAL, q->part, 0, 0, gl, 0); fpv_send(C_GLOBAL, q->part, 2, 0, sl, 0);
     tm[TM_GLIDE] = gl; tm[TM_SLIDE] = sl;
   }
 }
@@ -652,7 +735,7 @@ void ptr_up(int p)
   ptr_t *q = &PTR[p];
   q->on = 0;
   if (q->kind == PK_NOTE) { touch_off(q->slot, 0.5f); tm[TM_LIFT] = 0.5f; tm[TM_PRESS] = 0; }
-  else if (q->kind == PK_XP) { fp_send(C_GLOBAL, q->part, 3, 0, 0, 0); tm[TM_PRESS] = 0; }
+  else if (q->kind == PK_XP) { fpv_send(C_GLOBAL, q->part, 3, 0, 0, 0); tm[TM_PRESS] = 0; }
   else fx_hold(FS_PTR, q->fx, 0);
 }
 void ptr_wheel(float steps)                          /* the mouse wheel: how hard the held pointer presses; else the effects' depth */
@@ -673,39 +756,90 @@ static void ptr_tick(void)
     pr = vd_clamp(pr, 0.0f, 1.0f);
     if (vd_absf(pr - q->press) < 0.01f) continue;
     q->press = pr;
-    if (q->kind == PK_NOTE) { fp_send(C_PRESS, q->slot, 0, 0, pr, 0); tm[TM_PRESS] = pr; }
-    else { fp_send(C_GLOBAL, q->part, 1, 0, pr, 0); tm[TM_PRESS] = pr; }
+    if (q->kind == PK_NOTE) { fpv_send(C_PRESS, q->slot, 0, 0, pr, 0); tm[TM_PRESS] = pr; }
+    else { fpv_send(C_GLOBAL, q->part, 1, 0, pr, 0); tm[TM_PRESS] = pr; }
   }
 }
-
 /* ================================================================ saving ========================================== */
+/* fingerpaint.state: "FPS3", how many values, a checksum, then each value with its parameter's id (a hash of it):
+   a file from another version still finds its values, and a damaged one is not read at all. A value that is not a
+   number (NaN, infinity: told by its bits, the build does fast maths) never gets in. 1.0's file (version 2, the
+   values in that version's order) is read once and taken over. */
+#define ST_MAGIC 0x33535046u
+#define ST_GRID  0x67726964u                         /* (not a parameter: the grid was set by hand) */
+typedef struct { uint32_t id; float v; } st_ent;
+static struct { uint32_t magic, n, sum; st_ent e[P_COUNT + 8]; } stf;
+static uint32_t pid_hash[P_COUNT];
+static uint32_t fnv(const char *s) { uint32_t h = 2166136261u; while (*s) { h ^= (uint8_t)*s++; h *= 16777619u; } return h; }
+static uint32_t st_sum(const st_ent *e, uint32_t n)
+{
+  uint32_t h = 2166136261u; const uint8_t *b = (const uint8_t *)e;
+  for (uint32_t i = 0; i < n * sizeof(st_ent); i++) { h ^= b[i]; h *= 16777619u; }
+  return h ^ n;
+}
+static int restorable(int i) { return i != P_SELECT && !(i >= P_MIX && i < P_SELECT && (i - P_MIX) % 3 == 2); }   /* (the part and the mutes are the moment's) */
 static void save_state(void)
 {
-  static float v[P_COUNT + 1];
-  v[0] = 2;                                          /* version */
-  for (int i = 0; i < P_COUNT; i++) v[i + 1] = pget(i);
-  vibe_store_write("fingerpaint.state", v, sizeof v);
+  uint32_t n = 0;
+  for (int i = 0; i < P_COUNT; i++) { stf.e[n].id = pid_hash[i]; stf.e[n].v = pget(i); n++; }
+  stf.e[n].id = ST_GRID; stf.e[n].v = (float)grid_user; n++;
+  stf.magic = ST_MAGIC; stf.n = n; stf.sum = st_sum(stf.e, n);
+  vibe_store_write("fingerpaint.state", &stf, (int)(12 + n * sizeof(st_ent)));
+  state_dirty = 0;
+}
+static void put_value(int i, float v)
+{
+  if (i < 0 || !restorable(i) || !finite_f(v)) return;
+  float m = 0.001f * (PARAMS[i].max - PARAMS[i].min);
+  if (v < PARAMS[i].min - m || v > PARAMS[i].max + m) return;   /* (out of its range: not a value this firmware saved) */
+  pset(i, v);
+}
+static int find_id(const char *id) { uint32_t h = fnv(id); for (int i = 0; i < P_COUNT; i++) if (pid_hash[i] == h) return i; return -1; }
+static void load_v2(const float *v)                  /* FINGERPAINT 1.0: 68 values in its own order */
+{
+  static const char *const G[19] = { "mode", "surface", "keys_part", "mpe", "bend_range", "slide_mode", "fx_pick", "fx_depth", "drive",
+    "volume", "echo", "reverb", "after_rec", "link_screen", "key", "scale", "grid_octave", "grid_notes", "pad_grid" };
+  static const uint8_t SND[20] = { 0, 1, 2, 3, 7, 8, 9, 10, 12, 13, 14, 15, 19, 20, 21, 22, 23, 27, 28, 29 };   /* its twenty sounds, here */
+  static const char *const K[9] = { "sound", "tone", "attack", "release", "space", "press", "slide", "glide", "octave" };
+  for (int i = 0; i < 19; i++) if (i != 1) put_value(find_id(G[i]), v[i]);
+  if (finite_f(v[0]) && finite_f(v[1]) && (int)(v[0] + 0.5f) == 2 && v[1] > 0.5f) put_value(P_MODE, (float)MODE_SHAPEFX);   /* SHAPE + FX */
+  for (int t = 0; t < FP_PARTS; t++) {
+    put_value(PM_LEVEL(t), v[19 + 3 * t]); put_value(PM_PAN(t), v[20 + 3 * t]);
+    for (int k = 0; k < 9; k++) {
+      float x = v[32 + 9 * t + k];
+      char id[20]; id[0] = 'p'; id[1] = (char)('1' + t); id[2] = '_'; id[3] = 0; cat(id, K[k], 20);
+      if (k == 0) { if (!finite_f(x)) continue; int s = (int)(x + 0.5f); if (s < 0 || s > 19) continue; x = (float)SND[s]; }
+      put_value(find_id(id), x);
+    }
+  }
 }
 static void load_state(void)
 {
-  static float v[P_COUNT + 1];
-  if (vibe_store_read("fingerpaint.state", v, sizeof v) != (int)sizeof v || v[0] != 2) return;
-  for (int i = 0; i < P_COUNT; i++) if (i != P_SELECT && !(i >= P_MIX && i < P_SELECT && (i - P_MIX) % 3 == 2))
-    vibe_param_set(i, vd_clamp(v[i + 1], PARAMS[i].min, PARAMS[i].max));
+  int got = vibe_store_read("fingerpaint.state", &stf, (int)sizeof stf);
+  if (got == 69 * 4 && ((const float *)&stf)[0] == 2.0f) { load_v2((const float *)&stf + 1); return; }
+  if (got < 12 || stf.magic != ST_MAGIC || stf.n > P_COUNT + 8 || got != (int)(12 + stf.n * sizeof(st_ent)) || st_sum(stf.e, stf.n) != stf.sum) return;
+  for (uint32_t k = 0; k < stf.n; k++) {
+    if (stf.e[k].id == ST_GRID) { if (finite_f(stf.e[k].v)) grid_user = stf.e[k].v > 0.5f; continue; }
+    for (int i = 0; i < P_COUNT; i++) if (pid_hash[i] == stf.e[k].id) { put_value(i, stf.e[k].v); break; }
+  }
 }
 
 /* ================================================================ init =========================================== */
 void vibe_on_init(float sample_rate)
 {
-  SR = sample_rate;
+  SR = sample_rate > 1000.0f ? sample_rate : 48000.0f;
   for (int i = 0; i < FP_SOUNDS; i++) SOUNDN[i] = fp_sound_name(i);
   build_params();
+  for (int i = 0; i < P_COUNT; i++) pid_hash[i] = fnv(PARAMS[i].id);
   vibe_params(PARAMS, P_COUNT);
   vibe_param_groups(GROUPS);
-  static const vibe_card CARDS[] = { { "SOUND", 8, "the sound this part plays, from the pad, the keys and its loop layers" },
-    { "TOUCH", 4, "how far press, slide and glide reach" }, { "MIXER", 8, 0 }, { "LOOPER", 4, "what REC does after the first pass" },
+  static const vibe_card CARDS[] = { { "SOUND", 8, "the sound this part plays, from the pad, the keys, its loop layers and its field" },
+    { "TOUCH", 4, "how far press, slide and a finger's glide (BEND) reach" },
+    { "DICE", 6, "what the part plays by itself: how much of it, how far it wanders, its field's step and how long paint stays" },
+    { "MOTION", 6, "notes glide into each other; a vibrato and a tremolo come in after DELAY" },
+    { "MIXER", 8, 0 }, { "LOOPER", 4, "what REC does after the first pass" },
     { "PUNCH", 4, "hold pads 1-16 to punch in" }, { "SPACE", 4, 0 }, { "MASTER", 4, 0 },
-    { "MODE", 6, "DUO: pad and keys play · PAINT: pad plays, keys loop and punch · SHAPE: keys play, pad shapes" },
+    { "MODE", 6, "DUO · PAINT: keys loop and punch · SHAPE: the pad shapes the keys · SHAPE FX · FIELD: what you play plays on" },
     { "MPE", 6, "what the surface sends" }, { "GRID", 12, "the grid on screen, and the scale it lights" } };
   vibe_editor_cards(CARDS, sizeof CARDS / sizeof CARDS[0]);
   vibe_editor_accent(PINK);
@@ -715,15 +849,25 @@ void vibe_on_init(float sample_rate)
     vibe_editor_tab_color(TABS[t], PCOL[t]);
     vibe_editor_control(PM_PAN(t), VIBE_CTL_BIPOLAR); vibe_editor_control(PM_MUTE(t), VIBE_CTL_TOGGLE);
     vibe_editor_control(PT(t, TK_SOUND), VIBE_CTL_MENU);
+    vibe_editor_control(PT(t, TK_RATE), VIBE_CTL_MENU); vibe_editor_control(PT(t, TK_STAY), VIBE_CTL_MENU);
     vibe_param_help(PT(t, TK_PRESS), "How much pressing into a note does: louder, brighter, a vibrato, a bow on the string, a drum roll.");
     vibe_param_help(PT(t, TK_SLIDE), "How much sliding a finger up and down the pad does: the filter, the timbre, a drum's length.");
-    vibe_param_help(PT(t, TK_GLIDE), "How far gliding sideways bends the pitch: 100% follows the finger, 0% keeps every note in tune.");
+    vibe_param_help(PT(t, TK_GLIDE), "BEND: how far gliding sideways bends the pitch. 100% follows the finger, 0% keeps every note in tune.");
+    vibe_param_help(PT(t, TK_DENSITY), "How much of the part plays: its soft notes go first, the same ones every time round. 100% = everything.");
+    vibe_param_help(PT(t, TK_DRIFT), "How far the part wanders from what was played: 0 = every round the same. A change is heard again before the next.");
+    vibe_param_help(PT(t, TK_RATE), "The field's step: 1/4 to 1/32 of a beat.");
+    vibe_param_help(PT(t, TK_STAY), "How long paint lasts in the field: 1 to 16 bars, or ALWAYS. Fading notes play softer and less often.");
+    vibe_param_help(PT(t, TK_DICE), "The part's dice number: another number is another way through the same loop or paint. The old number brings it back.");
+    vibe_param_help(PT(t, TK_PORTA), "GLIDE: every note slides in from the one before, in this time (a chord's notes from one place). OFF to 600 ms.");
+    vibe_param_help(PT(t, TK_VIB), "A late vibrato, up to a semitone, after DELAY. Every new note starts clean.");
+    vibe_param_help(PT(t, TK_VDELAY), "How long a note waits before its vibrato and tremolo come in (0 to 1.2 s).");
+    vibe_param_help(PT(t, TK_TREM), "A late tremolo after DELAY, in step with the vibrato.");
   }
   vibe_editor_control(P_FXPICK, VIBE_CTL_MENU); vibe_editor_control(P_MODE, VIBE_CTL_MENU); vibe_editor_control(P_SCALE, VIBE_CTL_MENU);
   vibe_editor_control(P_KEY, VIBE_CTL_MENU);
   vibe_editor_control(P_GRIDLAY, VIBE_CTL_MENU); vibe_editor_control(P_PADGRID, VIBE_CTL_MENU);
-  vibe_param_help(P_MODE, "DUO: pad and keys both play. PAINT: pad plays, keys loop and punch. SHAPE: keys play, the pad shapes them.");
-  vibe_param_help(P_SURFACE, "In SHAPE: EXPRESS = the pad bends, swells and brightens what the keys play. FX = its pads punch in the effects.");
+  vibe_param_help(P_MODE, "DUO: pad + keys play. PAINT: keys loop, punch. SHAPE: pad shapes the keys. SHAPE FX: pad punches. FIELD: notes paint in.");
+  vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own.");
   vibe_param_help(P_MPE, "AUTO: MIDI channel 1 is the keyboard, channels 2-16 the surface (MPE). ALL: every channel is the surface. OFF: none.");
   vibe_param_help(P_BEND, "Semitones a full pitch bend means: the surface's own setting. Most MPE pads and keyboards use 48.");
   vibe_param_help(P_SLIDEMODE, "RELATIVE: slide counts from where the finger landed. ABSOLUTE: from the middle of the pad.");
@@ -731,52 +875,62 @@ void vibe_on_init(float sample_rate)
   vibe_param_help(P_GRIDLAY, "IN KEY: every pad is a note of the scale. ALL NOTES: every semitone, the scale lit, as the pad comes.");
   vibe_param_help(P_SCALE, "The scale the grid plays (IN KEY) or lights (ALL NOTES). Set KEY and SCALE as on your pad.");
   vibe_param_help(P_AFTER, "PLAY: a new loop plays on after the first pass. DUB: it keeps taking layers until REC again.");
+  vibe_param_help(P_DRIVE, "Warmth on the whole mix, at the same loudness: 0 = clean.");
   vibe_notes(VIBE_NOTES);
   vf_mode(VF_ON_HOLD); vf_clicks(1);
-  fp_engine_init(sample_rate);
-  view_init(sample_rate);
+  fp_engine_init(SR);
+  fp_fx_live = -1.0f;
+  view_init(SR);
   load_state();
   sel = 0; fp_sel = 0; vibe_param_set(P_SELECT, 1);
   mode_now = pint(P_MODE);
   vibe_scale_set(pint(P_KEY), pint(P_SCALE), 0);       /* SHIFT + K1-K6 play in the grid's key */
+  state_dirty = 0;
 }
 
 /* ================================================================ events ========================================= */
 static const char *const SOFT_MAIN[6] = { "MODE", "UNDO", "REDO", "MUTE", "PUNCH", "CLEAR" };
 static const char *const SOFT_FX[6] = { "RPT 1/2", "RPT 1/4", "REVERSE", "TAPESTP", "LOWPASS", "PUNCH" };
+static const char *const SOFT_SHIFT[6] = { "LOOP 1", "LOOP 2", "LOOP 3", "LOOP 4", "FX OFF", "" };
 static const int SOFT_FX_ID[5] = { 1, 2, 4, 5, 10 };
-const char *soft_cap(int k) { return page == PG_FX ? SOFT_FX[k] : SOFT_MAIN[k]; }
+const char *soft_cap(int k) { return shift ? SOFT_SHIFT[k] : page == PG_FX ? SOFT_FX[k] : SOFT_MAIN[k]; }
 int soft_on(int k)
 {
   uint32_t m = (uint32_t)fp_st.fx_active;
+  if (shift) return k < 4 ? fp_st.state[k] == PS_REC || fp_st.state[k] == PS_DUB : k == 4 ? fx_latch != 0 : 0;
   if (page == PG_FX) return (int)((m >> (k < 5 ? SOFT_FX_ID[k] : fx_pick())) & 1);
   if (k == 4) return (int)((m >> fx_pick()) & 1);
   if (k == 3) return pget(PM_MUTE(sel)) > 0.5f;
   if (k == 2) return fp_st.redo[sel] > 0;
+  if (k == 5) return armed(clear_until);
   return 0;
 }
-static int clear_arm, clear_all_arm;
-static int fshift[6], fk_bit[6];
+/* what an F key did when it went down is what its release undoes, whatever the page or SHIFT is by then */
+enum { FK_NONE, FK_JOB, FK_FX, FK_LOOP, FK_DROP };
+static uint8_t fk_kind[6], fk_bit[6];
 static void soft_key(int k, int down)
 {
-  if (down) fshift[k] = shift && k < 4;
-  if (fshift[k]) { part_button(k, down, 0); if (!down) fshift[k] = 0; return; }   /* SHIFT + F1-F4: the four loop buttons */
-  if (page == PG_FX || k == 4) {                     /* effects while held (a double tap latches) */
-    if (down) fk_bit[k] = page == PG_FX && k < 5 ? SOFT_FX_ID[k] : fx_pick();
-    fx_hold(FS_SOFT, fk_bit[k], down);
-    return;
+  if (down) {
+    if (fk_kind[k] != FK_NONE) soft_key(k, 0);       /* (a second press without a release: the first lets go first) */
+    fk_kind[k] = shift ? (k < 4 ? FK_LOOP : k == 4 ? FK_DROP : FK_NONE) : (page == PG_FX || k == 4) ? FK_FX : FK_JOB;
+    if (fk_kind[k] == FK_FX) fk_bit[k] = (uint8_t)(page == PG_FX && k < 5 ? SOFT_FX_ID[k] : fx_pick());
+  }
+  int kind = fk_kind[k];
+  if (!down) fk_kind[k] = FK_NONE;
+  switch (kind) {
+  case FK_LOOP: part_button(k, down, 0); return;      /* SHIFT + F1-F4: the four loop buttons */
+  case FK_DROP: if (down) fx_drop_all(); return;      /* SHIFT + F5: every latched effect lets go */
+  case FK_FX: fx_hold(FS_SOFT, fk_bit[k], down); return;   /* effects while held (a double tap latches) */
+  case FK_JOB: break;
+  default: return;
   }
   if (!down) return;
   switch (k) {
   case 0: cycle_mode(); break;
   case 1: part_undo(sel); break;
-  case 2: if (fp_st.redo[sel] > 0) { fp_send(C_REDO, sel, 0, 0, 0, 0); say("LAYER BACK"); } else say("NOTHING TO BRING BACK"); break;
+  case 2: part_redo(sel); break;
   case 3: mute_toggle(sel); break;
-  default:
-    if (clear_arm > 0) { fp_send(C_CLEAR, sel, 0, 0, 0, 0); say("PART CLEARED"); clear_arm = 0; }
-    else if (fp_st.state[sel] == PS_EMPTY) say("THIS PART IS EMPTY");
-    else { clear_arm = 120; say("CLEAR THIS PART? F6 AGAIN"); }
-    break;
+  default: part_clear(sel); break;
   }
 }
 
@@ -796,10 +950,10 @@ void vibe_on_event(const vibe_event *e)
     break;
   case VIBE_EV_PAD: {
     int p = e->id;
-    if (p >= 16) break;
+    if (p < 0 || p >= 16) break;
     if (e->down) {
-      uint64_t now = vibe_frames();
-      if (is_surface(9, VIBE_NOTE_MIDI) && ch10_t && now + 1 - ch10_t < (uint64_t)(SR * 0.05f)) { pad_note[p] = 1; surf_note(9, 36 + p, 1, e->value); break; }
+      uint64_t now = now_f();
+      if (is_surface(9, VIBE_NOTE_MIDI) && ch10_t && !MC[9].nheld && now + 1 - ch10_t < (uint64_t)(SR * 0.05f)) { pad_note[p] = 1; surf_note(9, 36 + p, 1, e->value); break; }
       pad_fx[p] = 1; pad_t[p] = now; pad_vel[p] = e->value;
       fx_hold(FS_PADS, p, 1);
     } else {
@@ -814,9 +968,10 @@ void vibe_on_event(const vibe_event *e)
     break;
   case VIBE_EV_ENCODER: {
     float v = e->value;
+    if (!finite_f(v)) break;
     if (e->id <= VE_4) { int p = enc_param(page, shift, e->id); if (p >= 0) { pturn(p, v, 0); param_changed(p); } }
     else if (e->id == VE_A) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; select_part((sel + k + 4 * FP_PARTS) % FP_PARTS); } }
-    else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); } }
+    else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); state_dirty = 1; } }
     else if (e->id == VE_DATA) {
       static float acc; acc += v; int k = (int)acc; if (!k) break; acc -= k;
       uint32_t old = 1u << fx_pick();
@@ -824,13 +979,13 @@ void vibe_on_event(const vibe_event *e)
       if (fx_latch & old) { fx_latch = (fx_latch & ~old) | (1u << fx_pick()); fx_publish(); }   /* a latched pick walks along */
     }
     break; }
-  case VIBE_EV_PARAM: param_changed(e->id); break;
+  case VIBE_EV_PARAM: if (e->id >= 0 && e->id < P_COUNT) param_changed(e->id); break;
   case VIBE_EV_TRANSPORT:
-    if (e->id == VIBE_TRANSPORT_PLAY) fp_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);
+    if (e->id == VIBE_TRANSPORT_PLAY) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);
     break;
   case VIBE_EV_SAVE: save_state(); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
-  case VIBE_EV_TOUCH: if (!help) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;
+  case VIBE_EV_TOUCH: if (!help || e->id == VIBE_TOUCH_UP) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;   /* (a finger's end always counts) */
   case VIBE_EV_BUTTON: {
     int b = e->id;
     if (b == VB_SHIFT) { shift = e->down; break; }
@@ -849,13 +1004,19 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }
     if (b == VB_LEFT) { select_part((sel + FP_PARTS - 1) % FP_PARTS); break; }
     if (b == VB_RIGHT) { select_part((sel + 1) % FP_PARTS); break; }
-    if (b == VB_PLAY) { fp_send(C_PLAY, 0, 0, 0, 0, 0); break; }
+    if (b == VB_PLAY) { fpv_send(C_PLAY, 0, 0, 0, 0, 0); break; }
     if (b == VB_STOP) {
-      if (shift) { if (clear_all_arm > 0) { fp_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("ALL LOOPS CLEARED"); clear_all_arm = 0; } else { clear_all_arm = 120; say("SHIFT+STOP AGAIN: CLEAR ALL"); } }
-      else fp_send(C_STOP, 0, 0, 0, 0, 0);
+      if (shift) {
+        if (armed(clear_all_until)) { fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("ALL LOOPS CLEARED"); clear_all_until = 0; }
+        else { clear_all_until = now_f() + (uint64_t)(SR * 2.5f); say("SHIFT+STOP AGAIN: CLEAR ALL"); }
+      } else fpv_send(C_STOP, 0, 0, 0, 0, 0);
       break;
     }
-    if (b == VB_DATA_PUSH || b == VB_ENTER) { uint32_t m = 1u << fx_pick(); fx_latch ^= m; fx_publish(); say(fx_latch & m ? "FX LATCHED (PRESS AGAIN TO DROP)" : "FX OFF"); break; }
+    if (b == VB_DATA_PUSH || b == VB_ENTER) {
+      if (shift) { fx_drop_all(); break; }           /* SHIFT + ENTER: every latched effect lets go */
+      uint32_t m = 1u << fx_pick(); fx_latch ^= m; fx_publish(); say(fx_latch & m ? "FX LATCHED (PRESS AGAIN TO DROP)" : "FX OFF");
+      break;
+    }
     break; }
   default: break;
   }
@@ -864,11 +1025,21 @@ void vibe_on_event(const vibe_event *e)
 void vibe_on_draw(uint16_t *fb)
 {
   if (toast_t > 0) toast_t--;
-  if (clear_arm > 0) clear_arm--;
-  if (clear_all_arm > 0) clear_all_arm--;
   hold_tick();
   ptr_tick();
   view_draw(fb);
 }
 
-void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames) { fp_engine_audio(in, out_l, out_r, frames); }
+void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
+{
+  (void)in;
+  if (frames <= 0) return;
+  if (out_r && out_r != out_l) { fpv_audio(out_l, out_r, frames); return; }
+  float rr[256];                                     /* (one output: both sides into it) */
+  for (int done = 0; done < frames; ) {
+    int n = frames - done > 256 ? 256 : frames - done;
+    fpv_audio(out_l + done, rr, n);
+    for (int i = 0; i < n; i++) out_l[done + i] = 0.5f * (out_l[done + i] + rr[i]);
+    done += n;
+  }
+}

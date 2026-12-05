@@ -49,7 +49,8 @@ const char *soft_cap(int k);
 int   soft_on(int k);
 int   fx_pick(void);
 int   sound_of(int part);
-int   surface_fx(void);
+int   surface_fx(void);                                /* SHAPE FX: the surface's pads are the effects */
+int   is_shape(void);                                  /* SHAPE or SHAPE FX: the surface plays, the keys hold */
 int   keys_part(void);
 const char *mode_name(void);
 void  open_page(int p);
@@ -57,9 +58,12 @@ void  select_part(int t);
 void  sound_step(int part, int d);
 void  sound_set(int part, int s);
 void  cycle_mode(void);
-void  set_mode(int m, int surf);
+void  set_mode(int m);
 void  part_button(int t, int down, int sh);            /* a part's loop button: tap = rec / play / new layer, held 1 s = undo */
 void  fx_hold(int src, int i, int down);
+void  fx_drop_all(void);                               /* every latched effect lets go */
+const char *layer_name(int pg, int sh);                /* a page's knob row: "SOUND", "MOTION" ... */
+int   part_key(int i);                                 /* a part parameter's TK_ index, or -1 */
 int   paint_job(int k);                                /* PAINT: what key k (0 = C) does: 0-3 loop, 4-7 mute, 8 undo, 16+ an effect */
 
 /* the playing surface on screen: a grid like the pad's (5 x 5, or its small 4 x 4), u = columns from the left,
