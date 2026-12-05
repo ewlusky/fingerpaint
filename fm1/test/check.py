@@ -485,6 +485,17 @@ def check_qa():
     _, tr = run([pad, "wait 50", "midi 0x90 62 100", "wait 300", "set mpe 1", "wait 30", "midi 0x80 62 0", "wait 4s", "print voices"], "qa_mpe2")
     ok(held_after(tr) == 0, "qa: a keyboard's note held while MPE goes EVERY CHANNEL ends when the key comes up", " ".join(lines(tr, "voices")[-1]))
 
+    # ALL NOTES OFF (CC 123, a DAW's stop, on any channel) lets held notes go; the field and the latched effects stay
+    sc = field_pre() + PAINT + ["wait 200", "btn FX 1", "key 0 100", "wait 30", "key 0 0", "wait 30", "key 0 100", "wait 30",
+                                "key 0 0", "btn FX 0", "wait 100"] + finger(67, 100, 80) + ["wait 200", "midi 0xB1 123 0",
+                                "wait 4s", "print field 0", "print voices", "print fx"] + finger(69, 100, 80) + ["wait 300"]
+    _, tr = run(sc, "qa_cc123")
+    fl = lines(tr, "field")[-1]
+    live = [v for v in " ".join(lines(tr, "voices")[-1]).split("|")[1:] if v.split()[2] == "0"]
+    fx = lines(tr, "fx")[-1]
+    ok(int(fl[8]) >= 3 and not live, "qa: ALL NOTES OFF ends a held finger but keeps the field", " ".join(fl[:9]))
+    ok(int(fx[5], 16) & 1, "qa: and keeps the latched effect", " ".join(fx))
+
 
 CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 

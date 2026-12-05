@@ -386,7 +386,9 @@ void fpp_midi(int status, int d1, int d2)
     return;
   }
   if (st == 0xB0) {
-    if (d1 == 120 || d1 == 123) { release_all(1); fpp_st.fingers = 0; return; }
+    /* 123 ALL NOTES OFF (a DAW sends it on every channel when it stops) lets the held notes go and nothing else: the
+       painted fields and the latched effects are the player's. 120 ALL SOUND OFF silences those too */
+    if (d1 == 120 || d1 == 123) { release_all(d1 == 120); fpp_st.fingers = 0; return; }
     if (d1 == 101) { m->rpn_m = (uint8_t)d2; return; }
     if (d1 == 100) { m->rpn_l = (uint8_t)d2; return; }
     if (d1 == 6 && m->rpn_m == 0 && m->rpn_l == 0) {     /* the pad says how far its glide reaches (on its fingers' channels) */
