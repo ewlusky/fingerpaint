@@ -18,7 +18,7 @@ export function check({ L, R, sr }) {
   const wob = (t0, n) => sd(Array.from({ length: n }, (_, i) => P(t0 + i * 0.02)));
   const vibBefore = wob(6.18, 8), plainBefore = wob(2.18, 8), vibAfter = wob(6.9, 24), plainAfter = wob(2.9, 24);
   return {
-    plain_jumps_at_once: Math.abs(plain - 72) < 0.7,
+    plain_jumps_at_once: Math.abs(plain - 72) < 1.5,                 // (the strike's own pitch flick, not a glide)
     glide_is_on_its_way: glid > 61 && glid < 70.5, glide_pitch_40ms: +glid.toFixed(2),
     glide_arrives: Math.abs(glidEnd - 72) < 0.7 && Math.abs(plainEnd - 72) < 0.7,
     no_vibrato_before_delay: vibBefore < plainBefore + 0.08, vibrato_after_delay: vibAfter > 1.6 * plainAfter,

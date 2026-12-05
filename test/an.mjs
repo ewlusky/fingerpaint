@@ -4,13 +4,14 @@ export function rms(L, R, sr, t0, t1) {
   for (let i = Math.floor(t0 * sr); i < Math.min(L.length, Math.floor(t1 * sr)); i++) { q += L[i] * L[i] + R[i] * R[i]; n += 2; }
   return Math.sqrt(q / Math.max(1, n));
 }
-// onsets: where the level (5 ms windows) jumps to well above what it was over the 30 ms before
+// onsets: where the level (5 ms windows) jumps to well above what it was over the 30 ms before (the window just before
+// is left out: a hit that falls across two windows still counts)
 export function onsets(L, R, sr, t0, t1, floor = 0.02) {
   const w = Math.round(sr * 0.005), out = [], env = [];
   for (let i = Math.floor(t0 * sr); i + w < Math.min(L.length, t1 * sr); i += w) { let m = 0; for (let k = i; k < i + w; k++) m = Math.max(m, Math.abs(L[k] + R[k])); env.push([i / sr, m]); }
   let last = -1;
   for (let j = 6; j < env.length; j++) {
-    let b = 0; for (let k = j - 6; k < j; k++) b = Math.max(b, env[k][1]);
+    let b = 0; for (let k = j - 6; k < j - 1; k++) b = Math.max(b, env[k][1]);
     if (env[j][1] > floor && env[j][1] > 2.0 * b + 0.01 && env[j][0] - last > 0.06) { out.push(env[j][0]); last = env[j][0]; }
   }
   return out;
