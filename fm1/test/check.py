@@ -512,6 +512,15 @@ def check_qa():
     ok(len(starts) >= 2 and first and max(abs(x - 55.0) for x in first) < 0.05,
        "qa: a SHAPE layer cut by a change of the way to play starts unbent every round", str(first[:4]))
 
+    # a first loop over a field waits for its bar; its field is taken (FX + REC) and another part's first loop, of a
+    # free length, sets the length before the bar is up: the waiting one must fit that length, not drift against it
+    sc = field_pre() + PAINT + ["wait 300", "tap REC", "wait 1000", "tap REC"] + fx_tap("REC") + ["tap PART2", "tap REC",
+         "wait 450", "tap REC", "wait 3s", "print st"]
+    _, tr = run(sc, "qa_lens")
+    st = lines(tr, "st")[-1]
+    m, l0, l1 = int(st[5]), int(st[12]), int(st[18])
+    ok(m > 0 and l0 > 0 and l1 > 0 and l0 % m == 0 and l1 % m == 0, "qa: two first loops recorded at once share one length", " ".join(st[4:]))
+
 
 CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("qa", check_qa)]
 

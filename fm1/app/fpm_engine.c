@@ -939,6 +939,7 @@ static void rec_release_touches(int pi)                /* a layer ends: what is 
   if (gon[pi][G_LIVE]) ev_put(pi, E_GOFF, 0xFFFF, 0);
 }
 
+static void rec_stop(int pi);
 static void rec_finalize(int pi, int L)                /* the first layer of a part gets its length */
 {
   part_t *p = &PP[pi];
@@ -962,7 +963,15 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
   }
   tk->nev = p->nev - tk->ev0;
   p->L = L; p->Lsave = L; p->target = 0;
-  if (!M) { M = L; origin = p->rec_c0; for (int j = 0; j < FP_PARTS; j++) if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); } }
+  if (!M) {
+    M = L; origin = p->rec_c0;
+    for (int j = 0; j < FP_PARTS; j++) {
+      if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); }
+      /* a first layer that waits for its bars (it began over a field) while this one set the length: it is cut to
+         this length, or 2, 4, 8 times it, as any part's first layer is now. Else the two loops drift apart */
+      if (j != pi && PP[j].state == PS_REC && PP[j].target && PP[j].target % M && M % PP[j].target) { PP[j].target = 0; rec_stop(j); }
+    }
+  }
   for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) lap_seek(p, &p->laps[j], pi);
   p->state = PS_PLAY;
   part_trim(pi);
