@@ -390,8 +390,10 @@ static void fa_link_save(void)           /* SAVE on the link page: link the pad 
         return;
     }
     ev = btdev_save();
-    if (ev == BTDEV_LET_GO)
+    if (ev == BTDEV_LET_GO) {
         fa_ui.hunt_until = 0;
+        fpp_post(PE_LINK_LOST, 0, 0);    /* (a finger still down on the pad let go of: its note-off will not come) */
+    }
     if (ev == BTDEV_CONNECTING)
         app_say("LINKING", btdev_name());
     else
@@ -444,6 +446,9 @@ static void fa_link(uint32_t now)
                 fpp_post(PE_LINK_LOST, 0, 0);
                 fa_ui.surf_t = 0;
                 fa_hunt(now);
+            } else if (ev == BTDEV_COMPUTER_GONE) {  /* a computer or a tablet that played over Bluetooth went away
+                                                       * mid-note: what its notes hold is let go (as for the pad) */
+                fpp_post(PE_LINK_LOST, 0, 0);
             }
         }
     }
