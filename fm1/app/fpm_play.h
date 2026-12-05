@@ -5,7 +5,7 @@
  * (fpp_post), and it tells the sound engine what to play (fp_send_audio).
  *
  * Who writes what: everything here runs in the audio interrupt (fpp_block, then fpp_midi, both before fp_block_begin),
- * but fpp_post, which the main loop calls. The main loop writes fpp_set and reads fpp_st; every shared value is 32
+ * but fpp_post, which the app calls (its tick, and its main loop under plat_lock). The main loop writes fpp_set and reads fpp_st; every shared value is 32
  * bits wide and has one writer. The player is the one writer of fp_sel, fp_fx_mask, fp_fx_live and of each part's
  * mute in fp_prm. */
 #ifndef FPM_PLAY_H
@@ -56,7 +56,7 @@ enum { PB_FX,                         /* held: the keys work as in PAINT (white 
        PB_PLAY,                       /* every loop from its top / stop (FX held, twice: clear them all) */
        PB_REDO,                       /* the layer taken off comes back */
        PB_COUNT };
-void fpp_post(int ev, int a, int b);  /* the main loop only */
+void fpp_post(int ev, int a, int b);  /* the app's 1 kHz tick, or the main loop with the tick locked out */
 #define FPP_KEYS 27
 
 /* ---- for the screen (the player writes) ------------------------------------------------------------------------- */

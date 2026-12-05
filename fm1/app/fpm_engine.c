@@ -38,6 +38,7 @@ static float SIN[1026];                                /* (one more: a phase a h
 static inline float fsin(float ph)                         /* ph in turns, any value */
 {
   ph -= (float)(int)ph; if (ph < 0) ph += 1.0f;
+  if (ph >= 1.0f) ph = 0.0f;                               /* -1e-9 + 1 rounds to 1.0: SIN[i + 1] would be SIN[1025] */
   float x = ph * 1024.0f; int i = (int)x;
   return SIN[i] + (SIN[i + 1] - SIN[i]) * (x - (float)i);
 }
@@ -970,6 +971,7 @@ static void rec_release_touches(int pi)                /* a layer ends: what is 
   if (gon[pi][G_LIVE]) ev_put(pi, E_GOFF, 0xFFFF, 0);
 }
 
+static void rec_stop(int pi);
 static void rec_finalize(int pi, int L)                /* the first layer of a part gets its length */
 {
   part_t *p = &PP[pi];
@@ -993,7 +995,15 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
   }
   tk->nev = p->nev - tk->ev0;
   p->L = L; p->Lsave = L; p->target = 0; p->top = p->rec_base;
-  if (!M) { M = L; origin = p->rec_c0; for (int j = 0; j < FP_PARTS; j++) if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); } }
+  if (!M) {
+    M = L; origin = p->rec_c0;
+    for (int j = 0; j < FP_PARTS; j++) {
+      if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); }
+      /* a first layer that waits for its bars (it began over a field) while this one set the length: it is cut to
+         this length, or 2, 4, 8 times it, as any part's first layer is now. Else the two loops drift apart */
+      if (j != pi && PP[j].state == PS_REC && PP[j].target && PP[j].target % M && M % PP[j].target) { PP[j].target = 0; rec_stop(j); }
+    }
+  }
   for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) lap_seek(p, &p->laps[j], pi);
   p->state = PS_PLAY;
   part_trim(pi);
@@ -1478,7 +1488,8 @@ void fp_engine_init(float sr)
   }
   ap_len[0] = (int)(142 * sr * (0.5f / 48000.0f)); ap_len[1] = (int)(379 * sr * (0.5f / 48000.0f));
   for (int i = 0; i < 2; i++) { if (ap_len[i] > 250) ap_len[i] = 250; if (ap_len[i] < 4) ap_len[i] = 4; }
-  beat_len = sr * 0.5f; ec_time = beat_len * 0.75f;
+  beat_len = sr * 0.5f;
+  ec_time = beat_len * 0.375f; while (ec_time > FP_ECHO_N - 8) ec_time *= 0.5f;   /* as the render's own target: 0.75 of a beat is past the buffer's end */
   cho_d1 = 0.012f * sr; cho_d2 = 0.016f * sr;
   ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (fp_chunk)i;
   static const int DEF_SOUND[FP_PARTS] = { 27, 7, 0, 12 };
@@ -1562,7 +1573,12 @@ static void command(const fp_cmd *c)
       voice_off((uint32_t)i + 1, 0.8f); LT[i].on = 0;
       if (p->t_rec[i]) { ev_put(LT[i].part, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
     }
-    for (int i = 0; i < FP_PARTS; i++) { group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); } }
+    for (int i = 0; i < FP_PARTS; i++) {
+      /* the pad let go of the keys' notes: a layer being written says so too, or it plays the last bend and pressure
+         on from its next round's first note (as C_GLOBAL's "off" does) */
+      if (gon[i][G_LIVE] && rec_open(&PP[i])) { ev_put(i, E_GOFF, 0xFFFF, 0); PP[i].g_last[0] = PP[i].g_last[1] = PP[i].g_last[2] = -99; }
+      group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); }
+    }
     break;
   default: break;
   }
@@ -1613,7 +1629,7 @@ void fp_block_begin(int frames)
     p->dens = (uint32_t)(f_clamp(u->density, 0, 1) * 65536.0f);
     p->drift = f_clamp(u->drift, 0, 1); p->dp = (uint32_t)(p->drift * 65536.0f);
     { float k = f_clamp(u->porta, 0, 1); p->porta = k * k * 0.6f;              /* GLIDE: up to 0.6 s more (half way: 0.15 s) */
-      k = f_clamp(u->vib, 0, 1); p->vib = k * k;                                 /* VIBRATO: up to a semitone either way */
+      p->vib = f_clamp(u->vib, 0, 1);                                            /* VIBRATO: up to a semitone either way (30: a chip lead's) */
       p->vdly = f_clamp(u->vdelay, 0, 1) * 1.2f;                                 /* DELAY: up to 1.2 s */
       p->trem = f_clamp(u->trem, 0, 1) * 0.9f; }                                 /* TREMOLO: down to a tenth at its deepest */
     p->hold = p->drift > 0.66f ? 1 : p->drift > 0.33f ? 2 : 4;

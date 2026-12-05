@@ -196,7 +196,7 @@ messages.
 
 ## SETUP
 
-GLO twice. SELECT picks a row, any knob changes it, SAVE keeps it.
+GLO twice. SELECT picks a row, KNOB 1 changes it, SAVE keeps it.
 
 | Row | |
 | --- | --- |

@@ -19,7 +19,8 @@
  *   wait X                  let time pass: 250 (milliseconds), 2.5s, 4b (beats at the tempo now), 10k (blocks)
  *   wav FILE | wavstop      what comes out from here on, 16 bits stereo
  *   mark TEXT               a line in the trace
- *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), time
+ *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), fx (the effects on,
+ *                           and those latched), time
  * The trace also has a line for every note that starts: "on FRAME PART NOTE VEL OWN" (OWN: 1.. a touch, L a loop's
  * note, F a field's). */
 #include <stdio.h>
@@ -179,6 +180,8 @@ static void print(const char *what, const char *arg)
                         (double)fp_st.v_pitch[i], (double)fp_st.v_press[i], (double)fp_st.v_slide[i],
                         (double)fp_st.v_amp[i]);
         fprintf(trace, "\n");
+    } else if (!strcmp(what, "fx")) {
+        fprintf(trace, "fx %u mask %x latch %x\n", frames, (unsigned)fp_fx_mask, (unsigned)fpp_st.fx_latch);
     } else if (!strcmp(what, "field")) {
         int p = arg ? atoi(arg) & 3 : 0;
         fprintf(trace, "field %u %d dice %d step %d n %d", frames, p, fp_st.f_dice[p], fp_st.f_step[p], fp_st.f_n[p]);

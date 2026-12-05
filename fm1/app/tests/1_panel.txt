@@ -112,9 +112,9 @@ turn K1 -1
 expect mpe 0
 turn SELECT 5
 expect row 10
-turn PRESET -1
+turn K1 -1
 expect scale 6
-turn PRESET 1
+turn K1 1
 expect scale 7
 turn SELECT 20
 expect row 17
