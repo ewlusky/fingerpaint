@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""FINGERPAINT, FM-1 edition: the engine and the player on the bench. No FM-1, no toolchain, no fm1-base: a C compiler
+and Python 3 with numpy. It builds fm1/test/fphost.c, plays scripts through it and listens to what came out.
+
+    python3 fm1/test/check.py            every check, a line each; the exit code says whether all passed
+    python3 fm1/test/check.py v09 field  only the checks whose name holds one of these words
+    python3 fm1/test/check.py --v09 OLD  write v09.json from OLD, a fphost built from version 0.9's engine
+
+What it holds the build to:
+  v09      everything version 0.9 could do sounds as it did there (its twenty sounds under a key and a finger, loops,
+           layers, the effects, undo, redo, stop, play), window by window against fm1/test/v09.json
+  sounds   the ten new sounds are in tune, as loud as the old ones, end when let go, and answer to PRESS and SLIDE the
+           way the manual says
+  density  DENSITY thins a loop from the soft notes up, the same notes every round, each lower setting out of the one
+           above, and all of them back at 100; a layer recorded under a DENSITY plays in full there
+  drift    DRIFT 0 repeats; above it rounds differ, a change is held, the same dice give the same music, 0 is as before
+  field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
+           number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
+           layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import wave
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.join(HERE, "..", "app")
+OUT = os.path.join(HERE, "..", "out", "check")
+SR = 44100
+HOST = os.path.join(OUT, "fphost")
+fails = []
+ran = 0
+
+
+def ok(cond, name, detail=""):
+    global ran
+    ran += 1
+    if cond:
+        print("ok    %s" % name)
+    else:
+        print("FAIL  %s  %s" % (name, detail))
+        fails.append(name)
+
+
+def build():
+    os.makedirs(OUT, exist_ok=True)
+    cc = os.environ.get("CC", "cc")
+    cmd = [cc, "-O2", "-Wall", "-Wextra", "-Wno-misleading-indentation", "-Wno-unused-parameter", "-DFP_TEST_TRACE",
+           "-o", HOST, os.path.join(HERE, "fphost.c"), os.path.join(APP, "fpm_engine.c"), os.path.join(APP, "fpm_play.c")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit("check.py: the bench did not build:\n" + r.stdout + r.stderr)
+    if r.stderr.strip():
+        print(r.stderr)
+    return r.stderr.strip() == ""
+
+
+def sound_names():
+    src = open(os.path.join(APP, "fpm_engine.c")).read()
+    return re.findall(r'^  \{ "([A-Z0-9 ]+)",\s+K_', src, re.M)
+
+
+NAMES = sound_names()
+V09 = ["GLASS KEYS", "NYLON", "MALLETS", "SQUEEZEBOX", "SUB PRESS", "ACID SLIDE", "FM BASS", "RUBBER BASS", "SAW HERO",
+       "PULSE HERO", "BREATH", "BOWED", "SWELL PAD", "TAPE STRINGS", "CHOIR GLASS", "SHIMMER", "DRONE", "KIT 808",
+       "KIT TIGHT", "KIT GLITCH"]
+NEW = ["DRAWBARS", "CHIP KEYS", "GLASS HARP", "GROWL BASS", "SYNC HERO", "SWARM", "CHAOS", "VOWELS", "HIVE", "EMBERS"]
+
+
+def ix(name, names=None):
+    return (names or NAMES).index(name)
+
+
+def run(script, name="x", host=None):
+    """-> (the sound as floats, frames x 2; the trace's lines)"""
+    if isinstance(script, (list, tuple)):
+        script = "\n".join(script)
+    p = os.path.join(OUT, name)
+    open(p + ".txt", "w").write(script + "\n")
+    subprocess.run([host or HOST, p + ".txt", "-o", p + ".wav", "-t", p + ".trace", "-q"], check=True)
+    with wave.open(p + ".wav") as w:
+        a = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2).astype(np.float64) / 32768
+    return a, open(p + ".trace").read().splitlines()
+
+
+def notes(tr, kind, part=None):
+    """the notes of one kind that started (L a loop's, F a field's, T a touch's): (frame, note, strike)"""
+    o = []
+    for l in tr:
+        f = l.split()
+        if f[0] == "on" and f[5] == kind and (part is None or int(f[2]) == part):
+            o.append((int(f[1]), int(f[3]), float(f[4])))
+    return o
+
+
+def marks(tr):
+    return {l.split()[2]: int(l.split()[1]) for l in tr if l.startswith("mark ")}
+
+
+def lines(tr, what):
+    return [l.split() for l in tr if l.startswith(what + " ")]
+
+
+def rms(x):
+    return float(np.sqrt(np.mean(x ** 2))) if len(x) else 0.0
+
+
+def db(v):
+    return 20 * np.log10(max(v, 1e-9))
+
+
+def pitch(x, lo=40, hi=1200):
+    x = x - x.mean()
+    n = len(x)
+    f = np.fft.rfft(x * np.hanning(n), 4 * n)
+    ac = np.fft.irfft(np.abs(f) ** 2)[:n]
+    a, b = int(SR / hi), int(SR / lo)
+    i = a + int(np.argmax(ac[a:b]))
+    best = ac[i]
+    for j in range(a + 1, i):                # the first peak nearly as high as the best (or it reads an octave low)
+        if ac[j] > 0.92 * best and ac[j] >= ac[j - 1] and ac[j] >= ac[j + 1]:
+            i = j
+            break
+    y0, y1, y2 = ac[i - 1], ac[i], ac[i + 1]
+    d = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2) if (y0 - 2 * y1 + y2) != 0 else 0
+    return SR / (i + d)
+
+
+def centroid(x):
+    s = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    return float((s * f).sum() / max(s.sum(), 1e-12))
+
+
+def wobble(x, w=882):
+    env = np.array([rms(x[i:i + w]) for i in range(0, len(x) - w, w)])
+    return float(env.std() / max(env.mean(), 1e-9))
+
+
+def finger(note, strike=100, press=None, slide=None, ch=1):
+    o = []
+    if slide is not None:
+        o.append("midi %d 74 %d" % (0xB0 + ch, slide))
+    o.append("midi %d %d %d" % (0x90 + ch, note, strike))
+    if press is not None:
+        o.append("midi %d %d 0" % (0xD0 + ch, press))
+    return o
+
+
+def lift(note, ch=1):
+    return ["midi %d %d 64" % (0x80 + ch, note)]
+
+
+# ---------------------------------------------------------------------------------------------- version 0.9 ----
+def v09_script(names):
+    i = lambda n: ix(n, names)
+    o = ["set sound0 %d" % i("GLASS KEYS"), "set sound1 %d" % i("SUB PRESS"), "set sound2 %d" % i("SAW HERO"),
+         "set sound3 %d" % i("KIT 808")]
+    for n in V09:                             # every sound: a key that leans in, then a finger that glides and slides
+        o += ["set sound0 %d" % i(n), "wait 20", "key 7 100", "wait 150", "kpress 7 60", "wait 150", "kpress 7 127",
+              "wait 200", "key 7 0", "wait 500", "midi 0xB1 74 64", "midi 0x91 55 90", "wait 60", "midi 0xD1 80 0",
+              "wait 60", "midi 0xE1 0 72", "wait 80", "midi 0xB1 74 100", "wait 80", "midi 0xD1 127 0", "wait 100",
+              "midi 0x81 55 40", "wait 500"]
+    # loops: part 3 from the keys, a layer on it, part 4's drums from the pad, four effects, a layer off and back,
+    # stop and play
+    o += ["set sound0 %d" % i("GLASS KEYS"), "tap PART3", "wait 30", "tap REC", "wait 30", "key 7 90", "wait 200",
+          "key 7 0", "wait 100", "key 11 110", "wait 250", "key 11 0", "wait 150", "key 14 70", "wait 200", "key 14 0",
+          "wait 100", "tap REC", "wait 1200",
+          "tap REC", "wait 100", "key 19 100", "wait 300", "kpress 19 100", "wait 200", "key 19 0", "wait 400",
+          "tap REC", "wait 1100",
+          "tap PART4", "wait 20", "tap REC", "wait 10", "midi 0x92 36 120", "wait 100", "midi 0x82 36 0", "wait 420",
+          "midi 0x92 38 100", "wait 100", "midi 0x82 38 0", "wait 420", "tap REC", "wait 2500",
+          "btn FX 1", "wait 20", "key 2 100", "wait 600", "key 2 0", "wait 100", "key 9 100", "wait 500", "key 9 0",
+          "wait 100", "key 16 100", "wait 500", "key 16 0", "wait 50", "key 24 100", "wait 600", "key 24 0", "btn FX 0",
+          "wait 1500",
+          "btn REC 1", "wait 1200", "btn REC 0", "wait 800", "tap REDO", "wait 1000", "tap PLAY", "wait 600",
+          "tap PLAY", "wait 2000"]
+    return o
+
+
+def prints(a, w=4096):
+    """a recording as a list: the level of every window of each side, in tenths of a dB (-900 = silence)"""
+    n = len(a) // w
+    e = (a[:n * w] ** 2).reshape(n, w, 2).mean(axis=1)
+    return np.maximum(-900, np.round(100 * np.log10(np.maximum(e, 1e-12)))).astype(int)
+
+
+def check_v09():
+    ref = json.load(open(os.path.join(HERE, "v09.json")))
+    a, _ = run(v09_script(NAMES), "v09")
+    got = prints(a)
+    want = np.array(ref["levels"]).reshape(-1, 2)
+    ok(len(a) == ref["frames"] and got.shape == want.shape, "v09: as long as it was", "%d frames, was %d" % (len(a), ref["frames"]))
+    if got.shape == want.shape:
+        loud = np.maximum(got, want) > -700
+        worst = int(np.abs(got - want)[loud].max()) if loud.any() else 0
+        ok(worst <= 2, "v09: its sounds, loops and effects as they were", "a window is %.1f dB off" % (worst / 10))
+
+
+def write_v09(old_host):
+    names = V09                                # (version 0.9 numbered its sounds in this order)
+    order = ["GLASS KEYS", "NYLON", "MALLETS", "SQUEEZEBOX", "SUB PRESS", "ACID SLIDE", "FM BASS", "RUBBER BASS",
+             "SAW HERO", "PULSE HERO", "BREATH", "BOWED", "SWELL PAD", "TAPE STRINGS", "CHOIR GLASS", "SHIMMER", "DRONE",
+             "KIT 808", "KIT TIGHT", "KIT GLITCH"]
+    os.makedirs(OUT, exist_ok=True)
+    a, _ = run(v09_script(order), "v09old", host=old_host)
+    json.dump({"what": "version 0.9's engine playing check.py's v09 script: the level of every 4096 frames of each "
+                       "side, in tenths of a dB", "frames": len(a), "levels": prints(a).reshape(-1).tolist()},
+              open(os.path.join(HERE, "v09.json"), "w"), separators=(",", ":"))
+    print("v09.json: %d frames" % len(a))
+    return names
+
+
+# ------------------------------------------------------------------------------------------------ the sounds ----
+def one(name, press, slide=0.0, note=60, hold=2.0):
+    s = ["set sound0 %d" % ix(name), "set slide_abs 1", "wait 50"] + finger(note, 100, int(press * 127), int(64 + slide * 63)) \
+        + ["wait %d" % int(hold * 1000)] + lift(note) + ["wait 2500"]
+    a, _ = run(s, "snd")
+    m = a.mean(axis=1)
+    return m, m[int(0.8 * SR):int((hold - 0.1) * SR)], a
+
+
+def check_sounds():
+    ok(len(NAMES) == 30 and all(n in NAMES for n in V09 + NEW), "sounds: thirty, the twenty of 0.9 among them", str(len(NAMES)))
+    old = []
+    for n in V09[:17]:
+        _, seg, _ = one(n, 0.72)
+        old.append(db(rms(seg)))
+    for n in NEW:
+        m, seg, a = one(n, 0.72)
+        lvl, p = db(rms(seg)), pitch(seg)
+        cents = (1200 * np.log2(p / 261.63)) % 1200         # (a bass, or a sound with an octave below, reads octaves down)
+        cents = min(cents, 1200 - cents)
+        struck = n == "GLASS HARP"
+        ok(cents < 25, "sounds: %s is in tune" % n, "%.0f cents" % cents)
+        ok(-24.5 <= lvl <= -16.5 or (struck and -27 <= lvl), "sounds: %s is as loud as the others" % n, "%.1f dB (the old ones: %.1f to %.1f)" % (lvl, min(old), max(old)))
+        ok(np.abs(a).max() < 0.95 and np.isfinite(a).all(), "sounds: %s stays under full level" % n, "%.2f" % np.abs(a).max())
+        ok(db(rms(m[-int(0.3 * SR):])) < -34, "sounds: %s ends when it is let go" % n, "%.1f dB two seconds later" % db(rms(m[-int(0.3 * SR):])))
+    # SWARM: PRESS pulls the five into one voice, SLIDE up frees them, down locks them
+    w = {}
+    for key, pr, sl in (("soft", 0.3, 0), ("mid", 0.72, 0), ("hard", 1.0, 0), ("down", 0.72, -1), ("up", 0.72, 1)):
+        _, seg, _ = one("SWARM", pr, sl)
+        w[key] = (wobble(seg), db(rms(seg)))
+    ok(w["hard"][0] < 0.7 * w["soft"][0] and w["hard"][1] > w["soft"][1] + 1.5, "sounds: SWARM comes together under PRESS", str(w))
+    ok(w["down"][0] < 0.7 * w["up"][0], "sounds: SWARM spreads with SLIDE", str(w))
+    for n in ("CHAOS", "EMBERS"):
+        _, s0, _ = one(n, 0.05)
+        _, s1, _ = one(n, 1.0)
+        ok(centroid(s1) > 1.25 * centroid(s0), "sounds: %s gets rougher under PRESS" % n, "%.0f Hz, %.0f Hz" % (centroid(s0), centroid(s1)))
+    for n in ("VOWELS", "SYNC HERO", "GROWL BASS", "DRAWBARS", "CHIP KEYS"):
+        cs = []
+        for pr, sl in ((0.05, 0), (1.0, 0), (0.5, -1), (0.5, 1)):
+            _, seg, _ = one(n, pr, sl)
+            cs.append(centroid(seg))
+        moved = max(max(cs[0], cs[1]) / min(cs[0], cs[1]), max(cs[2], cs[3]) / min(cs[2], cs[3]))
+        ok(moved > 1.15, "sounds: %s moves through its table under the finger" % n, " ".join("%.0f" % c for c in cs))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "..", "tools", "wt_make.py"), "--check"], capture_output=True, text=True)
+    ok(r.returncode == 0, "sounds: fpm_wt.h is what tools/wt_make.py writes", (r.stdout + r.stderr).strip()[-200:])
+
+
+# ------------------------------------------------------------------------------------- DENSITY and DRIFT ----
+STRIKES = [127, 40, 90, 60, 110, 30, 80, 50, 120, 45, 95, 65, 105, 35, 85, 55]
+
+
+def loop16(extra, before=()):
+    o = ["set sound0 %d" % ix("GLASS KEYS")] + list(before) + ["tap PART1", "wait 30", "tap REC", "wait 5"]
+    for i, v in enumerate(STRIKES):
+        o += ["key %d %d" % (2 + (i * 5) % 20, v), "wait 60", "key %d 0" % (2 + (i * 5) % 20), "wait 65"]
+    return o + ["tap REC", "mark closed"] + list(extra)
+
+
+def rounds(sets, name, before=()):
+    """the loop of sixteen notes, with a setting changed just before some rounds -> {round: {(place, note): strike}}"""
+    a, tr = run(loop16(["wait 9000", "print st"], before), name + "0")
+    L = int(lines(tr, "st")[-1][5])
+    ex, t = [], 0.0
+    for r, cmd in sets:
+        at = r * L / 44.1 - 20
+        ex += ["wait %.2f" % (at - t), cmd]
+        t = at
+    ex += ["wait %.2f" % ((max(r for r, _ in sets) + 3) * L / 44.1 - t)]
+    a, tr = run(loop16(ex, before), name)
+    t0 = marks(tr)["closed"]
+    R = {}
+    for f, n, v in notes(tr, "L"):
+        if f >= t0:
+            R.setdefault((f - t0) // L, {})[((f - t0) % L, n)] = round(v, 3)
+    return R, a
+
+
+def check_density():
+    R, _ = rounds([(2, "set density0 0.5"), (5, "set density0 0.25"), (8, "set density0 0.75"), (10, "set density0 1"), (12, "set density0 0")], "dens")
+    full, half, quarter, three = R[0], R[3], R[6], R[9]
+    ok(len(full) == 16 and R[1] == full, "density: at 100 every note, every round")
+    ok(6 <= len(half) <= 10 and 2 <= len(quarter) <= 6 and 11 <= len(three) <= 15, "density: 50, 25 and 75 leave about that share", "%d %d %d of 16" % (len(half), len(quarter), len(three)))
+    ok(set(quarter) <= set(half) <= set(three) <= set(full), "density: each lower setting is out of the one above")
+    ok(R[3] == R[4] and R[6] == R[7], "density: the same notes every round")
+    gone = [v for k, v in full.items() if k not in half]
+    ok(np.mean(list(half.values())) > np.mean(gone) + 0.1 and max(full.values()) in quarter.values(), "density: the soft notes go first", "%.2f stay, %.2f go" % (np.mean(list(half.values())), np.mean(gone)))
+    ok(R[10] == full and R[11] == full, "density: back at 100 all of them are back, as they were")
+    ok(12 not in R and 13 not in R, "density: at 0 the loop is silent")
+    R, _ = rounds([(2, "set density0 0.25"), (4, "set density0 1")], "dens2", before=["set density0 0.5"])
+    ok(len(R[0]) == 16 and len(R[1]) == 16, "density: a layer recorded at 50 plays in full at 50", "%d" % len(R[0]))
+    ok(4 <= len(R[3]) <= 12 and R[4] == R[0], "density: and thins below it, and is whole again above", "%d" % len(R[3]))
+
+
+def check_drift():
+    for dr, hold in ((0.2, 4), (0.5, 2), (1.0, 1)):
+        sets = [(2, "set density0 0.5"), (4, "set drift0 %g" % dr), (16, "set drift0 0")]
+        R, a = rounds(sets, "drift")
+        R2, a2 = rounds(sets, "drift2")
+        ok(R == R2 and np.array_equal(a, a2), "drift %g: the same dice, the same music" % dr)
+        base = R[3]
+        seq = [R.get(i, {}) for i in range(4, 16)]
+        changes = sum(1 for i in range(1, len(seq)) if seq[i] != seq[i - 1])
+        ok(any(s != base for s in seq), "drift %g: rounds differ from the loop at rest" % dr)
+        ok(changes <= len(seq) // hold + 1 and (hold == 1 or any(seq[i] == seq[i - 1] for i in range(1, len(seq)))), "drift %g: a change is heard %d times before the next" % (dr, hold), "%d changes in %d rounds" % (changes, len(seq)))
+        ok(all(k in R[0] for s in seq for k in s), "drift %g: only notes that were played" % dr)
+        ok(R[17] == base and R[18] == base, "drift %g: at 0 it is the loop again" % dr)
+        worst = max(abs(v / R[0][k] - 1) for s in seq for k, v in s.items())
+        ok(worst <= 0.6 * dr + 0.02, "drift %g: a strike moves by no more than DRIFT allows" % dr, "%.2f" % worst)
+    R, _ = rounds([(2, "set drift0 1"), (8, "set drift0 0")], "drift3")
+    ok(all(len(R[i]) == 16 for i in range(2, 8)) and R[3] != R[0] and R[9] == R[0], "drift: at DENSITY 100 no note is lost, and 0 is the loop again")
+
+
+# -------------------------------------------------------------------------------------------------- FIELD ----
+PAINT = ["key 2 110", "key 7 80", "key 11 50", "wait 300", "key 2 0", "key 7 0", "key 11 0"]
+PAINTED = {55, 60, 64}
+BEAT = SR * 60 / 120
+
+
+def field_pre(more=()):
+    return ["set sound0 %d" % ix("GLASS KEYS"), "set mode 4", "set stay0 5"] + list(more) + ["tap PART1", "wait 30"]
+
+
+def fx_tap(b):
+    return ["btn FX 1", "wait 20", "tap %s" % b, "wait 20", "btn FX 0"]
+
+
+def by_step(f, step, t0=0):
+    return {int(round((fr - t0) / step)): (n, round(v, 2)) for fr, n, v in f}
+
+
+def check_field():
+    step = BEAT / 2
+    # by itself: on the tempo's eighths, from the painted notes, the same two bars again and again
+    a, tr = run(field_pre() + PAINT + ["mark painted", "wait 16s", "print field 0"], "f1")
+    f = notes(tr, "F")
+    ok(len(f) >= 60 and {n for _, n, _ in f} == PAINTED, "field: plays on, the painted notes and no others", "%d notes: %s" % (len(f), sorted({n for _, n, _ in f})))
+    ok(sorted(n for _, n, _ in notes(tr, "T")) == sorted(PAINTED), "field: the keys that paint are heard as they are played")
+    off = max(abs((x[0] - f[0][0]) / step - round((x[0] - f[0][0]) / step)) * step for x in f)
+    ok(off <= 33, "field: every note on its step", "%.0f frames off" % off)
+    s = by_step(f, step)
+    P = {}
+    for k, v in s.items():
+        P.setdefault(k // 16, {})[k % 16] = v
+    whole = [P[i] for i in sorted(P) if len(P[i]) == 16]
+    ok(len(whole) >= 3 and all(p == whole[1] for p in whole[1:]), "field: at DRIFT 0 the phrase of two bars repeats")
+    hist = [sum(1 for _, n, _ in f if n == k) for k in (55, 60, 64)]
+    fl = lines(tr, "field")[-1]
+    ok(fl[8] == "3" and hist[0] > hist[2], "field: the harder a note was painted the more it is played", str(hist))
+    ok(max(v for _, _, v in f) <= 0.8 and min(v for _, _, v in f) >= 0.05, "field: its notes are struck in a player's range")
+
+    # DENSITY: the share of the steps, to the note; nested; back
+    sc = field_pre() + PAINT + ["wait 4s", "mark d50", "set density0 0.5", "wait 8s", "mark d25", "set density0 0.25", "wait 8s", "mark d100", "set density0 1", "wait 8s"]
+    a, tr = run(sc, "f2")
+    m, s = marks(tr), by_step(notes(tr, "F"), step)
+
+    def ph(lo, hi):
+        return {k % 16: v for k, v in s.items() if lo <= k * step < hi}
+    full, half, quarter, back = ph(0, m["d50"]), ph(m["d50"] + 4 * step, m["d25"]), ph(m["d25"] + 4 * step, m["d100"]), ph(m["d100"] + step, 1e12)
+    ok(len(full) == 16 and len(half) == 8 and len(quarter) == 4, "field: DENSITY 50 is half the steps, 25 a quarter", "%d %d %d" % (len(full), len(half), len(quarter)))
+    ok(set(quarter) <= set(half) and all(half[k][0] == full[k][0] for k in half), "field: a thinner phrase is out of the fuller one, note for note")
+    ok(sum(1 for k in quarter if k % 2 == 0) >= 3, "field: the beats are the last to go", str(sorted(quarter)))
+    ok(back == full, "field: back at 100 the phrase is whole again")
+
+    # DRIFT
+    for dr, hold in ((0.3, 4), (1.0, 1)):
+        sc = field_pre(["set density0 0.6"]) + PAINT + ["wait 8s", "set drift0 %g" % dr, "wait 64s", "set drift0 0", "wait 12s"]
+        a, tr = run(sc, "f3")
+        a2, tr2 = run(sc, "f3b")
+        P = {}
+        for k, v in by_step(notes(tr, "F"), step).items():
+            P.setdefault(k // 16, {})[k % 16] = v
+        seq = [P[i] for i in range(3, 18)]
+        changes = sum(1 for i in range(1, len(seq)) if seq[i] != seq[i - 1])
+        ok(tr == tr2 and np.array_equal(a, a2), "field drift %g: the same dice, the same music" % dr)
+        ok(changes >= 2 and changes <= len(seq) // hold + 1, "field drift %g: the phrase changes, and a change is heard %d times" % (dr, hold), "%d changes in %d phrases" % (changes, len(seq)))
+        ok(P[max(P) - 1] == P[1], "field drift %g: at 0 it is the first phrase again" % dr)
+
+    # the dice number
+    sc = field_pre(["set density0 0.6"]) + PAINT + ["wait 8s", "mark n7", "set dice0 7", "wait 8s", "mark n1", "set dice0 1", "wait 8s"]
+    a, tr = run(sc, "f4")
+    m, s = marks(tr), by_step(notes(tr, "F"), step)
+    one_, seven, again = ph(4 * step, m["n7"]), ph(m["n7"] + step, m["n1"]), ph(m["n1"] + step, 1e12)
+    ok(one_ != seven and again == one_, "field: another dice number is another phrase, the first number the first phrase again")
+
+    # STAY
+    for stay, bars in ((0, 1), (2, 4)):
+        a, tr = run(["set sound0 %d" % ix("GLASS KEYS"), "set mode 4", "set stay0 %d" % stay, "tap PART1", "wait 30"] + PAINT + ["mark let", "wait 30s", "print field 0"], "f5")
+        last = max(x[0] for x in notes(tr, "F"))
+        got = (last - marks(tr)["let"]) / (4 * BEAT)
+        ok(0.6 * bars <= got <= 1.2 * bars and lines(tr, "field")[-1][8] == "0", "field: STAY %d BAR%s, and the paint is gone after about that" % (bars, "" if bars == 1 else "S"), "%.2f bars" % got)
+
+    # RATE
+    for rate, spb in ((0, 1), (2, 3), (3, 4), (5, 8)):
+        a, tr = run(["set sound0 %d" % ix("GLASS KEYS"), "set mode 4", "set stay0 5", "set rate0 %d" % rate, "tap PART1", "wait 30"] + PAINT + ["wait 8s"], "f6")
+        gap = float(np.median(np.diff([x[0] for x in notes(tr, "F")])))
+        ok(abs(gap - BEAT / spb) <= 33, "field: RATE %d is %d step%s a beat" % (rate, spb, "" if spb == 1 else "s"), "%.0f frames" % gap)
+
+    # TEMPO, while there is no loop
+    a, tr = run(["set tempo 90"] + field_pre() + PAINT + ["wait 8s"], "f7")
+    gap = float(np.median(np.diff([x[0] for x in notes(tr, "F")])))
+    ok(abs(gap - SR * 60 / 90 / 2) <= 33, "field: with no loop it plays at the TEMPO", "%.0f frames" % gap)
+
+    # beside a loop: on the loop's clock, a phrase of two rounds; it stops and starts with the loops
+    G = "set sound0 %d" % ix("GLASS KEYS")
+    loop2 = [G, "set sound1 %d" % ix("SUB PRESS"), "set stay0 5", "tap PART2", "wait 30", "tap REC", "wait 3", "key 5 100", "wait 200", "key 5 0", "wait 1797", "tap REC", "mark closed", "wait 500", "set mode 4", "tap PART1", "wait 20"]
+    a, tr = run(loop2 + PAINT + ["wait 12s", "print st", "mark stop", "tap PLAY", "wait 3s", "mark play", "tap PLAY", "wait 5s"], "f8")
+    m = marks(tr)
+    ln = int(lines(tr, "st")[-1][5])
+    L, f = notes(tr, "L", 1), notes(tr, "F", 0)
+    st8 = ln / 8
+    ok(ln > 0 and int(lines(tr, "st")[-1][7]) == 4, "field: (the loop beside it is four beats)", str(ln))
+    before = [x for x in f if x[0] < m["stop"]]
+    spread = {round(((x[0] - L[0][0]) / st8) % 1, 2) for x in before}
+    ok(len(before) > 30 and len(spread) == 1, "field: beside a loop its steps are the loop's eighths", str(spread))
+    P = {}
+    for x in before:
+        k = int(round((x[0] - L[0][0]) / st8))
+        P.setdefault(k // 16, {})[k % 16] = x[1]
+    whole = [P[i] for i in sorted(P) if len(P[i]) == 16]
+    ok(len(whole) >= 2 and whole[0] == whole[-1], "field: its phrase is two rounds of a four-beat loop")
+    ok(not [x for x in f if m["stop"] + 600 < x[0] < m["play"]], "field: PLAY stops it with the loops")
+    f2, L2 = [x for x in f if x[0] > m["play"]], [x for x in L if x[0] > m["play"]]
+    ok(len(f2) > 10 and round(((f2[0][0] - L2[0][0]) / st8) % 1, 2) in spread, "field: and starts it with them, on their beat again")
+
+    # mute; a first loop over a field is whole bars and holds the field's notes as they were heard; the field is spent
+    sc = field_pre(["set density0 0.6"]) + PAINT + ["wait 4s", "mark mute"] + fx_tap("PART1") + ["wait 3s", "mark unmute"] + fx_tap("PART1") \
+        + ["wait 4s", "mark rec", "tap REC", "wait 7700", "mark recend", "tap REC", "wait 13s", "print st", "print field 0", "mark end"]
+    a, tr = run(sc, "f9")
+    m, f, L = marks(tr), notes(tr, "F"), notes(tr, "L")
+    ok(not [x for x in f if m["mute"] + 2000 < x[0] < m["unmute"]] and [x for x in f if m["unmute"] < x[0] < m["rec"]], "field: a muted part's field is quiet, and comes back")
+    st = lines(tr, "st")[-1]
+    ok(int(st[5]) == int(round(16 * BEAT)) and st[7] == "16", "field: a first loop recorded over it is whole bars of its tempo", " ".join(st[4:10]))
+    rec = [x for x in f if x[0] >= m["rec"]]
+    ln = int(st[5])
+    r0 = [x for x in L if L[0][0] <= x[0] < L[0][0] + ln - 64] if L else []
+    same = len(r0) == len(rec) and all(a_[1] == b_[1] and a_[0] - b_[0] == ln and abs(a_[2] - b_[2]) < 0.01 for a_, b_ in zip(r0, rec))
+    ok(len(rec) >= 15 and same, "field: the layer has the notes the field played, where it played them", "%d and %d" % (len(r0), len(rec)))
+    ok(lines(tr, "field")[-1][8] == "0" and not [x for x in f if x[0] > L[0][0]], "field: and the loop plays on in its place")
+
+    # beside a loop: REC on the field's part writes it down next to the loop; new paint plays over it; FX + REC takes
+    # the field first and the loop second
+    sc = loop2[:2] + ["set density0 0.7"] + loop2[2:] + PAINT + ["wait 5200", "mark rec", "tap REC", "wait 3900", "mark recend", "tap REC", "wait 9s", "print st", "print field 0", "mark again"] \
+        + PAINT + ["wait 4s", "print field 0", "mark c1"] + fx_tap("REC") + ["wait 2s", "print st", "print field 0", "mark c2"] + fx_tap("REC") + ["wait 2s", "print st"]
+    a, tr = run(sc, "f10")
+    m, f, L, sts, fls = marks(tr), notes(tr, "F", 0), notes(tr, "L", 0), lines(tr, "st"), lines(tr, "field")
+    ln = int(sts[0][12])
+    ok(ln == 2 * int(sts[0][5]) and fls[0][8] == "0", "field: written down beside a loop it is as long as two of its rounds, and spent", str(ln))
+    rec = [x for x in f if m["rec"] <= x[0] < m["again"]]
+    r0 = [x for x in L if L[0][0] <= x[0] < L[0][0] + ln] if L else []
+    ok(len(rec) >= 6 and [(x[0] - ln, x[1]) for x in r0] == [(x[0], x[1]) for x in rec], "field: note for note, on the same steps", "%d and %d" % (len(r0), len(rec)))
+    ok(fls[1][8] == "3" and len([x for x in f if m["again"] < x[0] < m["c1"]]) >= 6, "field: new paint plays over the part's loop")
+    ok(fls[2][8] == "0" and sts[1][11] == "2" and [x for x in L if m["c1"] + 3000 < x[0] < m["c2"]], "field: FX + REC takes the field, the loop stays")
+    ok(sts[2][11] == "0" and not [x for x in L if x[0] > m["c2"] + 3000], "field: FX + REC again clears the part")
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field)]
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
+        write_v09(sys.argv[2])
+        sys.exit(0)
+    clean = build()
+    want = sys.argv[1:]
+    for name, fn in CHECKS:
+        if not want or any(w in name for w in want):
+            fn()
+    if not want:
+        ok(clean, "the bench builds without a warning")
+    print("check.py: %d checks, %d failed" % (ran, len(fails)))
+    sys.exit(1 if fails else 0)

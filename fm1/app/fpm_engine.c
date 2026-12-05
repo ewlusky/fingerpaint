@@ -1,6 +1,6 @@
-/* FINGERPAINT for the FM-1 – the sound engine: the voices (four kinds of sound that answer to strike, glide, slide,
+/* FINGERPAINT for the FM-1 – the sound engine: the voices (seven kinds of sound that answer to strike, glide, slide,
  * press and lift), the looper (it keeps what the fingers did, not the audio: every layer can still change its sound),
- * the sends and the punch-in effects.
+ * the fields (painted notes that are played on by dice), the sends and the punch-in effects.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
  *
  * The same instrument as the VIBE FM firmware, cut to the FM-1: 8 voices, single-precision maths only (no `double`,
@@ -13,6 +13,8 @@
  *
  * Between the steps nothing runs beside them, so no value here needs a lock. */
 #include "fpm_engine.h"
+#include "fpm_dice.h"
+#include "fpm_wt.h"
 
 void *memset(void *, int, size_t);
 void *memcpy(void *, const void *, size_t);
@@ -87,7 +89,7 @@ static void svf_set(svfc *c, float fc, float q)
   i1 = 2.0f * v1 - i1; i2 = 2.0f * v2 - i2; } while (0)
 
 /* ================================================================ the sounds ===================================== */
-enum { K_VA, K_FM, K_STR, K_DRUM };
+enum { K_VA, K_FM, K_STR, K_DRUM, K_WT, K_SWARM, K_GEN };
 typedef struct {
   const char *name; int kind, cat, mono;
   float shape, pw, mix2, tune2, det, sub, noise;     /* the source (what each means: see the kind's render) */
@@ -100,25 +102,45 @@ typedef struct {
   float cho, dly, rev, gain;
 } fp_sound;
 
+/* The three kinds that are the FM-1 edition's own:
+     K_WT     a wavetable (fpm_wt.h). pw: the table; shape: the wave it rests on, 0..1 through the eight; fenv, fdec: how
+              far the start of a note throws it up the table, and how fast it falls back; mix2, tune2, det: a second one
+              beside it. PRESS and SLIDE (pmod, smod) move through the table.
+     K_SWARM  five sawtooths that pull on each other (Kuramoto's oscillators, as Vald Labs' Kurare plays them). det: how
+              far apart they are tuned, in cents; mix2: how hard they pull when nothing is pressed; PRESS (pmod) pulls
+              them into one voice, SLIDE (smod) spreads them.
+     K_GEN    a wave of twelve points, each of which wanders a little every time it comes round (Xenakis' GENDYN, in
+              small). shape: how far a point jumps; pw: how far its place in time may move, which is the pitch's own
+              unrest; PRESS (pmod) makes it rougher, SLIDE (smod) wilder. Let go, it finds its way back to a sine. */
 static const fp_sound SOUNDS[FP_SOUNDS] = {
   /* name          kind    cat        mono  shape  pw    mix2  tune2 det   sub   noise  cut  res   ktrk  fenv fdec   atk    dec   sus   rel    pamp pcut pvib  pmod   scut smod   vcut  vibd vibdly porta  cho   dly   rev   gain */
   { "GLASS KEYS", K_FM, CAT_KEYS, 0, 0.28f, 0.0f, 0.5f, 14.0f, 4, 0.0f, 0.0f, 110, 0.0f, 0.3f, 1.1f, 0.22f, 0.002f, 1.6f, 0.0f, 0.5f, 0.0f, 0, 0.25f, 0.6f, 0, 1.2f, 0, 0.0f, 0.0f, 0, 0.35f, 0.15f, 0.35f, 1.15f },
   { "NYLON", K_STR, CAT_KEYS, 0, 0.55f, 0.35f, 0.0f, 0.0f, 0, 0.0f, 1.0f, 112, 0.0f, 0.5f, 0, 0.2f, 0.001f, 0.3f, 0.45f, 0.25f, 0.0f, 10, 0.2f, 0.0f, 0, 0.35f, 18, 0.0f, 0.0f, 0, 0.1f, 0.1f, 0.3f, 1.1f },
   { "MALLETS", K_FM, CAT_KEYS, 0, 2.4f, 0.0f, 0.0f, 3.5f, 0, 0.25f, 0.0f, 120, 0.0f, 0.2f, 3.0f, 0.12f, 0.001f, 0.7f, 0.0f, 0.4f, 0.0f, 0, 0.0f, 0.5f, 0, 1.0f, 0, 0.0f, 0.0f, 0, 0.1f, 0.25f, 0.4f, 0.9f },
   { "SQUEEZEBOX", K_VA, CAT_KEYS, 0, 0.5f, 0.5f, 0.5f, 12.0f, 3, 0.5f, 0.0f, 96, 0.1f, 0.4f, 0, 0.2f, 0.01f, 0.2f, 1.0f, 0.12f, 0.75f, 24, 0.0f, 0.0f, 18, 0.3f, 0, 0.0f, 0.0f, 0, 0.6f, 0.0f, 0.3f, 0.3f },
+  { "DRAWBARS", K_WT, CAT_KEYS, 0, 0.3f, FPW_BARS, 0.0f, 0.0f, 0, 0.0f, 0.0f, 124, 0.0f, 0.2f, 0.25f, 0.08f, 0.004f, 0.3f, 1.0f, 0.08f, 0.3f, 0, 0.15f, 0.6f, 0, 0.4f, 0, 0.0f, 0.0f, 0, 0.5f, 0.05f, 0.3f, 0.5f },
+  { "CHIP KEYS", K_WT, CAT_KEYS, 0, 0.143f, FPW_CHIP, 0.0f, 0.0f, 0, 0.0f, 0.0f, 130, 0.0f, 0.1f, 0.0f, 0.2f, 0.001f, 0.25f, 0.6f, 0.06f, 0.2f, 0, 0.3f, 0.3f, 0, 0.5f, 0, 0.25f, 0.25f, 0, 0.0f, 0.3f, 0.1f, 0.8f },
+  { "GLASS HARP", K_WT, CAT_KEYS, 0, 0.15f, FPW_GLASS, 0.4f, 0.0f, 6, 0.0f, 0.0f, 124, 0.0f, 0.2f, 0.5f, 0.5f, 0.01f, 2.5f, 0.25f, 1.2f, 0.4f, 0, 0.1f, 0.7f, 0, 0.5f, 0, 0.0f, 0.0f, 0, 0.4f, 0.3f, 0.6f, 0.8f },
   { "SUB PRESS", K_VA, CAT_BASS, 1, 0.0f, 0.5f, 0.0f, 0.0f, 0, 0.9f, 0.0f, 62, 0.25f, 0.3f, 14, 0.18f, 0.003f, 0.3f, 0.85f, 0.12f, 0.0f, 40, 0.0f, 0.0f, 24, 0.0f, 10, 0.0f, 0.0f, 0.05f, 0.0f, 0.0f, 0.05f, 0.5f },
   { "ACID SLIDE",  K_VA,   CAT_BASS,  1,    0.15f, 0.5f, 0.0f, 0.0f,  0,   0.0f, 0.0f,  70,  0.78f, 0.2f, 30,  0.16f, 0.002f, 0.25f, 0.6f, 0.08f, 0.0f, 20, 0.0f,  0.0f,  36,  0.3f,  14,   0.0f, 0.0f, 0.07f, 0.0f,  0.2f,  0.1f,  0.6f },
   { "FM BASS", K_FM, CAT_BASS, 0, 2.2f, 0.25f, 0.0f, 1.0f, 0, 0.4f, 0.0f, 110, 0.0f, 0.2f, 3.5f, 0.1f, 0.002f, 0.35f, 0.55f, 0.1f, 0.0f, 0, 0.0f, 0.8f, 0, 1.5f, 0, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.05f, 0.65f },
   { "RUBBER BASS", K_STR, CAT_BASS, 0, 0.35f, 0.6f, 0.0f, 0.0f, 0, 0.3f, 1.0f, 100, 0.1f, 0.4f, 0, 0.2f, 0.001f, 0.3f, 0.3f, 0.15f, 0.0f, 12, 0.15f, 0.0f, 0, 0.35f, 12, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.08f, 1.2f },
+  { "GROWL BASS", K_WT, CAT_BASS, 1, 0.1f, FPW_GROWL, 0.0f, 0.0f, 0, 0.6f, 0.0f, 96, 0.15f, 0.3f, 0.35f, 0.18f, 0.003f, 0.3f, 0.85f, 0.1f, 0.1f, 14, 0.0f, 0.8f, 0, 0.6f, 10, 0.0f, 0.0f, 0.06f, 0.0f, 0.0f, 0.05f, 0.6f },
   { "SAW HERO",    K_VA,   CAT_LEAD,  0,    0.0f,  0.5f, 0.6f, 0.0f,  9,   0.0f, 0.0f,  92,  0.3f, 0.5f, 12,   0.3f, 0.004f, 0.4f, 0.8f, 0.2f,  0.2f, 18, 0.4f,  0.0f,  24,  0.0f,  10,   0.3f, 0.35f, 0,     0.3f,  0.3f,  0.3f,  0.5f },
   { "PULSE HERO", K_VA, CAT_LEAD, 1, 0.6f, 0.5f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 104, 0.1f, 0.5f, 0, 0.2f, 0.002f, 0.2f, 0.9f, 0.08f, 0.0f, 8, 0.5f, 0.0f, 0, 0.4f, 0, 0.35f, 0.3f, 0.04f, 0.1f, 0.35f, 0.2f, 0.38f },
   { "BREATH", K_VA, CAT_LEAD, 0, 0.5f, 0.5f, 0.0f, 0.0f, 0, 0.6f, 0.22f, 84, 0.05f, 0.8f, 0, 0.2f, 0.03f, 0.2f, 1.0f, 0.15f, 1.0f, 26, 0.25f, 0.0f, 14, 0.25f, 0, 0.12f, 0.5f, 0, 0.15f, 0.2f, 0.45f, 0.36f },
   { "BOWED", K_STR, CAT_LEAD, 0, 0.14f, 0.3f, 0.5f, 0.0f, 0, 0.0f, 0.3f, 98, 0.15f, 0.5f, 0, 0.2f, 0.04f, 0.3f, 1.0f, 0.2f, 0.35f, 14, 0.3f, 1.0f, 0, 0.3f, 0, 0.1f, 0.6f, 0, 0.2f, 0.15f, 0.45f, 1.8f },
+  { "SYNC HERO", K_WT, CAT_LEAD, 0, 0.12f, FPW_SYNC, 0.35f, 0.0f, 7, 0.0f, 0.0f, 118, 0.1f, 0.3f, 0.3f, 0.25f, 0.003f, 0.4f, 0.85f, 0.18f, 0.2f, 6, 0.3f, 0.75f, 0, 0.5f, 0, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.25f, 0.63f },
+  { "SWARM", K_SWARM, CAT_LEAD, 0, 0.0f, 0.0f, 0.05f, 0.0f, 28, 0.2f, 0.0f, 100, 0.15f, 0.4f, 10, 0.3f, 0.004f, 0.4f, 0.9f, 0.25f, 0.25f, 14, 0.0f, 0.65f, 0, 0.8f, 0, 0.0f, 0.0f, 0, 0.2f, 0.25f, 0.3f, 0.6f },
+  { "CHAOS", K_GEN, CAT_LEAD, 0, 0.03f, 0.0f, 0.0f, 0.0f, 0, 0.15f, 0.0f, 104, 0.2f, 0.4f, 8, 0.25f, 0.004f, 0.4f, 0.9f, 0.2f, 0.3f, 16, 0.0f, 0.5f, 0, 0.8f, 0, 0.0f, 0.0f, 0, 0.15f, 0.3f, 0.3f, 0.6f },
   { "SWELL PAD", K_VA, CAT_PAD, 0, 0.0f, 0.5f, 0.9f, 0.0f, 14, 0.2f, 0.0f, 78, 0.1f, 0.3f, 0, 0.5f, 0.35f, 0.6f, 0.9f, 1.2f, 0.5f, 30, 0.0f, 0.0f, 24, 0.0f, 0, 0.0f, 0.0f, 0, 0.7f, 0.25f, 0.6f, 0.44f },
   { "TAPE STRINGS", K_VA, CAT_PAD, 0, 0.2f, 0.5f, 0.8f, 12.0f, 11, 0.0f, 0.02f, 90, 0.0f, 0.4f, 0, 0.5f, 0.18f, 0.5f, 0.85f, 0.7f, 0.3f, 18, 0.3f, 0.0f, 18, 0.2f, 0, 0.12f, 0.4f, 0, 0.8f, 0.1f, 0.5f, 0.38f },
   { "CHOIR GLASS", K_FM, CAT_PAD, 0, 0.7f, 0.1f, 0.8f, 2.0f, 7, 0.0f, 0.0f, 108, 0.0f, 0.3f, 0.6f, 1.2f, 0.25f, 0.8f, 0.85f, 1.4f, 0.6f, 0, 0.2f, 1.4f, 0, 1.6f, 0, 0.0f, 0.0f, 0, 0.6f, 0.3f, 0.7f, 0.48f },
   { "SHIMMER", K_FM, CAT_PAD, 0, 0.6f, 0.0f, 0.7f, 7.0f, 10, 0.0f, 0.0f, 124, 0.0f, 0.2f, 1.6f, 1.5f, 0.02f, 2.5f, 0.3f, 2.0f, 0.3f, 0, 0.15f, 1.0f, 0, 1.2f, 0, 0.0f, 0.0f, 0, 0.5f, 0.45f, 0.8f, 0.46f },
   { "DRONE", K_STR, CAT_PAD, 0, 0.2f, 0.45f, 0.35f, 0.0f, 0, 0.3f, 0.2f, 96, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.5f, 1.0f, 1.5f, 0.25f, 20, 0.0f, 0.8f, 0, 0.4f, 0, 0.0f, 0.0f, 0, 0.4f, 0.2f, 0.7f, 1.8f },
+  { "VOWELS", K_WT, CAT_PAD, 0, 0.25f, FPW_VOWELS, 0.7f, 0.0f, 9, 0.0f, 0.0f, 110, 0.0f, 0.3f, 0.0f, 0.3f, 0.25f, 0.6f, 0.9f, 0.9f, 0.5f, 8, 0.2f, 0.6f, 0, 0.6f, 0, 0.0f, 0.0f, 0, 0.6f, 0.2f, 0.6f, 0.52f },
+  { "HIVE", K_SWARM, CAT_PAD, 0, 0.0f, 0.0f, 0.0f, 0.0f, 45, 0.3f, 0.02f, 86, 0.1f, 0.3f, 0, 0.3f, 0.3f, 0.6f, 0.95f, 1.2f, 0.4f, 22, 0.0f, 0.6f, 0, 0.9f, 0, 0.0f, 0.0f, 0, 0.5f, 0.2f, 0.6f, 0.58f },
+  { "EMBERS", K_GEN, CAT_PAD, 0, 0.06f, 0.15f, 0.0f, 0.0f, 0, 0.35f, 0.0f, 92, 0.1f, 0.3f, 0, 0.3f, 0.4f, 0.8f, 0.95f, 1.5f, 0.4f, 20, 0.0f, 0.35f, 0, 0.6f, 0, 0.0f, 0.0f, 0, 0.5f, 0.3f, 0.7f, 0.44f },
   { "KIT 808", K_DRUM, CAT_DRUMS, 0, 0, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.05f, 0.12f, 0.8f },
   { "KIT TIGHT", K_DRUM, CAT_DRUMS, 0, 1, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0.18f, 0.8f },
   { "KIT GLITCH", K_DRUM, CAT_DRUMS, 0, 2, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.2f, 0.15f, 0.78f },
@@ -185,6 +207,9 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w)
 
 /* ================================================================ the voices ==================================== */
 #define OWN_LOOP 0x80000000u
+#define OWN_FIELD 0x40000000u                        /* a field's note: | part << 8 | which of its two */
+#define SWN 5                                        /* a swarm's sawtooths */
+#define GENN 12                                      /* the points of a wave that wanders */
 #define G_LIVE FP_TAKES                              /* the group of what is played now (a part's layers: 0..FP_TAKES-1) */
 #define STRN 2048                                    /* a string's line (16 bits a sample) */
 #define STRSC 16384.0f
@@ -193,7 +218,7 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w)
 enum { OP_ON = 1, OP_RETRIG, OP_OFF, OP_KILL, OP_CHOKE, OP_BEND, OP_PRESS, OP_SLIDE, OP_GBEND, OP_GPRESS, OP_GSLIDE, OP_GOFF };
 typedef struct { uint8_t sub, kind, a, pad; float v; } vop;
 #define FP_OPS 16
-typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed; float vel, gb, gp, gs; } onrec;
+typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed, lane; float vel, gb, gp, gs; } onrec;
 #define FP_ONR 24
 static onrec ONR[FP_ONR];
 static int n_onr;
@@ -215,6 +240,9 @@ typedef struct {                                     /* what sounds: the voices'
   int dw, exc_n; float dlp, exc_lp, exc_amp, dlen, dcx;
   /* drum */
   float d_t, d_ta, d_na, d_ph, d_mph[4], d_hold, roll; int d_cnt;
+  /* a wavetable: where in its table it is; a swarm: its five; a wave that wanders: its points and where it is among them */
+  float wpos, sw[SWN], ga[GENN], gd[GENN], gy0, gy1, ginv, gph; int gi;
+  uint32_t dlane;                                    /* what plays by itself: the dice its DRIFT wanders by (0: a touch) */
 } vrender;
 typedef struct {
   /* what the first step knows of the voice (who holds it, what it was last told) */
@@ -230,8 +258,15 @@ static int vgen[FP_VOICES];
 static int cur_sub;                                  /* the step of the block the first step is working out */
 
 /* a block's copy of what the knobs say, a part each */
-typedef struct { int sound; float tone, atk, rel, space, press, slide, glide; int oct; float level, pan; int mute; } partprm;
+typedef struct {
+  int sound; float tone, atk, rel, space, press, slide, glide; int oct; float level, pan; int mute;
+  uint32_t dens, dp, seed; float drift; int hold, rate, stay;   /* DENSITY and DRIFT of 65536, the dice, a variation's stay, the field's step and paint */
+} partprm;
 static partprm PR[FP_PARTS];
+static uint32_t drift_t;                             /* where DRIFT's slow wander is: 256 a move, a move every two beats */
+#ifdef FP_TEST_TRACE
+void fp_test_note(int part, int note, float vel, uint32_t own, int sub);   /* (the bench: every note that starts) */
+#endif
 static float gx[FP_PARTS][FP_TAKES + 1][3]; static uint8_t gon[FP_PARTS][FP_TAKES + 1];   /* expression for a whole group */
 static float beat_len = 22050;
 
@@ -275,8 +310,11 @@ static void voice_on(uint32_t own, int group, int part, int note, float vel, int
   if (s->kind != K_DRUM) { note += 12 * p->oct + fp_sound_oct(si); if (note < 0) note = 0; if (note > 127) note = 127; }
   if (n_onr >= FP_ONR) return;
   onrec *o = &ONR[n_onr];
-  o->part = (uint8_t)part; o->note = (uint8_t)note; o->autop = (uint8_t)autop; o->loop = (own & OWN_LOOP) != 0; o->sound = (uint8_t)si;
-  o->vel = vel; o->seed = ++vage;
+  o->part = (uint8_t)part; o->note = (uint8_t)note; o->autop = (uint8_t)autop; o->loop = (own & (OWN_LOOP | OWN_FIELD)) != 0; o->sound = (uint8_t)si;
+  o->vel = vel; o->seed = ++vage; o->lane = o->loop ? dice_lane(p->seed, own) | 1u : 0u;
+#ifdef FP_TEST_TRACE
+  fp_test_note(part, note, vel, own, cur_sub);
+#endif
   o->g_on = gon[part][group]; o->gb = gx[part][group][0]; o->gp = gx[part][group][1]; o->gs = gx[part][group][2];
   if (s->mono)                                        /* one voice a group: a new note takes it over and glides there */
     for (int i = 0; i < FP_VOICES; i++) {
@@ -345,6 +383,7 @@ static void drum_start(vrender *v, int d, float vel)
   v->d_ta = DRUMS[d].tone * vel; v->d_na = (DRUMS[d].nlev + (DRUMS[d].metal ? 1.0f : 0.0f)) * vel;
   v->roll = 0;
 }
+static const float GEN_HOME[GENN] = { 0.0f, 0.5f, 0.8660254f, 1.0f, 0.8660254f, 0.5f, 0.0f, -0.5f, -0.8660254f, -1.0f, -0.8660254f, -0.5f };
 static void op_apply(vrender *v, int idx, const vop *op)
 {
   switch (op->kind) {
@@ -361,6 +400,13 @@ static void op_apply(vrender *v, int idx, const vop *op)
     env_setup(v, s, &PR[o->part]);
     if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.35f + 0.65f * o->vel; v->exc_n = -1; }
     if (s->kind == K_DRUM) drum_start(v, drum_of(o->note), o->vel * o->vel * 0.6f + o->vel * 0.4f);
+    if (s->kind == K_WT) v->wpos = -1.0f;
+    if (s->kind == K_SWARM) for (int j = 0; j < SWN; j++) v->sw[j] = 0.5f + 0.5f * noise(&v->nz);   /* each starts somewhere of its own */
+    if (s->kind == K_GEN) {
+      for (int j = 0; j < GENN; j++) { v->ga[j] = GEN_HOME[j]; v->gd[j] = 1.0f; }
+      v->gi = 1; v->gy0 = GEN_HOME[0]; v->gy1 = GEN_HOME[1]; v->ginv = (float)GENN;
+    }
+    v->dlane = o->lane;
     break; }
   case OP_RETRIG: {
     const onrec *o = &ONR[op->a];
@@ -409,6 +455,12 @@ static void voice_render(vrender *v, int idx, float *out)
   if (v->g_on) { gb = v->gb; gp = v->gp; gs = v->gs; }
   float pt = v->autop ? (gp >= 0 ? gp : 0.72f) : v->press_t;
   float bt = v->bend_t + (v->autop ? gb : 0), st = v->slide_t + (v->autop ? gs : 0);
+  if (v->dlane && p->drift > 0.0f) {                 /* DRIFT: what plays by itself leans in and out, each note its own slow way */
+    float a = (float)((int32_t)dice_drift(v->dlane, drift_t) - 32768) * (1.0f / 32768.0f);
+    float b = (float)((int32_t)dice_drift(v->dlane ^ 0x9E3779B9u, drift_t) - 32768) * (1.0f / 32768.0f);
+    pt += a * p->drift * 0.5f; if (pt < 0.03f) pt = 0.03f; if (pt > 1.0f) pt = 1.0f;
+    st += b * p->drift * 0.7f;
+  }
   if (st > 1) st = 1; if (st < -1) st = -1;
   v->bend += (bt - v->bend) * k; v->press += (pt - v->press) * k; v->slide += (st - v->slide) * k;
   if (f_abs(v->bend - bt) < 1e-5f) v->bend = bt; if (f_abs(v->press - pt) < 1e-5f) v->press = pt; if (f_abs(v->slide - st) < 1e-5f) v->slide = st;
@@ -472,7 +524,7 @@ static void voice_render(vrender *v, int idx, float *out)
   v->dt = dt1;
   /* the filter */
   float tone = (p->tone - 0.5f) * 2.0f;
-  float cn = s->cut + s->ktrk * ((float)v->note - 60.0f) + tone * 30.0f + s->fenv * v->fe * (s->kind == K_FM ? 0 : 1)
+  float cn = s->cut + s->ktrk * ((float)v->note - 60.0f) + tone * 30.0f + s->fenv * v->fe * (s->kind == K_FM || s->kind == K_WT ? 0 : 1)
            + s->pcut * press + s->scut * slide + s->vcut * (v->vel - 0.5f) * 2.0f;
   if (cn > 136) cn = 136; if (cn < 16) cn = 16;
   svfc c; svf_set(&c, f_mtof(cn), 0.6f + s->res * 9.0f);
@@ -525,7 +577,7 @@ static void voice_render(vrender *v, int idx, float *out)
       out[i] = v2 * env * g0;
     }
     v->ph1 = ph1; v->ph2 = ph2; v->ph3 = ph3; v->phs = phs; v->fbz = fbz;
-  } else {                                           /* K_STR: a string that is plucked, and bowed by PRESS */
+  } else if (v->kind == K_STR) {                     /* a string that is plucked, and bowed by PRESS */
     int16_t *dl = STR[idx];
     float damp = f_clamp(1.0f - s->pw + slide * s->smod + tone * 0.3f + (v->vel - 0.5f) * 0.2f, 0.06f, 1.0f);
     float D1 = SR / freq - (1.0f - damp) / damp - 1.0f; if (D1 < 2) D1 = 2; if (D1 > STRN - 8) D1 = STRN - 8;
@@ -559,6 +611,109 @@ static void voice_render(vrender *v, int idx, float *out)
       out[i] = v2 * env * g0;
     }
     v->dw = dw; v->exc_n = exc_n; v->dlp = snap0(dlp); v->exc_lp = snap0(exc_lp); v->dcx = snap0(dcx); v->phs = phs; v->nz = nz;
+  } else if (v->kind == K_WT) {                      /* a wavetable: the finger moves through its eight waves */
+    int tab = (int)s->pw; if (tab < 0) tab = 0; if (tab >= FPW_TABLES) tab = FPW_TABLES - 1;
+    const int8_t (*T)[FPW_MIPS][FPW_LEN] = FPW[tab];
+    float w1 = f_clamp(s->shape + s->fenv * v->fe + mod + tone * 0.2f + (v->vel - 0.5f) * 0.1f, 0.0f, 1.0f) * (float)(FPW_FRAMES - 1);
+    float w0 = v->wpos < 0.0f ? w1 : v->wpos, dw = (w1 - w0) * (1.0f / (float)n);
+    v->wpos = w1;
+    float r2 = f_exp2((s->tune2 + s->det * 0.01f) * (1.0f / 12.0f)), mix2 = s->mix2, sub = s->sub, nl = s->noise * (0.4f + 0.6f * pe);
+    /* the version of each wave whose harmonics stay under half the sample rate at this pitch (a little over is not heard) */
+    float top = SR * 0.6f / freq, top2 = top / r2;
+    int m1 = 0, m2 = 0;
+    while (m1 < FPW_MIPS - 1 && (float)FPW_HARM[m1] > top) m1++;
+    while (m2 < FPW_MIPS - 1 && (float)FPW_HARM[m2] > top2) m2++;
+    float dt = dt0, ph1 = v->ph1, ph2 = v->ph2, phs = v->phs; uint32_t nz = v->nz;
+    for (int i = 0; i < n; i++) {
+      dt += ddt; w0 += dw;
+      int fi = (int)w0; if (fi > FPW_FRAMES - 2) fi = FPW_FRAMES - 2;
+      float fw = w0 - (float)fi;
+      ph1 += dt; if (ph1 >= 1) ph1 -= 1;
+      float x = ph1 * (float)FPW_LEN; int xi = (int)x & (FPW_LEN - 1), xj = (xi + 1) & (FPW_LEN - 1); float xf = x - (float)(int)x;
+      const int8_t *ta = T[fi][m1], *tb = T[fi + 1][m1];
+      float ya = (float)ta[xi] + (float)(ta[xj] - ta[xi]) * xf, yb = (float)tb[xi] + (float)(tb[xj] - tb[xi]) * xf;
+      float o = ya + (yb - ya) * fw;
+      if (mix2 > 0) {
+        ph2 += dt * r2; if (ph2 >= 1) ph2 -= 1;
+        x = ph2 * (float)FPW_LEN; xi = (int)x & (FPW_LEN - 1); xj = (xi + 1) & (FPW_LEN - 1); xf = x - (float)(int)x;
+        ta = T[fi][m2]; tb = T[fi + 1][m2];
+        ya = (float)ta[xi] + (float)(ta[xj] - ta[xi]) * xf; yb = (float)tb[xi] + (float)(tb[xj] - tb[xi]) * xf;
+        o += (ya + (yb - ya) * fw) * mix2;
+      }
+      o *= 1.0f / 127.0f;
+      if (sub > 0) { phs += dt * 0.5f; if (phs >= 1) phs -= 1; o += fsin(phs) * sub; }
+      if (nl > 0) o += noise(&nz) * nl;
+      ENV_STEP();
+      g0 += dg;
+      SVF_STEP(ic1, ic2, c, o * 0.8f, v1, v2);
+      out[i] = v2 * env * g0;
+    }
+    v->ph1 = ph1; v->ph2 = ph2; v->phs = phs; v->nz = nz;
+  } else if (v->kind == K_SWARM) {                   /* five sawtooths that pull on each other */
+    static const float APART[SWN] = { -1.0f, -0.46f, 0.07f, 0.52f, 1.0f };
+    float cents = s->det * (1.0f + slide * s->smod); if (cents < 0) cents = 0; if (cents > 90) cents = 90;
+    float half = cents * 0.00057779f;                /* how far the outermost are from the note, as a share of its pitch */
+    /* the pull is measured against the sound's own spread (about a half of that holds them together), so a finger
+       that slides them apart also slides them out of each other's reach */
+    float pull = f_clamp(s->mix2 + s->pmod * press, 0.0f, 1.6f) * 2.6f * s->det * 0.00057779f;
+    /* where the flock is: the mean of their places on the circle. Each is drawn towards it, the more the further it is */
+    float cs[SWN], sn[SWN], C = 0, S = 0, a0[SWN], da[SWN];
+    for (int j = 0; j < SWN; j++) { cs[j] = fsin(v->sw[j] + 0.25f); sn[j] = fsin(v->sw[j]); C += cs[j]; S += sn[j]; }
+    C *= 1.0f / SWN; S *= 1.0f / SWN;
+    for (int j = 0; j < SWN; j++) {
+      float r = 1.0f + half * APART[j] + pull * (S * cs[j] - C * sn[j]);
+      a0[j] = dt0 * r; da[j] = (dt1 * r - a0[j]) * (1.0f / (float)n);
+    }
+    /* together they are louder than apart: some of that is taken back, the rest is what pressing in sounds like */
+    float ac = f_abs(C), as = f_abs(S), flock = ac > as ? ac + 0.4f * as : as + 0.4f * ac;
+    float lvl = 0.42f / (1.0f + 0.6f * flock), l0 = v->fbz > 0 ? v->fbz : lvl, dl = (lvl - l0) * (1.0f / (float)n);
+    v->fbz = lvl;
+    float sub = s->sub, nl = s->noise * (0.4f + 0.6f * pe), phs = v->phs; uint32_t nz = v->nz;
+    float sw0 = v->sw[0], sw1 = v->sw[1], sw2 = v->sw[2], sw3 = v->sw[3], sw4 = v->sw[4];
+    float i0 = a0[0], i1 = a0[1], i2 = a0[2], i3 = a0[3], i4 = a0[4];
+    for (int i = 0; i < n; i++) {
+      i0 += da[0]; i1 += da[1]; i2 += da[2]; i3 += da[3]; i4 += da[4];
+      sw0 += i0; if (sw0 >= 1) sw0 -= 1; sw1 += i1; if (sw1 >= 1) sw1 -= 1; sw2 += i2; if (sw2 >= 1) sw2 -= 1;
+      sw3 += i3; if (sw3 >= 1) sw3 -= 1; sw4 += i4; if (sw4 >= 1) sw4 -= 1;
+      float o = 2.0f * (sw0 + sw1 + sw2 + sw3 + sw4) - (float)SWN
+              - pblep(sw0, i0) - pblep(sw1, i1) - pblep(sw2, i2) - pblep(sw3, i3) - pblep(sw4, i4);
+      l0 += dl; o *= l0;
+      if (sub > 0) { phs += dt1 * 0.5f; if (phs >= 1) phs -= 1; o += fsin(phs) * sub; }
+      if (nl > 0) o += noise(&nz) * nl;
+      ENV_STEP();
+      g0 += dg;
+      SVF_STEP(ic1, ic2, c, o * 0.5f, v1, v2);
+      out[i] = v2 * env * g0;
+    }
+    v->sw[0] = sw0; v->sw[1] = sw1; v->sw[2] = sw2; v->sw[3] = sw3; v->sw[4] = sw4; v->phs = phs; v->nz = nz;
+  } else {                                           /* K_GEN: a wave of twelve points that wander */
+    float rough = f_clamp(s->shape + s->pmod * press, 0.0f, 0.7f);
+    float wild = f_clamp(s->pw + s->smod * f_abs(slide), 0.0f, 0.85f), lo = 1.0f - wild, hi = 1.0f + wild;
+    float sub = s->sub, dcc = 125.0f * ISR;          /* (what stands still is forgotten: no DC under the filter) */
+    float dt = dt0, gph = v->gph, ginv = v->ginv, y0 = v->gy0, y1 = v->gy1, dcx = v->dcx, phs = v->phs; int gi = v->gi; uint32_t nz = v->nz;
+    for (int i = 0; i < n; i++) {
+      dt += ddt;
+      gph += dt * ginv;
+      if (gph >= 1.0f) {                             /* the next point: it has moved since it last came round */
+        gph -= 1.0f; if (gph >= 1.0f) gph = 0.0f;
+        if (++gi >= GENN) gi = 0;
+        float a = v->ga[gi] + rough * noise(&nz) + (GEN_HOME[gi] - v->ga[gi]) * 0.08f;   /* (and it is drawn back to where it began) */
+        if (a > 1.0f) a = 2.0f - a; if (a < -1.0f) a = -2.0f - a;
+        float d = v->gd[gi] + wild * 0.5f * noise(&nz) + (1.0f - v->gd[gi]) * 0.08f;
+        if (d < lo) d = lo + lo - d; if (d > hi) d = hi + hi - d;
+        if (d < 0.15f) d = 0.15f;
+        v->ga[gi] = a; v->gd[gi] = d;
+        y0 = y1; y1 = a; ginv = (float)GENN / d;
+      }
+      float o = y0 + (y1 - y0) * gph;
+      dcx += (o - dcx) * dcc; o -= dcx;
+      if (sub > 0) { phs += dt * 0.5f; if (phs >= 1) phs -= 1; o += fsin(phs) * sub; }
+      ENV_STEP();
+      g0 += dg;
+      SVF_STEP(ic1, ic2, c, o * 0.5f, v1, v2);
+      out[i] = v2 * env * g0;
+    }
+    v->gph = gph; v->ginv = ginv; v->gy0 = y0; v->gy1 = y1; v->gi = gi; v->dcx = snap0(dcx); v->phs = phs; v->nz = nz;
   }
   v->env = env; v->est = (uint8_t)est; v->f.ic1 = snap0(ic1); v->f.ic2 = snap0(ic2);
   v->fe *= fco; if (v->fe < 1e-6f) v->fe = 0;
@@ -652,8 +807,8 @@ enum { E_ON = 1, E_OFF, E_BEND, E_PRESS, E_SLIDE, E_GBEND, E_GPRESS, E_GSLIDE, E
 #define EV_ID(e)   ((e).w1 >> 16)
 #define EV_VAL(e)  ((e).w1 & 0xFFFFu)
 
-typedef struct { int32_t start, count, cur; uint32_t cs; uint8_t open, take; } lap_t;   /* cs: where the lap's present round began */
-typedef struct { int32_t lap0, nlaps, ev0, nev; } take_t;
+typedef struct { int32_t start, count, cur; uint32_t cs; uint8_t open, take; uint16_t round; } lap_t;   /* cs: where the lap's present round began; round: which one it is */
+typedef struct { int32_t lap0, nlaps, ev0, nev; uint32_t dens0; } take_t;   /* (dens0: the DENSITY it was recorded under) */
 typedef struct {
   int state, L, ntakes, nredo, nlaps, nev, target, Lsave;
   take_t takes[FP_TAKES]; lap_t laps[FP_LAPS];
@@ -668,8 +823,11 @@ typedef struct {
 static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
 static int running, M, lat;
-typedef struct { uint8_t on, part, note, autop; float vel, bend, press, slide; } ltouch;
+typedef struct { uint8_t on, part, note, autop, paint; float vel, bend, press, slide; } ltouch;
 static ltouch LT[FP_TOUCH];
+
+static void field_take(int pi), field_release(int pi), field_printed(int pi), field_clear(int pi);
+static int fields_alive(void);
 
 static inline fp_ev *eva(int pi, int i) { return &EVP[PP[pi].chunk[i >> 6]][i & (FP_EV_CHUNK - 1)]; }
 static int rec_open(const part_t *p) { return p->state == PS_REC || p->state == PS_DUB; }
@@ -692,7 +850,9 @@ static int pool_reclaim(void)                         /* memory is short: what c
 static int ev_room(int pi) { return PP[pi].nchunk * FP_EV_CHUNK - PP[pi].nev + ch_nfree * FP_EV_CHUNK; }
 static int ev_full(int pi) { if (ev_room(pi) > FP_EV_CHUNK) return 0; pool_reclaim(); return ev_room(pi) <= FP_EV_CHUNK; }
 
-static void ev_put(int pi, int kind, int id, int val)
+static void ev_put_at(int pi, int kind, int id, int val, int32_t shift);
+static void ev_put(int pi, int kind, int id, int val) { ev_put_at(pi, kind, id, val, 0); }
+static void ev_put_at(int pi, int kind, int id, int val, int32_t shift)   /* shift: frames later than now (a note that needs no finger) */
 {
   part_t *p = &PP[pi];
   int end = kind == E_OFF || kind == E_GOFF;
@@ -702,7 +862,7 @@ static void ev_put(int pi, int kind, int id, int val)
     p->chunk[p->nchunk++] = ch_free[--ch_nfree];
   }
   lap_t *lp = &p->laps[p->rec_lap];
-  int32_t t = (int32_t)(clk - p->rec_ck);
+  int32_t t = (int32_t)(clk - p->rec_ck) + shift;
   if (t < 0) t = 0; if (t > 0xFFFFFF) t = 0xFFFFFF;
   if (val < 0) val = 0; if (val > 0xFFFF) val = 0xFFFF;
   fp_ev *e = eva(pi, p->nev);
@@ -744,7 +904,7 @@ static void lap_seek(const part_t *p, lap_t *lp, int pi)
     cur = lo;
     if (cur >= lp->count) { cur = 0; n++; }
   }
-  lp->cur = cur; lp->cs = base + (uint32_t)n * (uint32_t)p->L;
+  lp->cur = cur; lp->cs = base + (uint32_t)n * (uint32_t)p->L; lp->round = (uint16_t)n;
 }
 
 static int any_loop(void) { for (int i = 0; i < FP_PARTS; i++) if (PP[i].L) return 1; return 0; }
@@ -758,10 +918,12 @@ static void rec_start(int pi)
   if (!M) origin = clk;
   take_t *tk = &p->takes[p->ntakes];
   tk->lap0 = p->nlaps; tk->nlaps = 1; tk->ev0 = p->nev; tk->nev = 0;
+  tk->dens0 = PR[pi].dens < 4096u ? 4096u : PR[pi].dens;
   lap_t *lp = &p->laps[p->nlaps];
   p->rec_c0 = p->rec_ck = clk; p->rec_base = p->rec_bk = clk - (uint32_t)(M ? lat : 0); p->rec_lap = p->nlaps;
-  lp->start = p->nev; lp->count = 0; lp->cur = 0; lp->open = 1; lp->take = (uint8_t)p->ntakes; lp->cs = p->rec_base + (uint32_t)p->L;
+  lp->start = p->nev; lp->count = 0; lp->cur = 0; lp->open = 1; lp->take = (uint8_t)p->ntakes; lp->cs = p->rec_base + (uint32_t)p->L; lp->round = 0;
   p->nlaps++; p->ntakes++;
+  field_take(pi);
   p->serial = 0; p->target = 0;
   for (int i = 0; i < FP_TOUCH; i++) p->t_rec[i] = 0;
   p->g_last[0] = p->g_last[1] = p->g_last[2] = -99;
@@ -773,6 +935,7 @@ static void rec_release_touches(int pi)                /* a layer ends: what is 
 {
   part_t *p = &PP[pi];
   for (int i = 0; i < FP_TOUCH; i++) if (p->t_rec[i]) { ev_put(pi, E_OFF, p->t_serial[i], 32768); p->t_rec[i] = 0; }
+  field_release(pi);
   if (gon[pi][G_LIVE]) ev_put(pi, E_GOFF, 0xFFFF, 0);
 }
 
@@ -785,14 +948,14 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
   /* events past the end belong to the next time round: laps of their own */
   lap_t *lp = &p->laps[tk->lap0];
   int n0 = lp->start, n1 = p->nev, i = n0, k = 0;
-  lp->count = 0; lp->open = 0; lp->cs = p->rec_base + (uint32_t)L; lp->cur = 0;
+  lp->count = 0; lp->open = 0; lp->cs = p->rec_base + (uint32_t)L; lp->cur = 0; lp->round = 0;
   for (; i < n1; i++) {
     fp_ev *e = eva(pi, i);
     uint32_t t = EV_T(*e); int kk = (int)(t / (uint32_t)L);
     if (kk != k) {
       if (p->nlaps >= FP_LAPS) { p->nev = i; break; }
       k = kk; lp = &p->laps[p->nlaps++]; tk->nlaps++;
-      lp->start = i; lp->count = 0; lp->open = 0; lp->take = (uint8_t)(p->ntakes - 1); lp->cs = p->rec_base + (uint32_t)(k + 1) * (uint32_t)L; lp->cur = 0;
+      lp->start = i; lp->count = 0; lp->open = 0; lp->take = (uint8_t)(p->ntakes - 1); lp->cs = p->rec_base + (uint32_t)(k + 1) * (uint32_t)L; lp->cur = 0; lp->round = 0;
     }
     e->w0 = (e->w0 & 0xFF000000u) | (t - (uint32_t)k * (uint32_t)L);
     lp->count++;
@@ -803,6 +966,7 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
   for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) lap_seek(p, &p->laps[j], pi);
   p->state = PS_PLAY;
   part_trim(pi);
+  field_printed(pi);
   if (fp_prm.after) rec_start(pi);
 }
 
@@ -815,11 +979,16 @@ static void rec_stop(int pi)
     p->laps[p->rec_lap].open = 0; tk->nev = p->nev - tk->ev0;
     p->state = PS_PLAY;
     if (!tk->nev) { p->ntakes--; p->nlaps = tk->lap0; p->nev = tk->ev0; part_trim(pi); }   /* nothing was played: no layer */
+    field_printed(pi);
     return;
   }
   if (p->state != PS_REC || p->target) return;
   int32_t D = (int32_t)(clk - p->rec_c0);
-  if (!M) {
+  if (!M && fields_alive()) {                          /* a field plays: the first loop is 1, 2, 4 or 8 bars of its tempo */
+    int bar = 4 * (int)beat_len, mult = 1; float best = 1e30f;
+    for (int m = 1; m <= 8; m *= 2) { float e = f_abs((float)bar * (float)m - (float)D); if (e < best) { best = e; mult = m; } }
+    if (D >= bar * mult) rec_finalize(pi, bar * mult); else p->target = bar * mult;
+  } else if (!M) {
     int minl = (int)(SR * 0.25f);
     if (D < minl) D = minl; if (D > 0xFFFFF0) D = 0xFFFFF0;
     rec_finalize(pi, (int)D);
@@ -837,6 +1006,7 @@ static void part_clear(int pi)
   voices_off_where(pi, -1, 1);
   p->state = PS_EMPTY; p->L = 0; p->ntakes = 0; p->nredo = 0; p->nlaps = 0; p->nev = 0; p->target = 0;
   part_trim(pi);
+  field_clear(pi);
   for (int i = 0; i < FP_TOUCH; i++) p->t_rec[i] = 0;
   for (int k = 0; k < FP_TAKES; k++) gon[pi][k] = 0;
   if (!any_loop()) { int rec = 0; for (int i = 0; i < FP_PARTS; i++) rec |= PP[i].state == PS_REC; if (!rec) { M = 0; } }
@@ -916,7 +1086,7 @@ static void rec_tick(void)
         p->laps[p->rec_lap].open = 0;
         if (p->nlaps >= FP_LAPS) { p->rec_ck -= (uint32_t)p->L; p->rec_bk -= (uint32_t)p->L; rec_stop(i); continue; }
         lap_t *lp = &p->laps[p->nlaps];
-        lp->start = p->nev; lp->count = 0; lp->cur = 0; lp->open = 1; lp->take = (uint8_t)(p->ntakes - 1);
+        lp->start = p->nev; lp->count = 0; lp->cur = 0; lp->open = 1; lp->take = (uint8_t)(p->ntakes - 1); lp->round = 0;
         lp->cs = p->rec_bk + (uint32_t)p->L;
         p->rec_lap = p->nlaps; p->nlaps++; tk->nlaps++;
       }
@@ -924,12 +1094,35 @@ static void rec_tick(void)
   }
 }
 
-static void loop_emit(int pi, int take, const fp_ev *e, int muted)
+/* The variation a note or a step is in. At DRIFT 0 there is one, 0: the same dice every time round. Above it a share
+   of them (DRIFT's) takes the dice of the round instead, and a round's dice stay for `hold` rounds: a change that is
+   heard again is part of the music. The rest stay as they are at 0, so what wanders stays near what it was. */
+static uint32_t dice_now(const partprm *p, uint32_t lane, uint32_t round, uint32_t i)
+{
+  if (!p->dp) return 0;
+  uint32_t v = 1u + dice_var(round, (uint32_t)p->hold);
+  return dice_hit(lane ^ 0x44524946u, v, i, p->dp) ? v : 0;
+}
+static void loop_emit(int pi, int take, const lap_t *lp, const fp_ev *e, int muted)
 {
   uint32_t own = OWN_LOOP | ((uint32_t)pi << 28) | ((uint32_t)take << 20) | EV_ID(*e);
   int val = (int)EV_VAL(*e);
   switch (EV_KIND(*e)) {
-  case E_ON: if (!muted) voice_on(own, take, pi, val & 0x7F, (float)(val >> 8) * (1.0f / 255.0f), (val >> 7) & 1); break;
+  case E_ON: {
+    const partprm *p = &PR[pi];
+    float vel = (float)(val >> 8) * (1.0f / 255.0f);
+    if (muted) break;
+    /* DENSITY: which notes sound this time round, counted from the DENSITY the layer was recorded under (what was
+       played with the knob there plays back in full with the knob there); DRIFT: how hard */
+    uint32_t d0 = PP[pi].takes[take].dens0, dens = p->dens >= d0 ? 65536u : (p->dens << 16) / d0;
+    if (dens < 65536u || p->dp) {
+      uint32_t lane = dice_lane(p->seed, 0x4C4F4F50u + (uint32_t)take), id = EV_ID(*e), var = dice_now(p, lane, lp->round, id);
+      uint32_t place = (dice_u16(lane, var, id) >> 1) + (uint32_t)(255 - (val >> 8)) * 128u;   /* half dice, half strike: the soft ones go first */
+      if (place >= dens) break;
+      if (var) { vel *= 1.0f + p->drift * 0.6f * ((float)dice_u16(lane ^ 0x56454C30u, var, id) * (1.0f / 32768.0f) - 1.0f); if (vel > 1) vel = 1; }
+    }
+    voice_on(own, take, pi, val & 0x7F, vel, (val >> 7) & 1);
+    break; }
   case E_OFF: voice_off(own, (float)val * (1.0f / 65535.0f)); break;
   case E_BEND: voice_move(own, 0, dec_bend(val)); break;
   case E_PRESS: voice_move(own, 1, (float)val * (1.0f / 65535.0f)); break;
@@ -951,13 +1144,163 @@ static void loops_play(int n)
       lap_t *lp = &p->laps[j];
       if (!lp->count) continue;
       for (int guard = 0; guard < 512; guard++) {
-        if (lp->cur >= lp->count) { if (lp->open) break; lp->cur = 0; lp->cs += (uint32_t)p->L; }
+        if (lp->cur >= lp->count) { if (lp->open) break; lp->cur = 0; lp->cs += (uint32_t)p->L; lp->round++; }
         const fp_ev *e = eva(pi, lp->start + lp->cur);
         if ((int32_t)(lp->cs + EV_T(*e) - (clk + (uint32_t)n)) >= 0) break;
-        loop_emit(pi, lp->take, e, muted);
+        loop_emit(pi, lp->take, lp, e, muted);
         lp->cur++;
       }
     }
+  }
+}
+
+/* ================================================================ the fields ==================================== */
+/* A part's field is the notes that were painted into it, each as heavy as it was pressed. The field plays on by
+   itself, a step at a time: by dice whether the step sounds (DENSITY: the beats come in first), by dice which note,
+   each as likely as it is heavy. Paint fades unless it is told to stay, and the notes get softer as it goes. The dice
+   are worked out from the part's dice number, the phrase's variation and the step, never drawn: the same paint under
+   the same number is the same phrase every time round, and DRIFT is how much of it may change, and how often.
+   A layer that is recorded while the field plays writes its notes down like a finger's, and takes the field's place. */
+#define F_SLOTS 2                                    /* notes of a field that may sound at once */
+typedef struct { uint8_t on, rec, note; uint16_t serial; int32_t left; } fslot;
+typedef struct {
+  int n; uint8_t note[FP_FIELD], held[FP_FIELD]; float w[FP_FIELD];   /* its notes, the lowest first */
+  int32_t k; uint32_t cyc;                           /* the step it is on */
+  int steps; uint8_t printed;                        /* a layer being recorded has its notes */
+  fslot s[F_SLOTS];
+} field_t;
+static field_t FD[FP_PARTS];
+const char *const FP_RATE_NAME[FP_RATES] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
+const char *const FP_STAY_NAME[FP_STAYS] = { "1 BAR", "2 BARS", "4 BARS", "8 BARS", "16 BARS", "ALWAYS" };
+static const uint8_t F_SPB[FP_RATES] = { 1, 2, 3, 4, 6, 8 };       /* steps a beat */
+static const uint8_t F_BARS[FP_STAYS] = { 1, 2, 4, 8, 16, 0 };
+static uint32_t ph_len, ph_pos, ph_cyc; static int ph_beats;      /* the phrase the dice count in, and where the block is in it */
+
+static int fields_alive(void) { for (int i = 0; i < FP_PARTS; i++) if (FD[i].n) return 1; return 0; }
+static void field_cut(field_t *f, int i)
+{
+  for (; i < f->n - 1; i++) { f->note[i] = f->note[i + 1]; f->w[i] = f->w[i + 1]; f->held[i] = f->held[i + 1]; }
+  f->n--;
+}
+static int field_paint(int pi, int note, float w)      /* -> the note's place in the field */
+{
+  field_t *f = &FD[pi];
+  int i = 0;
+  while (i < f->n && f->note[i] != note) i++;
+  if (i >= f->n) {
+    if (f->n >= FP_FIELD) { int l = 0; for (int j = 1; j < f->n; j++) if (f->w[j] < f->w[l]) l = j; field_cut(f, l); }   /* full: the lightest gives way */
+    for (i = f->n; i > 0 && f->note[i - 1] > note; i--) { f->note[i] = f->note[i - 1]; f->w[i] = f->w[i - 1]; f->held[i] = f->held[i - 1]; }
+    f->note[i] = (uint8_t)note; f->w[i] = 0; f->held[i] = 0; f->n++;
+  }
+  if (w > f->w[i]) f->w[i] = w > 1.0f ? 1.0f : w;
+  return i;
+}
+static int32_t field_shift(int pi) { return (int32_t)(PP[pi].rec_ck - PP[pi].rec_bk); }   /* (a layer is laid earlier by what a finger is late: a field's note is not late) */
+static void field_off(int pi, int si)
+{
+  fslot *x = &FD[pi].s[si];
+  if (!x->on) return;
+  x->on = 0;
+  voice_off(OWN_FIELD | ((uint32_t)pi << 8) | (uint32_t)si, 0.5f);
+  if (x->rec) { x->rec = 0; ev_put_at(pi, E_OFF, x->serial, 32768, field_shift(pi)); }
+}
+static void field_quiet(int pi) { for (int i = 0; i < F_SLOTS; i++) field_off(pi, i); FD[pi].k = -1; }
+static void field_take(int pi) { FD[pi].printed = 0; for (int i = 0; i < F_SLOTS; i++) FD[pi].s[i].rec = 0; }   /* a layer begins */
+static void field_release(int pi)                      /* a layer ends: the field's note that still sounds ends in it too */
+{
+  for (int i = 0; i < F_SLOTS; i++) { fslot *x = &FD[pi].s[i]; if (x->rec) { x->rec = 0; ev_put_at(pi, E_OFF, x->serial, 32768, field_shift(pi)); } }
+}
+static void field_clear(int pi) { field_quiet(pi); FD[pi].n = 0; FD[pi].printed = 0; }
+static void field_printed(int pi) { if (FD[pi].printed) field_clear(pi); }   /* the layer has its notes: the loop goes on in the field's place */
+
+/* A step's place in the order the steps come in as DENSITY rises: a bar's first beat is the surest, then the beats,
+   then the halves between them, then the rest; within each, the dice. */
+static uint32_t field_place(const partprm *p, uint32_t lane, uint32_t cyc, int k, int spb)
+{
+  uint32_t place = dice_u16(lane, dice_now(p, lane, cyc, (uint32_t)k), (uint32_t)k);
+  int sub = k % spb, beat = k / spb;
+  return sub ? (sub * 2 == spb ? place - (place >> 2) : place) : (beat & 3) ? place >> 1 : place >> 2;
+}
+static void field_step(int pi, int k, uint32_t cyc, float step_len)
+{
+  field_t *f = &FD[pi]; const partprm *p = &PR[pi]; part_t *pp = &PP[pi];
+  if (!f->n || p->mute) return;
+  uint32_t lane = dice_lane(p->seed, 0x4649454Cu), var = dice_now(p, lane, cyc, (uint32_t)k);
+  int spb = F_SPB[p->rate], sub = k % spb, beat = k / spb;
+  /* does the step sound? DENSITY is the share of the steps that do, to the note: of the two bars the step is in (of
+     the whole phrase, when it is no longer than four), the ones that come first in the order */
+  if (p->dens < 65536u) {
+    int S = f->steps, w = ph_beats <= 16 ? S : 8 * spb, k0 = k - k % w, k1 = k0 + w > S ? S : k0 + w;
+    int want = (int)(((uint32_t)(k1 - k0) * p->dens + 32768u) >> 16), before = 0;
+    uint32_t mine = field_place(p, lane, cyc, k, spb);
+    for (int j = k0; j < k1 && before < want; j++) {
+      if (j == k) continue;
+      uint32_t o = field_place(p, lane, cyc, j, spb);
+      if (o < mine || (o == mine && j < k)) before++;
+    }
+    if (before >= want) return;
+  }
+  /* which note: each as likely as it is heavy */
+  float W = 0;
+  for (int i = 0; i < f->n; i++) W += f->w[i];
+  if (W < 0.01f) return;
+  float r = (float)dice_u16(lane ^ 0x4E4F5445u, var, (uint32_t)k) * (1.0f / 65536.0f) * W;
+  int c = 0;
+  while (c < f->n - 1 && r >= f->w[c]) { r -= f->w[c]; c++; }
+  float acc = sub ? 0.0f : (beat & 3) ? 0.5f : 1.0f;
+  float vel = (0.42f + 0.3f * acc) * (0.45f + 0.55f * f->w[c]) + ((float)dice_u16(lane ^ 0x56454C30u, var, (uint32_t)k) * (1.0f / 65536.0f) - 0.5f) * 0.14f;
+  vel = f_clamp(vel, 0.05f, 1.0f);
+  int tie = dice_hit(lane ^ 0x54494521u, var, (uint32_t)k, 14000u);   /* about one in five is held into the next step: a slide, or two notes at once */
+  int si = 0;
+  if (f->s[0].on) si = !f->s[1].on ? 1 : f->s[0].left <= f->s[1].left ? 0 : 1;
+  field_off(pi, si);
+  fslot *x = &f->s[si];
+  x->on = 1; x->note = f->note[c]; x->left = (int32_t)(step_len * (tie ? 1.92f : 0.8f)); x->rec = 0;
+  voice_on(OWN_FIELD | ((uint32_t)pi << 8) | (uint32_t)si, G_LIVE, pi, x->note, vel, 1);
+  if (rec_open(pp) && pp->serial < 0xFFF0 && !ev_full(pi)) {          /* a layer is being recorded: it writes the note down */
+    int v8 = (int)(vel * 255.0f); if (v8 < 1) v8 = 1; if (v8 > 255) v8 = 255;
+    x->serial = (uint16_t)pp->serial++; x->rec = 1; f->printed = 1;
+    ev_put_at(pi, E_ON, x->serial, x->note | 0x80 | (v8 << 8), field_shift(pi));
+  }
+}
+
+/* one step of the block (FP_SUB frames): notes that have had their time end, and a field whose step has come plays it */
+static void fields_play(void)
+{
+  float at = (float)ph_pos / (float)ph_len;
+  for (int pi = 0; pi < FP_PARTS; pi++) {
+    field_t *f = &FD[pi];
+    for (int i = 0; i < F_SLOTS; i++) if (f->s[i].on && (f->s[i].left -= FP_SUB) <= 0) field_off(pi, i);
+    int S = ph_beats * F_SPB[PR[pi].rate], k = (int)(at * (float)S);
+    if (k >= S) k = S - 1;
+    f->steps = S;
+    if (!f->n) { f->k = k; f->cyc = ph_cyc; continue; }                /* (the first paint waits for the next step) */
+    if (k != f->k || ph_cyc != f->cyc) { f->k = k; f->cyc = ph_cyc; field_step(pi, k, ph_cyc, (float)ph_len / (float)S); }
+  }
+  ph_pos += FP_SUB; if (ph_pos >= ph_len) { ph_pos -= ph_len; ph_cyc++; }
+}
+
+/* once a block: a touch that paints keeps its note in the field, and leaning on it makes it heavier; the rest fades */
+static void fields_tend(int frames, int clock_runs)
+{
+  for (int s = 0; s < FP_TOUCH; s++) {
+    const ltouch *t = &LT[s];
+    if (!t->on || !t->paint) continue;
+    field_t *f = &FD[t->part];
+    int i = field_paint(t->part, t->note, 0.0f);
+    f->w[i] += t->press * 0.6f * (float)frames * ISR; if (f->w[i] > 1.0f) f->w[i] = 1.0f;
+    f->held[i] = 1;
+  }
+  for (int pi = 0; pi < FP_PARTS; pi++) {
+    field_t *f = &FD[pi];
+    int bars = F_BARS[PR[pi].stay];
+    float co = bars && clock_runs ? f_exp2(-4.32f * (float)frames / ((float)bars * 4.0f * beat_len)) : 1.0f;   /* to a twentieth in that many bars */
+    for (int i = f->n - 1; i >= 0; i--) {
+      if (f->held[i]) { f->held[i] = 0; continue; }
+      f->w[i] *= co;
+      if (f->w[i] < 0.05f) field_cut(f, i);
+    }
+    if (!f->n) for (int i = 0; i < F_SLOTS; i++) field_off(pi, i);
   }
 }
 
@@ -1097,16 +1440,18 @@ void fp_engine_init(float sr)
   beat_len = sr * 0.5f; ec_time = beat_len * 0.75f;
   cho_d1 = 0.012f * sr; cho_d2 = 0.016f * sr;
   ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (uint8_t)i;
-  static const int DEF_SOUND[FP_PARTS] = { 17, 4, 0, 8 };
+  static const int DEF_SOUND[FP_PARTS] = { 27, 7, 0, 12 };
   for (int i = 0; i < FP_PARTS; i++) {
     fp_part_prm *p = &fp_prm.part[i];
     p->sound = DEF_SOUND[i]; p->oct = 0; p->mute = 0;
     p->tone = p->attack = p->release = p->space = p->press = p->slide = 0.5f; p->glide = 1.0f;
     p->level = 0.8f; p->pan = i == 2 ? 0.2f : i == 0 ? -0.1f : 0.0f;
+    p->density = 1.0f; p->drift = 0.0f; p->rate = 1; p->stay = 2; p->dice = 1;
+    PR[i].dens = 65536u; PR[i].rate = 1; PR[i].stay = 2; PR[i].hold = 4; FD[i].k = -1;
     PR[i].atk = PR[i].rel = 1; PR[i].press = PR[i].slide = PR[i].glide = 1; PR[i].tone = 0.5f; PR[i].space = 1.0f; PR[i].level = 0.8f; PR[i].sound = DEF_SOUND[i];
     smooth_lvl[i] = p->level; smooth_pan[i] = p->pan;
   }
-  fp_prm.fx_depth = 0.5f; fp_prm.drive = 0.15f; fp_prm.volume = 0.8f; fp_prm.echo = 0.5f; fp_prm.reverb = 0.5f; fp_prm.after = 0; fp_prm.latency = 0;
+  fp_prm.fx_depth = 0.5f; fp_prm.drive = 0.15f; fp_prm.volume = 0.8f; fp_prm.echo = 0.5f; fp_prm.reverb = 0.5f; fp_prm.after = 0; fp_prm.latency = 0; fp_prm.tempo = 120;
   fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
 #ifdef FP_TEST_CLK0                                    /* (tests start the clocks just before they go round) */
   clk = origin = freeclk = hw = FP_TEST_CLK0;
@@ -1121,6 +1466,8 @@ static void command(const fp_cmd *c)
     int s = c->a % FP_TOUCH, pi = c->b & 3; ltouch *t = &LT[s];
     if (t->on) { voice_off((uint32_t)s + 1, 0.5f); if (PP[t->part].t_rec[s]) { ev_put(t->part, E_OFF, PP[t->part].t_serial[s], 32768); PP[t->part].t_rec[s] = 0; } }
     t->on = 1; t->part = (uint8_t)pi; t->note = c->c & 127; t->autop = ((int)c->w & ON_AUTO) != 0; t->vel = c->v; t->bend = 0; t->press = 0; t->slide = 0;
+    t->paint = ((int)c->w & ON_PAINT) != 0;
+    if (t->paint) field_paint(pi, t->note, 0.4f + 0.6f * t->vel);     /* a touch that paints: as heavy as it was struck */
     voice_on((uint32_t)s + 1, G_LIVE, pi, t->note, t->vel, t->autop);
     if (rec_open(&PP[pi])) rec_touch_on(pi, s);
     break; }
@@ -1163,7 +1510,7 @@ static void command(const fp_cmd *c)
     break; }
   case C_UNDO: part_undo(c->a & 3); break;
   case C_REDO: part_redo(c->a & 3); break;
-  case C_CLEAR: part_clear(c->a & 3); break;
+  case C_CLEAR: if (c->b) field_clear(c->a & 3); else part_clear(c->a & 3); break;   /* (b: its field only) */
   case C_PLAY: play_all(); break;
   case C_STOP: stop_all(); break;
   case C_CLEAR_ALL: for (int i = 0; i < FP_PARTS; i++) part_clear(i); running = 0; M = 0; break;
@@ -1173,9 +1520,29 @@ static void command(const fp_cmd *c)
       voice_off((uint32_t)i + 1, 0.8f); LT[i].on = 0;
       if (p->t_rec[i]) { ev_put(LT[i].part, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
     }
-    for (int i = 0; i < FP_PARTS; i++) { group_move(i, G_LIVE, 3, 0); if (c->a) voices_off_where(i, G_LIVE, 0); }
+    for (int i = 0; i < FP_PARTS; i++) { group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); } }
     break;
   default: break;
+  }
+}
+
+/* the beat: the first loop's (as many beats as bring it to 75 a minute or more), or the tempo that was set */
+static int beats_of(int len, float *bpm)
+{
+  int b = 1; float t = 60.0f * SR / (float)len;
+  while (t < 75.0f && b < 64) { b *= 2; t *= 2; }
+  *bpm = t;
+  return b;
+}
+static void tempo_set(void)
+{
+  if (M > 0) {
+    float bpm; int b = beats_of(M, &bpm);
+    beat_len = (float)M / (float)b; fp_st.beats = b; fp_st.bpm = bpm;
+    if ((int32_t)(clk - origin) > (1 << 29)) { uint32_t step = (uint32_t)M * 8u; origin += ((1u << 28) / step) * step; }   /* (the start keeps up with the clock) */
+  } else {
+    int t = fp_prm.tempo; if (!t) t = 120; if (t < 75) t = 75; if (t > 148) t = 148;
+    beat_len = (float)(int)(SR * 60.0f / (float)t + 0.5f); fp_st.beats = 0; fp_st.bpm = (float)t;
   }
 }
 
@@ -1201,9 +1568,15 @@ void fp_block_begin(int frames)
     p->slide = f_clamp(u->slide, 0, 1) * 2.0f;
     p->glide = f_clamp(u->glide, 0, 1);
     p->oct = u->oct < -2 ? -2 : u->oct > 2 ? 2 : u->oct;
+    p->dens = (uint32_t)(f_clamp(u->density, 0, 1) * 65536.0f);
+    p->drift = f_clamp(u->drift, 0, 1); p->dp = (uint32_t)(p->drift * 65536.0f);
+    p->hold = p->drift > 0.66f ? 1 : p->drift > 0.33f ? 2 : 4;
+    p->rate = u->rate < 0 ? 0 : u->rate >= FP_RATES ? FP_RATES - 1 : u->rate;
+    p->stay = u->stay < 0 ? 0 : u->stay >= FP_STAYS ? FP_STAYS - 1 : u->stay;
+    { int d = u->dice < 1 ? 1 : u->dice > FP_DICE ? FP_DICE : u->dice; p->seed = dice_lane(0x46504D31u + (uint32_t)d * 0x9E3779B9u, (uint32_t)i); fp_st.f_dice[i] = d; }
     int mute = u->mute != 0;
     cur_sub = 0;
-    if (mute && !p->mute) voices_off_where(i, -1, 1);
+    if (mute && !p->mute) { voices_off_where(i, -1, 1); field_quiet(i); }
     p->mute = mute;
     p->level = f_clamp(u->level, 0, 1); p->pan = f_clamp(u->pan, -1, 1);
     /* its place in the mix: where it is now and where the block takes it */
@@ -1219,12 +1592,7 @@ void fp_block_begin(int frames)
     if (m->send[1] > 1) m->send[1] = 1; if (m->send[2] > 1) m->send[2] = 1;
   }
   lat = fp_prm.latency; if (lat < 0) lat = 0; if (lat > 8192) lat = 8192;
-  if (M > 0) {
-    int b = 1; float bpm = 60.0f * SR / (float)M;
-    while (bpm < 75.0f && b < 64) { b *= 2; bpm *= 2; }
-    beat_len = (float)M / (float)b; fp_st.beats = b; fp_st.bpm = bpm;
-    if ((int32_t)(clk - origin) > (1 << 29)) { uint32_t step = (uint32_t)M * 8u; origin += ((1u << 28) / step) * step; }   /* (the start keeps up with the clock) */
-  } else { beat_len = SR * 0.5f; fp_st.beats = 0; fp_st.bpm = 120; }
+  tempo_set();
 
   /* what was asked for: the pad's notes from this very interrupt, then the panel's */
   cur_sub = 0;
@@ -1238,15 +1606,32 @@ void fp_block_begin(int frames)
   /* the beat clock the gate and the pump run on */
   { int32_t c = (int32_t)(clk - origin); blk_beat0 = running ? (uint32_t)(c < 0 ? 0 : c) : freeclk; }
 
-  /* the loops: every event of the block, on its step */
+  /* the phrase the dice count in: the first loop – twice, four times, until it has eight beats – or two bars of the
+     tempo. A phrase of another length than the block before had: the fields go on from where that puts them */
+  {
+    float bpm; uint32_t len = M > 0 ? (uint32_t)M : 8u * (uint32_t)(int32_t)beat_len; int b = M > 0 ? beats_of(M, &bpm) : 8;
+    while (b < 8) { b *= 2; len *= 2; }
+    int changed = len != ph_len || b != ph_beats;
+    ph_len = len; ph_beats = b; ph_pos = blk_beat0 % len; ph_cyc = blk_beat0 / len;
+    if (changed) for (int i = 0; i < FP_PARTS; i++) { FD[i].cyc = ph_cyc; FD[i].k = (int32_t)((float)ph_pos / (float)len * (float)(b * F_SPB[PR[i].rate])); }
+    drift_t = ph_cyc * (uint32_t)(b * 128) + (uint32_t)((float)ph_pos * (128.0f / beat_len));
+  }
+  fields_tend(frames, running || !M);
+
+  /* the loops and the fields: every event of the block, on its step */
   if (running) {
     for (int s = 0; s < blk_sub; s++) {
       cur_sub = s;
       loops_play(FP_SUB);
+      fields_play();
       clk += FP_SUB;
       rec_tick();
     }
-  } else freeclk += (uint32_t)frames;
+  } else {
+    if (!M) for (int s = 0; s < blk_sub; s++) { cur_sub = s; fields_play(); }   /* no loop yet: the fields play on the tempo's own clock */
+    else for (int i = 0; i < FP_PARTS; i++) field_quiet(i);                     /* the loops are stopped: so are the fields */
+    freeclk += (uint32_t)frames;
+  }
   cur_sub = 0;
 }
 
@@ -1486,6 +1871,11 @@ void fp_block_end(float *out_l, float *out_r)
     if (p->L) { int32_t r = (int32_t)(clk - origin) % p->L; fp_st.pos[i] = r < 0 ? r + p->L : r; } else fp_st.pos[i] = 0;
     float pk = b0->pk[i] > b1->pk[i] ? b0->pk[i] : b1->pk[i];
     fp_st.peak[i] = pk > fp_st.peak[i] ? pk : fp_st.peak[i] * 0.82f;
+  }
+  for (int i = 0; i < FP_PARTS; i++) {
+    const field_t *f = &FD[i];
+    for (int k = 0; k < f->n; k++) { fp_st.f_note[i][k] = f->note[k]; fp_st.f_w[i][k] = f->w[k]; }
+    fp_st.f_n[i] = f->n; fp_st.f_steps[i] = f->steps; fp_st.f_step[i] = f->n && (running || !M) ? f->k : -1;
   }
   fp_st.master_len = M; fp_st.running = running; fp_st.fx_active = (int32_t)mask; fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
   fp_st.out_peak = opk > fp_st.out_peak ? opk : fp_st.out_peak * 0.85f;

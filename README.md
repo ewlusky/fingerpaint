@@ -19,7 +19,8 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (54 s, played b
 four loops, then the effects).
 
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
-by Bluetooth MIDI or USB. It is a separate build (8 voices, the FM-1's panel and screen); see
+by Bluetooth MIDI or USB. It is a separate build (8 voices, the FM-1's panel and screen), and has things this Vibe
+does not have yet: ten more sounds, and dice that thin a loop, let it wander, or play on the notes you painted; see
 [fm1/README.md](fm1/README.md).
 
 ## Try it

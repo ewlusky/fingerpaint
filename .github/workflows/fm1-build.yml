@@ -1,4 +1,5 @@
 # FINGERPAINT, FM-1 edition (fm1/): tests it and builds its package on GitHub.
+#   check    the sound engine and the player on a bench of their own (fm1/test/check.py): no fm1-base, no toolchain
 #   host     the app in fm1-base's host simulator on the runner: fm1/app/tests/*.txt press the buttons and the keys
 #            and send the pad's MIDI, the log says what was checked, the screenshots are in the log as base64 PNG
 #   package  the real thing: fm1/out/fingerpaint-fm1-<version>.fwsc, identity FM-1_953
@@ -23,6 +24,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: numpy (Ubuntu's own package)
+        run: sudo apt-get install -y -qq python3-numpy
+
+      - name: The engine and the player on the bench
+        run: sh fm1/build.sh check
+
   host:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

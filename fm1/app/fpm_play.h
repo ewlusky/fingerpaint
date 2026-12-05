@@ -17,6 +17,7 @@ enum { FPM_DUO,                       /* the pad and the keys both play */
        FPM_PAINT,                     /* the pad plays; the keys are the loop pedal and the effects */
        FPM_SHAPE,                     /* the keys play; a finger on the pad bends, swells and brightens their notes */
        FPM_SHAPEFX,                   /* the keys play; the pad's squares punch the effects in */
+       FPM_FIELD,                     /* the pad and the keys play and paint: what they play goes into the part's field, which plays on */
        FPM_MODES };
 extern const char *const FPP_MODE_NAME[FPM_MODES];
 
@@ -47,10 +48,11 @@ enum { PE_KEY = 1,                    /* a = key 0..26 (0 = F3), b = velocity 1.
        PE_KPRESS,                     /* a = key, b = how hard it is pressed, 0..127 */
        PE_BTN,                        /* a = PB_*, b = 1 pressed, 0 let go */
        PE_SELECT,                     /* a = the part to select, 0..3 */
-       PE_LINK_LOST };                /* the pad or the keyboard went away: let its notes go */
+       PE_LINK_LOST,                  /* the pad or the keyboard went away: let its notes go */
+       PE_FX_USED };                  /* FX was held for something the main loop does itself (the dice): letting go is no tap */
 enum { PB_FX,                         /* held: the keys work as in PAINT (white = effects, black = loops) */
        PB_PART1, PB_PART2, PB_PART3, PB_PART4,   /* select the part (FX held: mute it) */
-       PB_REC,                        /* the selected part's loop button: record / play / a new layer; held a second = take a layer off (FX held: clear the part) */
+       PB_REC,                        /* the selected part's loop button: record / play / a new layer; held a second = take a layer off (FX held: clear the part's field, or, when it has none, the part) */
        PB_PLAY,                       /* every loop from its top / stop (FX held, twice: clear them all) */
        PB_REDO,                       /* the layer taken off comes back */
        PB_COUNT };
@@ -62,7 +64,7 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_COUNT };
+       SAY_FIELD_CLEARED, SAY_COUNT };
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
   volatile int32_t bend_st;           /* semitones a full bend means now */
