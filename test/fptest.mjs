@@ -104,6 +104,9 @@ const total = Math.ceil(seconds * sr / block);
 const L = new Float32Array(total * block), R = new Float32Array(total * block);
 e.vibe_wasm_event(19, 8, 0, 0, 0);                    // the stage is shown
 let aMax = 0, aSum = 0, dMax = 0, sMax = 0, draws = 0;
+// FP_VIDEO=<file or fifo> [FP_VIDEO_FPS=30]: the stage as raw 960x540 rgb565le frames on the audio's own clock, for ffmpeg
+const vOut = process.env.FP_VIDEO ? fs.openSync(process.env.FP_VIDEO, 'w') : -1, vFps = +(process.env.FP_VIDEO_FPS || 30);
+let vNext = 0;
 let si = 0;
 const marks = [], times = [];
 for (let b = 0; b < total; b++) {
@@ -126,6 +129,9 @@ for (let b = 0; b < total; b++) {
   const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
   L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);
+  if (vOut >= 0) while (vNext / vFps < t + block / sr) {             /* this block holds the frame's moment */
+    const sp = e.vibe_wasm_stage_draw(); fs.writeSync(vOut, new Uint8Array(e.memory.buffer, sp, 960 * 540 * 2)); vNext++;
+  }
   if (b % Math.max(1, Math.round(6 * 128 / block)) === 0 || shots.length || sshots.length) {
     let t1 = performance.now(); const fb = e.vibe_wasm_draw(); let d = performance.now() - t1; if (d > dMax) dMax = d; draws++;
     t1 = performance.now(); const sp = e.vibe_wasm_stage_draw(); d = performance.now() - t1; if (d > sMax) sMax = d;
@@ -138,6 +144,7 @@ for (let i = 0; i < L.length; i++) { if (!Number.isFinite(L[i]) || !Number.isFin
 // loudness a second, so a scenario's parts can be told apart
 const sec = []; for (let s = 0; s < seconds; s++) { let q = 0, n = 0; for (let i = s * sr; i < Math.min(L.length, (s + 1) * sr); i++) { q += L[i] * L[i] + R[i] * R[i]; n += 2; } sec.push(+Math.sqrt(q / Math.max(1, n)).toFixed(3)); }
 wav(`${outDir}/audio.wav`);
+if (vOut >= 0) fs.closeSync(vOut);
 times.sort((a, b) => b[0] - a[0]);
 const slow = times.slice(0, 4).map((x) => `${x[0].toFixed(2)}ms@${x[1].toFixed(2)}s`).join(' '), p999 = times[Math.floor(times.length * 0.001)][0];
 const checks = scen.check ? scen.check({ L, R, sr, S, marks }) : null;

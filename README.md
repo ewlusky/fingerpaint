@@ -24,6 +24,10 @@ gets its vibrato late, then the effects and the dice).
 late, as in a chip-game lead); thirty sounds instead of twenty; every value on exactly one knob. Settings saved by
 1.0 are taken over.
 
+**1.2.1:** with nothing recorded, the display and the stage say that PLAY plays the demo, and the web player's panel
+leads with it; a cheat sheet for the web player (`cheatsheet.html`); a
+[60-second video](https://evanlusky.com/fm1/vibes/fingerpaint/demo.mp4) rendered from the firmware itself.
+
 **What is new in 1.2:** PLAY with nothing recorded plays a 24-second demo built of real loops (play a note and the
 loops are yours to layer on; STOP or CLEAR ends it); a FIELD now listens to the order you play in and plays on in that style; in a
 DAW it follows the tempo, lays loops on the DAW's bars and starts, stops and jumps with it; HOME's help fits on two
