@@ -46,8 +46,8 @@ static void ring(float cx, float cy, float r, float frac, uint32_t col, uint32_t
 }
 static void fit_text(const char *s, int x, int y, int font, uint32_t col, int maxw, int align)
 {
-  char b[40]; int n = 0;
-  for (; s[n] && n < 39; n++) b[n] = s[n];
+  char b[64]; int n = 0;
+  for (; s[n] && n < 63; n++) b[n] = s[n];
   b[n] = 0;
   while (n > 1 && vg_text_width(b, font) > maxw) b[--n] = 0;
   vg_text(b, x, y, font, col, align);
@@ -388,7 +388,7 @@ static const char *const HELP_MAIN[] = {
   "PAD (MPE)", "strike · press · glide · slide · lift", "KEYS", "DUO, SHAPE, FIELD: notes · PAINT: loop + punch",
   "F1 MODE", "DUO · PAINT · SHAPE · SHAPE FX · FIELD", "REC", "rec / play / new layer (hold 1 s: undo)",
   "SHIFT + F1-F4", "the four parts' loop buttons", "SHIFT + REC", "mute the part",
-  "PLAY · STOP", "all loops from the top · stop", "SHIFT + STOP twice", "clear every loop and field",
+  "PLAY · STOP", "loops from the top (none yet: a demo) · stop", "SHIFT + STOP twice", "clear every loop and field",
   "PADS 1-16", "punch-in effects (double tap: latch)", "F5 · DATA PUSH", "punch the picked effect · latch it",
   "SHIFT + F5 / ENTER", "every latched effect off", "DATA · A · B", "the effect · the part · its sound",
   "ENCODERS 1-4", "the four values (SHIFT: the second row)", "F2 F3 F4 F6", "undo · redo · mute · clear (twice)",
@@ -401,6 +401,32 @@ static const char *const HELP_PAGE[] = {
   "PAD · KEYS", "play (F1: who plays what)", "PADS 1-16", "punch-in effects",
   "REC", "rec / play / new layer (hold: undo)", "F1-F6", "as written above them",
   "RETURN", "back to PLAY", "TAP", "a tab opens it · a tile picks it" };
+
+/* HOME: the controls, one to a row, full width (the SDK's vg_controls puts 22 rows in two columns and cuts what does not
+   fit); more than eleven rows go on two pages, ◀ ▶ (or DATA) between them. */
+int help_pg;
+static void help_draw(const char *title, const char *const *rows, int n)
+{
+  const int per = 11, pages = (n + per - 1) / per;
+  if (help_pg >= pages) help_pg = pages - 1; if (help_pg < 0) help_pg = 0;
+  vg_clear(0x0B1220);
+  int tw = vg_text("CONTROLS", 10, 8, VG_MED, ORANGE, VG_LEFT);
+  vg_text(title, 22 + tw, 10, VG_SMALL, TEXT, VG_LEFT);
+  char b[48], t[8]; b[0] = 0;
+  if (pages > 1) { cat(b, vg_itoa(help_pg + 1, t), 48); cat(b, "/", 48); cat(b, vg_itoa(pages, t), 48); cat(b, " \xC2\xB7 DATA OR TAP: MORE \xC2\xB7 ", 48); }
+  cat(b, "HOME: BACK", 48);
+  vg_text(b, 470, 10, VG_SMALL, pages > 1 ? YELLOW : DIM, VG_RIGHT);
+  vg_rect(0, 31, 480, 1, ORANGE);
+  int nw = 0;
+  for (int i = 0; i < n; i++) { int k = vg_text_width(rows[2 * i], VG_SMALL); if (k > nw) nw = k; }
+  nw += 14;
+  for (int i = help_pg * per, r = 0; i < n && r < per; i++, r++) {
+    int y = 40 + r * 25;
+    vg_round(10, y, 460, 22, 3, 0x18223A);
+    vg_text(rows[2 * i], 17, y + 4, VG_SMALL, 0x8A93A6, VG_LEFT);
+    fit_text(rows[2 * i + 1], 17 + nw, y + 4, VG_BOLD, TEXT, 460 - nw - 14, VG_LEFT);
+  }
+}
 
 void view_draw(uint16_t *fb)
 {
@@ -419,8 +445,8 @@ void view_draw(uint16_t *fb)
   vg_begin(fb);
 
   if (help) {
-    if (page == PG_PLAY || page == PG_LOOP || page == PG_FX) vg_controls("FINGERPAINT", HELP_MAIN, sizeof HELP_MAIN / sizeof HELP_MAIN[0] / 2);
-    else vg_controls(PAGE_NAME[page], HELP_PAGE, sizeof HELP_PAGE / sizeof HELP_PAGE[0] / 2);
+    if (page == PG_PLAY || page == PG_LOOP || page == PG_FX) help_draw("FINGERPAINT", HELP_MAIN, sizeof HELP_MAIN / sizeof HELP_MAIN[0] / 2);
+    else help_draw(PAGE_NAME[page], HELP_PAGE, sizeof HELP_PAGE / sizeof HELP_PAGE[0] / 2);
     return;
   }
 

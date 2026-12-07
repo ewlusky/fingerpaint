@@ -36,6 +36,10 @@ static void cmds_in(void)                            /* into the engine's own qu
   cqr = r;
 }
 
+/* ================================================================ the demo (PLAY with nothing recorded) ========== */
+#include "fp_demo.h"
+#define FP_DEMO_BLOCK 64                             /* frames a block while the demo plays: its touches land within 1.5 ms */
+
 /* ================================================================ the knobs: the host's parameters -> fp_prm ===== */
 extern vibe_param PARAMS[P_COUNT];
 static inline float pv(int i)                        /* (never a NaN or an infinity: -ffast-math, so by the bits) */
@@ -73,7 +77,9 @@ static void render(int want, int pend)
   int n = (want + FP_SUB - 1) / FP_SUB * FP_SUB;
   if (n > FP_BLOCK) n = FP_BLOCK;
   if (n < FP_SUB) n = FP_SUB;
+  if ((dm_run || dm_want) && n > FP_DEMO_BLOCK) n = FP_DEMO_BLOCK;
   params_in(pend);
+  demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
   cmds_in();
   fp_block_begin(n);
   vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */

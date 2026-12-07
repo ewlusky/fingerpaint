@@ -30,7 +30,7 @@ enum { FS_PADS, FS_SOFT, FS_STAGE, FS_KEYS, FS_SURF, FS_PTR, FS_COUNT };   /* wh
 enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT };                  /* the last touch, for the TOUCH page */
 
 extern vibe_param PARAMS[P_COUNT];
-extern int page, help, shift, sel, mode_now;
+extern int page, help, shift, sel, mode_now, help_pg;
 extern char toast[48]; extern int toast_t;
 extern uint32_t fx_latch;
 extern float tm[5];

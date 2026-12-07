@@ -40,6 +40,13 @@ In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track 
 
 ## The first minute
 
+**No pad, or just curious? Press PLAY first** (the transport's ▶, or the space bar in the web player). With nothing
+recorded yet, FINGERPAINT plays itself in, a part at a time, in about 24 seconds: a drum loop, a bass whose notes swell
+with pressure, five notes painted into a FIELD that plays on and drifts, a SYNC HERO lead that glides in and gets its
+vibrato late. Everything it plays is kept as real loops, so when it says YOUR TURN (or as soon as you play a note,
+press REC, STOP or CLEAR) they are yours: hold the VIBE's pads 1 to 16 to punch effects in, add layers, mute, clear
+with SHIFT + STOP twice. The demo sets the four parts' sounds and a few FIELD and MOTION values it needs.
+
 1. **Touch the pad.** Part 1 plays GLASS KEYS. Press harder, glide sideways, slide up and down. The **TOUCH** page
    (third key right of ENTER) shows the five things the pad tells: strike, press, glide, slide, lift.
 2. **REC**, play a phrase, **REC** again. That is the first loop. It sets the length and the tempo (top right).

@@ -48,4 +48,9 @@ enum { MODE_DUO, MODE_PAINT, MODE_SHAPE, MODE_SHAPEFX, MODE_FIELD, MODE_COUNT };
 void fpv_send(int cmd, int a, int b, int c, float v, float w);   /* control flow only: a command for the engine */
 void fpv_audio(float *l, float *r, int frames);                  /* audio flow: any block size, any rate */
 
+/* ---- the demo (fp_demo.h): PLAY with nothing recorded ---------------------------------------------------------- */
+#define FP_DEMO_SLOT (FP_TOUCH - 6)                              /* its touches' slots: the control flow keeps them free */
+void fpv_demo(int on);                                           /* control flow: 1 = play it, 0 = stop it (or done) */
+int fpv_demo_phase(void);                                        /* -1 idle, 0..3 the part it plays in, 4 done */
+
 #endif
