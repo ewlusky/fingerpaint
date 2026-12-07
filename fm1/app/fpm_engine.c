@@ -855,6 +855,8 @@ typedef struct {
 } part_t;
 static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
+static int org_host;                                 /* the first loop was laid while a host played: where its top is in the song */
+static int64_t org_song;
 static int running, M, lat;
 typedef struct { uint8_t on, part, note, autop, paint; float vel, bend, press, slide; } ltouch;
 static ltouch LT[FP_TOUCH];
@@ -948,12 +950,15 @@ static void rec_start(int pi)
   if (p->nredo) { p->nredo = 0; part_trim(pi); }
   if (p->ntakes >= FP_TAKES || p->nlaps >= FP_LAPS || ev_full(pi)) return;
   if (!running) running = 1;
-  if (!M) origin = clk;
+  uint32_t back = 0;                                 /* a host plays: a first loop begins on the bar REC came in */
+  if (!M && fp_prm.host_on && fp_prm.host_pre > 0 && fp_prm.host_pre < (int32_t)(16 * beat_len)) back = (uint32_t)fp_prm.host_pre;
+  if (!M) { org_host = fp_prm.host_on; org_song = fp_prm.host_pos - (int64_t)back; }
+  if (!M) origin = clk - back;
   take_t *tk = &p->takes[p->ntakes];
   tk->lap0 = p->nlaps; tk->nlaps = 1; tk->ev0 = p->nev; tk->nev = 0;
   tk->dens0 = PR[pi].dens < 4096u ? 4096u : PR[pi].dens;
   lap_t *lp = &p->laps[p->nlaps];
-  p->rec_c0 = p->rec_ck = clk; p->rec_base = p->rec_bk = clk - (uint32_t)(M ? lat : 0); p->rec_lap = p->nlaps;
+  p->rec_c0 = p->rec_ck = clk - back; p->rec_base = p->rec_bk = clk - back - (uint32_t)(M ? lat : 0); p->rec_lap = p->nlaps;
   lp->start = p->nev; lp->count = 0; lp->cur = 0; lp->open = 1; lp->take = (uint8_t)p->ntakes; lp->cs = p->rec_base + (uint32_t)p->L; lp->round = 0;
   p->nlaps++; p->ntakes++;
   field_take(pi);
@@ -1026,10 +1031,11 @@ static void rec_stop(int pi)
   }
   if (p->state != PS_REC || p->target) return;
   int32_t D = (int32_t)(clk - p->rec_c0);
-  if (!M && fields_alive()) {                          /* a field plays: the first loop is 1, 2, 4 or 8 bars of its tempo */
-    int bar = 4 * (int)beat_len, mult = 1; float best = 1e30f;
-    for (int m = 1; m <= 8; m *= 2) { float e = f_abs((float)bar * (float)m - (float)D); if (e < best) { best = e; mult = m; } }
-    if (D >= bar * mult) rec_finalize(pi, bar * mult); else p->target = bar * mult;
+  if (!M && (fields_alive() || fp_prm.host_on)) {     /* a field plays, or a host: the first loop is 1, 2, 4 or 8 bars of its tempo */
+    float bar = 4.0f * beat_len; int mult = 1; float best = 1e30f;   /* (a host's beat is no whole number of frames) */
+    for (int m = 1; m <= 8; m *= 2) { float e = f_abs(bar * (float)m - (float)D); if (e < best) { best = e; mult = m; } }
+    int L = (int)(bar * (float)mult + 0.5f);
+    if (D >= L) rec_finalize(pi, L); else p->target = L;
   } else if (!M) {
     int minl = (int)(SR * 0.25f);
     if (D < minl) D = minl; if (D > 0xFFFFF0) D = 0xFFFFF0;
@@ -1095,7 +1101,16 @@ static void stop_all(void)
   voices_off_where(-1, -1, 1);
   for (int i = 0; i < FP_PARTS; i++) for (int k = 0; k < FP_TAKES; k++) gon[i][k] = 0;
 }
-static void play_all(void)                           /* every loop from its top */
+static void play_from(uint32_t off);
+static void play_all(void) { play_from(0); }          /* every loop from its top */
+static void play_host(void)                          /* the host starts (or jumps): every loop where the song is */
+{
+  int Lmax = 0; for (int i = 0; i < FP_PARTS; i++) if (PP[i].L > Lmax) Lmax = PP[i].L;
+  if (!org_host || !Lmax) { play_from(0); return; }
+  int64_t d = (fp_prm.host_pos - org_song) % (int64_t)Lmax; if (d < 0) d += Lmax;
+  play_from((uint32_t)d);
+}
+static void play_from(uint32_t off)
 {
   int Lmax = 0;
   for (int i = 0; i < FP_PARTS; i++) { if (PP[i].state == PS_REC && !PP[i].target) rec_stop(i); if (PP[i].L > Lmax) Lmax = PP[i].L; }
@@ -1103,7 +1118,7 @@ static void play_all(void)                           /* every loop from its top 
   if (!Lmax) return;
   voices_off_where(-1, -1, 1);
   int32_t rel = (int32_t)(clk - origin), n = (rel > 0 ? rel / Lmax : 0) + 1;
-  clk = origin + (uint32_t)n * (uint32_t)Lmax;
+  clk = origin + (uint32_t)n * (uint32_t)Lmax + off;
   for (int i = 0; i < FP_PARTS; i++) {
     part_t *p = &PP[i];
     if (rec_open(p)) continue;
@@ -1627,7 +1642,7 @@ static void command(const fp_cmd *c)
   case C_UNDO: part_undo(c->a & 3); break;
   case C_REDO: part_redo(c->a & 3); break;
   case C_CLEAR: if (c->b) field_clear(c->a & 3); else part_clear(c->a & 3); break;   /* (b: its field only) */
-  case C_PLAY: play_all(); break;
+  case C_PLAY: if (c->b == 1) play_host(); else play_all(); break;   /* (b 1: the host's start, from the audio flow) */
   case C_STOP: stop_all(); break;
   case C_CLEAR_ALL: for (int i = 0; i < FP_PARTS; i++) part_clear(i); running = 0; M = 0; break;
   case C_PANIC:
@@ -1662,8 +1677,13 @@ static void tempo_set(void)
     beat_len = (float)M / (float)b; fp_st.beats = b; fp_st.bpm = bpm;
     if ((int32_t)(clk - origin) > (1 << 29)) { uint32_t step = (uint32_t)M * 8u; origin += ((1u << 28) / step) * step; }   /* (the start keeps up with the clock) */
   } else {
+    if (fp_prm.host_bpm > 0) {                         /* a host's tempo, as it is (folded into 60..200) */
+      float t = fp_prm.host_bpm; while (t > 200.0f) t *= 0.5f; while (t < 60.0f) t *= 2.0f;
+      beat_len = SR * 60.0f / t; fp_st.beats = 0; fp_st.bpm = t;
+    } else {
     int t = fp_prm.tempo; if (!t) t = 120; if (t < 75) t = 75; if (t > 148) t = 148;
     beat_len = (float)(int)(SR * 60.0f / (float)t + 0.5f); fp_st.beats = 0; fp_st.bpm = (float)t;
+    }
   }
 }
 

@@ -110,6 +110,11 @@ for (let b = 0; b < total; b++) {
   const t = b * block / sr;
   let shots = [], sshots = [];
   { const vt = new Uint32Array(e.memory.buffer, e.vibe_wasm_time(), 8); vt[2] = lat; }
+  if (scen.host && e.vibe_wasm_transport) {           // a host that leads (a DAW): scen.host(t) -> { playing, bpm, beat, bar_start } or null
+    const h = scen.host(t), dv = new DataView(e.memory.buffer), a = e.vibe_wasm_transport();
+    dv.setInt32(a, h ? 1 : 0, true); dv.setInt32(a + 4, h && h.playing ? 1 : 0, true); dv.setFloat32(a + 8, h ? h.bpm : 0, true);
+    dv.setInt32(a + 12, 4, true); dv.setInt32(a + 16, 4, true); dv.setFloat64(a + 24, h ? h.beat : 0, true); dv.setFloat64(a + 32, h ? h.bar_start : 0, true);
+  }
   while (si < steps.length && steps[si].t <= t) {
     const s = steps[si++];
     if (s.ev) e.vibe_wasm_event(s.ev[0], s.ev[1], s.ev[2], s.ev[0] === 3 ? 0 : s.ev[3], s.ev[4]);

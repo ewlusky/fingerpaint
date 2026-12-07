@@ -67,6 +67,35 @@ static void params_in(int pend)
   fp_prm.latency = lat + pend;                       /* (what the FIFO still holds is heard before this block too) */
 }
 
+/* ================================================================ the host leads (a DAW; a MIDI clock) ========== */
+/* Where the host gives its place (vibe_transport()->has), its tempo is the tempo before a loop, a first loop begins on
+   the bar REC came in and is whole bars long, and its start, stop and jumps start, stop and move the loops: they land
+   where the song is. Without it, VIBE_EV_TRANSPORT's play and stop do as before (main.c). */
+static int h_play;
+static double h_next;
+static int fin_d(double v) { union { double d; uint64_t u; } b; b.d = v; return ((b.u >> 52) & 2047u) != 2047u; }   /* (-ffast-math: by the bits) */                                /* where the host should be at the next block, in quarter notes */
+static void host_in(int n)
+{
+  const vibe_transport_info *ti = vibe_transport();
+  if (!ti || !ti->has || !fin_d(ti->bpm) || !(ti->bpm > 1.0f) || !(ti->bpm < 1000.0f)) {
+    fp_prm.host_on = 0; fp_prm.host_bpm = 0; fp_prm.host_pre = 0; fp_prm.host_pos = 0;
+    if (h_play && ti && ti->has) fp_send_audio(C_STOP, 0, 0, 0, 0, 0);
+    h_play = 0; return;
+  }
+  double fpb = (double)SR * 60.0 / (double)ti->bpm, beat = ti->beat, pre = beat - ti->bar_start;
+  if (!fin_d(beat) || beat < -1e9 || beat > 1e9) beat = 0;   /* (never a NaN into the clock) */
+  if (!fin_d(pre) || pre < 0 || pre > 64) pre = 0;
+  fp_prm.host_bpm = ti->bpm;
+  fp_prm.host_on = ti->playing != 0;
+  fp_prm.host_pre = ti->playing ? (int32_t)(pre * fpb + 0.5) : 0;
+  fp_prm.host_pos = (int64_t)(beat * fpb + (beat >= 0 ? 0.5 : -0.5));
+  int jump = h_play && ti->playing && (beat - h_next > 0.05 || h_next - beat > 0.05);   /* the host loops or is moved */
+  if (ti->playing && (!h_play || jump)) fp_send_audio(C_PLAY, 0, 1, 0, 0, 0);
+  else if (!ti->playing && h_play) fp_send_audio(C_STOP, 0, 0, 0, 0, 0);
+  h_play = ti->playing != 0;
+  h_next = beat + (double)n / fpb;
+}
+
 /* ================================================================ the block ===================================== */
 void vibe_on_job(int k, int frames) { (void)frames; if (k == 0) fp_block_voices(FP_VSPLIT, FP_VOICES, 1); }
 
@@ -79,6 +108,7 @@ static void render(int want, int pend)
   if (n < FP_SUB) n = FP_SUB;
   if ((dm_run || dm_want) && n > FP_DEMO_BLOCK) n = FP_DEMO_BLOCK;
   params_in(pend);
+  host_in(n);
   demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
   cmds_in();
   fp_block_begin(n);

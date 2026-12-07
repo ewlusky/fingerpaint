@@ -36,7 +36,11 @@ play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twen
    (channels 2 to 16) are filtered away.
 4. **Stage** in the top bar opens the big view. Touch the pad.
 
-In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track an MPE input.
+In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track an MPE input. FINGERPAINT follows the DAW
+(4/4): before there is a loop its tempo is the DAW's, a first loop begins on the bar you press REC in and is 1, 2, 4
+or 8 whole bars long, and starting, stopping, looping or moving the DAW takes the loops along, so they land where the
+song is. (Measured in VIBE FM VST 0.9.1 at 97 BPM: every hit within 1 ms of the DAW's beat, pass after pass.) The demo
+on PLAY waits until the DAW is stopped.
 
 ## The first minute
 
