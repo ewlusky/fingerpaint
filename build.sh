@@ -13,7 +13,7 @@ D="$SDK/fingerpaint"
 if [ "$D" != "$HERE" ]; then
   rm -rf "$D"; mkdir -p "$D/fm1/app" "$D/test"
   cp "$HERE"/*.c "$HERE"/*.h "$HERE/firmware.json" "$HERE/icon.png" "$D/"
-  cp "$HERE"/fm1/app/fpm_engine.c "$HERE"/fm1/app/fpm_engine.h "$HERE"/fm1/app/fpm_dice.h "$HERE"/fm1/app/fpm_wt.h "$D/fm1/app/"
+  cp "$HERE"/fm1/app/fpm_engine.c "$HERE"/fm1/app/fpm_engine.h "$HERE"/fm1/app/db_*.h "$HERE"/fm1/app/fpm_wt.h "$D/fm1/app/"
   cp "$HERE"/test/*.mjs "$D/test/"
 fi
 (cd "$SDK" && sh tools/build.sh fingerpaint)

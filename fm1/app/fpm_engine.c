@@ -13,7 +13,8 @@
  *
  * Between the steps nothing runs beside them, so no value here needs a lock. */
 #include "fpm_engine.h"
-#include "fpm_dice.h"
+#include "db_dice.h"
+#include "db_ear.h"
 #include "fpm_wt.h"
 
 void *memset(void *, int, size_t);
@@ -1205,14 +1206,24 @@ static void loops_play(int n)
    each as likely as it is heavy. Paint fades unless it is told to stay, and the notes get softer as it goes. The dice
    are worked out from the part's dice number, the phrase's variation and the step, never drawn: the same paint under
    the same number is the same phrase every time round, and DRIFT is how much of it may change, and how often.
-   A layer that is recorded while the field plays writes its notes down like a finger's, and takes the field's place. */
+   A layer that is recorded while the field plays writes its notes down like a finger's, and takes the field's place.
+   The field listens, too (dicebox's ear, db_ear.h): the notes as they were painted one after another are a little
+   take of the player's, and the more of a line was played into it, the more often the field picks its next note the
+   way the player went on from the notes it has just played, rather than by weight alone. A chord struck all at once
+   has no order, and is picked from by weight as before. */
 #define F_SLOTS 2                                    /* notes of a field that may sound at once */
+#define F_SEQ 32                                     /* the painted notes in the order they came, the newest last */
+#define F_TOGETHER 1764                              /* frames: notes struck closer than 40 ms are a chord, not a line */
 typedef struct { uint8_t on, rec, note; uint16_t serial; int32_t left; } fslot;
 typedef struct {
   int n; uint8_t note[FP_FIELD], held[FP_FIELD]; float w[FP_FIELD];   /* its notes, the lowest first */
   int32_t k; uint32_t cyc;                           /* the step it is on */
   int steps; uint8_t printed;                        /* a layer being recorded has its notes */
   fslot s[F_SLOTS];
+  uint8_t seq[F_SEQ], sp[F_SEQ], sq[F_SEQ], sn;      /* the painted notes in order; where each fell (0 off the beat, 1 a beat,
+                                                        2 a bar's first); 1 when it came after the one before, not with it */
+  uint32_t st, ecyc;                                 /* when the last was painted; the phrase the ear's line is in */
+  ear_hist eh;                                       /* what the field has just played */
 } field_t;
 static field_t FD[FP_PARTS];
 const char *const FP_RATE_NAME[FP_RATES] = { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
@@ -1255,7 +1266,44 @@ static void field_release(int pi)                      /* a layer ends: the fiel
 {
   for (int i = 0; i < F_SLOTS; i++) { fslot *x = &FD[pi].s[i]; if (x->rec) { x->rec = 0; ev_put_at(pi, E_OFF, x->serial, 32768, field_shift(pi)); } }
 }
-static void field_clear(int pi) { field_quiet(pi); FD[pi].n = 0; FD[pi].printed = 0; }
+static void field_clear(int pi) { field_quiet(pi); FD[pi].n = 0; FD[pi].printed = 0; FD[pi].sn = 0; }
+
+/* a touch that paints has begun: its note joins the line of notes as painted, with where it fell in the step */
+static void field_heard(int pi, int note)
+{
+  field_t *f = &FD[pi];
+  if (f->sn >= F_SEQ) {                              /* full: the oldest goes */
+    for (int j = 1; j < F_SEQ; j++) { f->seq[j - 1] = f->seq[j]; f->sp[j - 1] = f->sp[j]; f->sq[j - 1] = f->sq[j]; }
+    f->sn = F_SEQ - 1;
+  }
+  int cls = 0, S = f->steps, spb = F_SPB[PR[pi].rate];
+  if (S > 0 && ph_len) {
+    int k = (int)((float)ph_pos / (float)ph_len * (float)S + 0.5f) % S;
+    cls = k % spb ? 0 : (k / spb) & 3 ? 1 : 2;
+  }
+  f->seq[f->sn] = (uint8_t)note; f->sp[f->sn] = (uint8_t)cls;
+  f->sq[f->sn] = f->sn && freeclk - f->st >= F_TOGETHER;
+  f->sn++; f->st = freeclk;
+}
+/* how much of a line the field has heard: the steps from one note to another that were played one after the other */
+static uint32_t field_lineness(const field_t *f)
+{
+  int n = 0;
+  for (int j = 1; j < f->sn; j++) n += f->sq[j] && f->seq[j] != f->seq[j - 1];
+  return n >= 6 ? 65536u : (uint32_t)n * 10923u;  /* six steps or more: always listened to */
+}
+typedef struct { const field_t *f; int cls; } field_fitq;
+/* how well a painted note fits the step: not at all once it has faded from the field; the heavier the better; twice
+   as well where it was painted on the same kind of step */
+static uint32_t field_fit(void *x, int j)
+{
+  const field_fitq *q = (const field_fitq *)x; const field_t *f = q->f;
+  int i = 0;
+  while (i < f->n && f->note[i] != f->seq[j]) i++;
+  if (i >= f->n) return 0;
+  uint32_t w = 8u + (uint32_t)(f->w[i] * 56.0f);
+  return f->sp[j] == q->cls ? w * 2u : w;
+}
 static void field_printed(int pi) { if (FD[pi].printed) field_clear(pi); }   /* the layer has its notes: the loop goes on in the field's place */
 
 /* A step's place in the order the steps come in as DENSITY rises: a bar's first beat is the surest, then the beats,
@@ -1270,6 +1318,10 @@ static void field_step(int pi, int k, uint32_t cyc, float step_len)
 {
   field_t *f = &FD[pi]; const partprm *p = &PR[pi]; part_t *pp = &PP[pi];
   if (!f->n || p->mute) return;
+  if (f->ecyc != cyc) {                              /* a phrase begins: the line starts from what the player played last */
+    ear_corpus ec = { f->seq, 1, f->sn, 1 };
+    ear_prime(&f->eh, &ec, 0); f->ecyc = cyc;
+  }
   uint32_t lane = dice_lane(p->seed, 0x4649454Cu), var = dice_now(p, lane, cyc, (uint32_t)k);
   int spb = F_SPB[p->rate], sub = k % spb, beat = k / spb;
   /* does the step sound? DENSITY is the share of the steps that do, to the note: of the two bars the step is in (of
@@ -1285,13 +1337,24 @@ static void field_step(int pi, int k, uint32_t cyc, float step_len)
     }
     if (before >= want) return;
   }
-  /* which note: each as likely as it is heavy */
+  /* which note: the way the player went on from what the field has just played, or each as likely as it is heavy */
   float W = 0;
   for (int i = 0; i < f->n; i++) W += f->w[i];
   if (W < 0.01f) return;
-  float r = (float)dice_u16(lane ^ 0x4E4F5445u, var, (uint32_t)k) * (1.0f / 65536.0f) * W;
-  int c = 0;
-  while (c < f->n - 1 && r >= f->w[c]) { r -= f->w[c]; c++; }
+  int c = -1;
+  ear_corpus ec = { f->seq, 1, f->sn, 1 };
+  if (f->sn >= 2 && dice_hit(lane ^ 0x4541522Bu, var, (uint32_t)k, field_lineness(f))) {
+    field_fitq fq = { f, sub ? 0 : (beat & 3) ? 1 : 2 };
+    ear_ask q = { lane ^ 0x45415230u, var, (uint32_t)k, var ? 45000u : 22000u, -1, field_fit, &fq };
+    int j = ear_pick(&ec, &f->eh, &q);
+    if (j >= 0) for (c = 0; c < f->n - 1 && f->note[c] != f->seq[j]; c++) {}
+  }
+  if (c < 0) {
+    float r = (float)dice_u16(lane ^ 0x4E4F5445u, var, (uint32_t)k) * (1.0f / 65536.0f) * W;
+    c = 0;
+    while (c < f->n - 1 && r >= f->w[c]) { r -= f->w[c]; c++; }
+  }
+  ear_hear(&f->eh, f->note[c]);
   float acc = sub ? 0.0f : (beat & 3) ? 0.5f : 1.0f;
   float vel = (0.42f + 0.3f * acc) * (0.45f + 0.55f * f->w[c]) + ((float)dice_u16(lane ^ 0x56454C30u, var, (uint32_t)k) * (1.0f / 65536.0f) - 0.5f) * 0.14f;
   vel = f_clamp(vel, 0.05f, 1.0f);
@@ -1520,7 +1583,7 @@ static void command(const fp_cmd *c)
     if (t->on) { voice_off((uint32_t)s + 1, 0.5f); if (PP[t->part].t_rec[s]) { ev_put(t->part, E_OFF, PP[t->part].t_serial[s], 32768); PP[t->part].t_rec[s] = 0; } }
     t->on = 1; t->part = (uint8_t)pi; t->note = c->c & 127; t->autop = ((int)c->w & ON_AUTO) != 0; t->vel = c->v; t->bend = 0; t->press = 0; t->slide = 0;
     t->paint = ((int)c->w & ON_PAINT) != 0;
-    if (t->paint) field_paint(pi, t->note, 0.4f + 0.6f * t->vel);     /* a touch that paints: as heavy as it was struck */
+    if (t->paint) { field_paint(pi, t->note, 0.4f + 0.6f * t->vel); field_heard(pi, t->note); }   /* as heavy as it was struck */
     voice_on((uint32_t)s + 1, G_LIVE, pi, t->note, t->vel, t->autop);
     if (rec_open(&PP[pi])) rec_touch_on(pi, s);
     break; }

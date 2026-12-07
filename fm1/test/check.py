@@ -15,6 +15,7 @@ What it holds the build to:
   density  DENSITY thins a loop from the soft notes up, the same notes every round, each lower setting out of the one
            above, and all of them back at 100; a layer recorded under a DENSITY plays in full there
   drift    DRIFT 0 repeats; above it rounds differ, a change is held, the same dice give the same music, 0 is as before
+  ear      a line painted note after note: the field steps as the player stepped, and not just back
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -477,6 +478,63 @@ def check_field():
 
 
 # ------------------------------------------------------------------------------------------------- MOTION ----
+# ---------------------------------------------------------------------------------------------------- EAR ----
+LINE = [7, 9, 11, 14, 11, 9, 7]                     # C D E G E D C, one key after another
+LINE_NOTES = [53 + k for k in LINE]
+
+
+def paint_line(keys, gap=220, vel=100):
+    sc = []
+    for k in keys:
+        sc += ["key %d %d" % (k, vel), "wait %d" % (gap - 60), "key %d 0" % k, "wait 60"]
+    return sc
+
+
+def steps_of(seq):
+    """the two-note steps of a line played round and round"""
+    return {(seq[i], seq[(i + 1) % len(seq)]) for i in range(len(seq))}
+
+
+def check_ear():
+    # a line painted one note after another: the field goes on the way the player went (dicebox's ear); the same
+    # notes struck together have no order and are picked by weight, as before
+    a, tr = run(field_pre() + paint_line(LINE) + ["mark painted", "wait 16s"], "e1")
+    m = marks(tr)
+    f = [n for fr, n, _ in notes(tr, "F") if fr > m["painted"]]
+    mine = steps_of(LINE_NOTES)
+    share = sum(1 for i in range(len(f) - 1) if (f[i], f[i + 1]) in mine) / max(1, len(f) - 1)
+    chord = []
+    for k in sorted(set(LINE)):
+        chord.append("key %d 100" % k)
+    a2, tr2 = run(field_pre() + chord + ["wait 300"] + ["key %d 0" % k for k in sorted(set(LINE))] + ["mark painted", "wait 16s"], "e2")
+    m2 = marks(tr2)
+    f2 = [n for fr, n, _ in notes(tr2, "F") if fr > m2["painted"]]
+    share2 = sum(1 for i in range(len(f2) - 1) if (f2[i], f2[i + 1]) in mine) / max(1, len(f2) - 1)
+    ok(len(f) >= 60 and share >= 0.9, "ear: a line painted note after note, the field steps as the player stepped", "%.0f%% of %d steps" % (share * 100, len(f) - 1))
+    ok(share2 <= 0.7, "ear: the same notes struck at once are picked by weight, in no order", "%.0f%% of its steps are the line's" % (share2 * 100))
+    ok(len(set(f)) == 4, "ear: every painted note is played", str(sorted(set(f))))
+    # it is not the line played back: it joins the player's steps in new ways
+    runs = {tuple(f[i:i + 5]) for i in range(len(f) - 4)}
+    played = {tuple((LINE_NOTES * 3)[i:i + 5]) for i in range(len(LINE_NOTES))}
+    new = len(runs - played)
+    ok(new >= 3, "ear: and it is not the line played back: five-note runs of its own", "%d of %d runs are new" % (new, len(runs)))
+    # DRIFT 0: the same phrase every time round; the same paint and dice: the same music
+    step = BEAT / 2
+    s = by_step([x for x in notes(tr, "F") if x[0] > m["painted"]], step)
+    P = {}
+    for k, v in s.items():
+        P.setdefault(k // 16, {})[k % 16] = v
+    whole = [P[i] for i in sorted(P) if len(P[i]) == 16]
+    ok(len(whole) >= 3 and all(p == whole[1] for p in whole[1:]), "ear: at DRIFT 0 the phrase of two bars repeats")
+    a3, tr3 = run(field_pre() + paint_line(LINE) + ["mark painted", "wait 16s"], "e3")
+    ok(np.array_equal(a, a3), "ear: the same line painted again, the same music")
+    # a field cleared and painted again forgets the old line
+    sc = field_pre() + paint_line(LINE) + ["wait 2s"] + fx_tap("REC") + ["wait 500"] + paint_line([14, 7, 2]) + ["mark again", "wait 8s"]
+    a4, tr4 = run(sc, "e4")
+    f4 = [n for fr, n, _ in notes(tr4, "F") if fr > marks(tr4)["again"]]
+    ok(f4 and set(f4) <= {67, 60, 55}, "ear: FX + REC clears the line with the paint", str(sorted(set(f4))))
+
+
 def check_motion():
     """GLIDE: a note slides in from the part's last one; VIBRATO and TREMOLO come in after DELAY"""
     sq = ix("SQUEEZEBOX")                    # held, poly, no glide or vibrato of its own
@@ -593,7 +651,7 @@ def check_qa():
        and where.get("touch_keys") == {"app_tick"}, "qa: the keys and the loop buttons are read in the tick; the main loop posts locked", str(where))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("motion", check_motion), ("qa", check_qa)]
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

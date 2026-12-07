@@ -109,7 +109,9 @@ redo, **B** = play / stop.
 **FIELD.** What you play on the pad or the keys still sounds, and is also painted into the selected part's field: up
 to twelve notes, each as heavy as it was struck, and heavier the longer it is held or leaned on. Take your hands away
 and the field plays on by itself, a step at a time (**RATE**, 1/4 to 1/32), by dice whether a step sounds and which
-note it plays, each as likely as it is heavy. Paint fades over **STAY** (1 to 16 bars, or ALWAYS) unless you play it
+note it plays. The field listens to how you played: notes played one after another are a line, and it goes on from
+the notes it has just played the way you went on from them, joining your steps in new ways rather than playing the
+line back; notes struck together are a chord, and from those it picks by weight, the ones you leaned on most often. Paint fades over **STAY** (1 to 16 bars, or ALWAYS) unless you play it
 again. On the display and the stage the painted notes glow on their pads, as bright as they are heavy; the one that
 sounds flares. Before there is a loop the field goes by SETUP's **Tempo**; after, by the loops' clock.
 **REC writes the field down**: a layer recorded while it plays gets its notes as they were heard, and the loop plays on
@@ -274,7 +276,7 @@ FM-1 on the other: PAINT is made for that pair, the pad plays and the FM-1's key
 ## Build and test
 
 The sound engine is the FM-1 edition's own: `fp_host.c` includes `fm1/app/fpm_engine.c` (with `fpm_engine.h`,
-`fpm_dice.h`, `fpm_wt.h`), so those four files go into the SDK with the firmware. `build.sh` does that and builds:
+`db_*.h`, `fpm_wt.h`), so those files go into the SDK with the firmware. `build.sh` does that and builds:
 
 ```sh
 sh build.sh /path/to/vibe-fm-sdk check                # copies this folder and the engine into <sdk>/fingerpaint/,
