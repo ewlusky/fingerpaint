@@ -1038,7 +1038,7 @@ void vibe_on_event(const vibe_event *e)
     break; }
   case VIBE_EV_PARAM: if (e->id >= 0 && e->id < P_COUNT) param_changed(e->id); break;
   case VIBE_EV_TRANSPORT:
-    if (e->id == VIBE_TRANSPORT_PLAY) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);
+    if (e->id == VIBE_TRANSPORT_PLAY && !vibe_transport()->has) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);   /* (with its place: fp_host.c) */
     break;
   case VIBE_EV_SAVE: save_state(); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
@@ -1066,7 +1066,7 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_PLAY) {                                /* nothing yet: the demo; during it: take over; else from the top */
       demo_tick();
       if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); break; }
-      if (nothing_yet()) { demo_begin(); break; }
+      if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(); break; }
       fpv_send(C_PLAY, 0, 0, 0, 0, 0); break;
     }
     if (b == VB_STOP) {

@@ -69,6 +69,12 @@ typedef struct {
   int32_t after;                      /* after a part's first pass: 0 = play, 1 = go on recording a second layer */
   int32_t latency;                    /* frames between a touch and its sound in the ear: layers are laid that much earlier */
   int32_t tempo;                      /* beats a minute until a first loop sets the tempo: 75..148 */
+  /* a host that leads (the VIBE in a DAW; the FM-1 leaves these 0): its tempo is the tempo before a loop, a first loop
+     begins on the bar REC was pressed in and is whole bars long, and PLAY from the host lands where the song is */
+  int32_t host_on;                    /* 1 = a host plays and gives a tempo */
+  float host_bpm;                     /* its tempo (> 0 while it gives one, playing or not) */
+  int32_t host_pre;                   /* frames since its bar began, at this block's first frame */
+  int64_t host_pos;                   /* frames since its song began, at this block's first frame */
 } fp_params;
 extern fp_params fp_prm;
 extern volatile uint32_t fp_fx_mask;  /* bit i = punch-in effect i held */
