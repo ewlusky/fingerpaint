@@ -230,6 +230,9 @@ void fx_drop_all(void)                               /* SHIFT + F5, SHIFT + ENTE
   fx_publish(); say("EVERY LATCHED EFFECT LET GO");
 }
 
+static int demo_on(void);
+static void demo_end(const char *msg);
+
 /* ================================================================ the loop buttons ============================== */
 static void mute_toggle(int t) { int m = pget(PM_MUTE(t)) > 0.5f; vibe_param_set(PM_MUTE(t), m ? 0 : 1); say(m ? "UNMUTED" : "MUTED"); }
 static int memory_short(void) { return fp_st.ev_free < 3 * FP_EV_CHUNK; }
@@ -244,6 +247,7 @@ static void part_cycle(int t)
 }
 static void part_undo(int t)
 {
+  demo_end(0);
   int st = fp_st.state[t];
   if (!fp_st.takes[t]) { say("NOTHING TO TAKE OFF"); return; }
   fpv_send(C_UNDO, t, 0, 0, 0, 0);
@@ -251,6 +255,7 @@ static void part_undo(int t)
 }
 static void part_redo(int t)
 {
+  demo_end(0);
   if (fp_st.redo[t] > 0) { fpv_send(C_REDO, t, 0, 0, 0, 0); say("LAYER BACK"); } else say("NOTHING TO BRING BACK");
 }
 static void play_stop(void)
@@ -263,6 +268,7 @@ static void play_stop(void)
 static uint64_t clear_until, clear_all_until; static int clear_part;
 static void part_clear(int t)
 {
+  demo_end(0);
   int paint = fp_st.f_n[t] > 0, loop = fp_st.state[t] != PS_EMPTY;
   if (!paint && !loop) { say("THIS PART IS EMPTY"); return; }
   if (armed(clear_until) && clear_part == t) {
@@ -282,6 +288,7 @@ void part_button(int t, int down, int sh)
   holdk *h = &hold_part[t];
   if (down) {
     if (sh) { mute_toggle(t); h->down = 0; return; }
+    demo_end(0);
     select_part(t);
     h->down = 1; h->fired = 0; h->t0 = now_f();
     h->defer = fp_st.state[t] == PS_PLAY;
@@ -329,6 +336,7 @@ static void touch_off(int s, float lift)
 }
 static int touch_on(int src, int ch, int key, int note, int part, float vel, int autop)   /* key: who it is; note: what it plays */
 {
+  if (demo_on()) demo_end("YOURS NOW: REC ADDS A LAYER");
   int s = ct_find(src, ch, key);
   if (s < 0) {
     for (int i = 0; i < FP_TOUCH && s < 0; i++) if (!CT[i].on) s = i;
@@ -339,6 +347,54 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
   fpv_send(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, vel < 0.01f ? 0.01f : vel > 1 ? 1 : vel,
            (float)((autop ? ON_AUTO : 0) | (mode_now == MODE_FIELD ? ON_PAINT : 0)));
   return s;
+}
+
+/* ---- the demo (fp_demo.h) ------------------------------------------------------------------------------------- */
+/* PLAY with nothing recorded and no field: FINGERPAINT plays itself in, a part at a time, and what it plays is kept as
+   loops. It sets the four parts' sounds and the few values it needs (it says so); a note played, REC, STOP, CLEAR or
+   F1 takes over at once (a take it had half made goes), and the loops it made stay. */
+static int dm_shown = -1;
+static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != 4; }
+static void demo_slots(int keep)                     /* its slots: held while it plays, so no touch of ours takes one */
+{
+  for (int i = FP_DEMO_SLOT; i < FP_TOUCH; i++) {
+    if (keep) { CT[i].on = 1; CT[i].src = 0xFF; CT[i].age = 0xFFFFFFFFu; }
+    else if (CT[i].src == 0xFF) { CT[i].on = 0; CT[i].src = 0; CT[i].age = 0; }
+  }
+}
+static void demo_end(const char *msg)
+{
+  if (dm_shown < 0) return;
+  fpv_demo(0); demo_slots(0); dm_shown = -1;
+  if (msg) say(msg);
+}
+static int nothing_yet(void)
+{
+  if (fp_st.master_len > 0) return 0;
+  for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
+  return 1;
+}
+static void demo_begin(void)
+{
+  static const int SND[FP_PARTS] = { 6, 11, 16, 27 };  /* GLASS HARP, GROWL BASS, SYNC HERO, KIT 808 */
+  for (int t = 0; t < FP_PARTS; t++) { sound_set(t, SND[t]); vibe_param_set(PM_MUTE(t), 0); }
+  pset(PT(0, TK_RATE), 3); pset(PT(0, TK_STAY), 5); pset(PT(0, TK_DENSITY), 0.6f); pset(PT(0, TK_SPACE), 0.7f); pset(PT(0, TK_DRIFT), 0.4f);
+  pset(PT(2, TK_OCT), 1); pset(PT(2, TK_PORTA), 0.42f); pset(PT(2, TK_VIB), 0.7f); pset(PT(2, TK_VDELAY), 0.3f); pset(PT(2, TK_TREM), 0.15f);
+  pset(P_AFTER, 0);
+  demo_slots(1); dm_shown = 9;                       /* (9: asked for, the audio flow has not begun it yet) */
+  fpv_demo(1);
+  say("DEMO: PLAY A NOTE TO TAKE OVER");
+}
+static void demo_tick(void)                          /* each picture: where the demo is, on the display */
+{
+  static const char *const SAY[4] = { "DEMO 1/4  DRUMS: EVERY HIT KEPT AS A LOOP", "DEMO 2/4  BASS: PRESSURE SWELLS EACH NOTE",
+                                      "DEMO 3/4  A FIELD: PAINTED NOTES PLAY ON", "DEMO 4/4  LEAD: IT GLIDES, VIBRATO COMES LATE" };
+  static const int PART[4] = { 3, 1, 0, 2 };
+  if (dm_shown < 0) return;
+  int p = fpv_demo_phase();
+  if (p == dm_shown || p < 0) return;
+  if (p >= 4) { demo_end("YOUR TURN: HOLD A PAD FOR AN EFFECT"); return; }
+  dm_shown = p; select_part(PART[p]); say(SAY[p]);
 }
 
 /* ---- the keyboard ------------------------------------------------------------------------------------------------ */
@@ -490,7 +546,7 @@ void set_mode(int m)
   mode_now = pint(P_MODE);
   say(MODE_SAY[mode_now]);
 }
-void cycle_mode(void) { set_mode((mode_now + 1) % MODE_COUNT); }   /* DUO -> PAINT -> SHAPE -> SHAPE FX -> FIELD -> DUO */
+void cycle_mode(void) { demo_end(0); set_mode((mode_now + 1) % MODE_COUNT); }   /* DUO -> PAINT -> SHAPE -> SHAPE FX -> FIELD -> DUO */
 static int state_dirty;
 void param_changed(int i)
 {
@@ -972,6 +1028,7 @@ void vibe_on_event(const vibe_event *e)
     if (e->id <= VE_4) { int p = enc_param(page, shift, e->id); if (p >= 0) { pturn(p, v, 0); param_changed(p); } }
     else if (e->id == VE_A) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; select_part((sel + k + 4 * FP_PARTS) % FP_PARTS); } }
     else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); state_dirty = 1; } }
+    else if (e->id == VE_DATA && help) { if (v > 0) help_pg = 1; else if (v < 0) help_pg = 0; }   /* the controls' pages */
     else if (e->id == VE_DATA) {
       static float acc; acc += v; int k = (int)acc; if (!k) break; acc -= k;
       uint32_t old = 1u << fx_pick();
@@ -985,7 +1042,8 @@ void vibe_on_event(const vibe_event *e)
     break;
   case VIBE_EV_SAVE: save_state(); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
-  case VIBE_EV_TOUCH: if (!help || e->id == VIBE_TOUCH_UP) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;   /* (a finger's end always counts) */
+  case VIBE_EV_TOUCH: if (help && e->id == VIBE_TOUCH_DOWN) help_pg ^= 1;   /* (a tap on the controls: the other page) */
+    if (!help || e->id == VIBE_TOUCH_UP) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;   /* (a finger's end always counts) */
   case VIBE_EV_BUTTON: {
     int b = e->id;
     if (b == VB_SHIFT) { shift = e->down; break; }
@@ -998,18 +1056,24 @@ void vibe_on_event(const vibe_event *e)
       break;
     }
     if (!e->down) break;
-    if (b == VB_HOME) { help = !help; break; }
+    if (b == VB_HOME) { help = !help; help_pg = 0; break; }
+    if (help && (b == VB_LEFT || b == VB_RIGHT || b == VB_DATA_PUSH)) { help_pg ^= 1; break; }   /* the controls' other page */
     if (b == VB_RETURN) { if (help) help = 0; else open_page(PG_PLAY); break; }
     if (b >= VB_K1 && b <= VB_K6) { int p = b - VB_K1; open_page(page == p ? PG_PLAY : p); break; }
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }
     if (b == VB_LEFT) { select_part((sel + FP_PARTS - 1) % FP_PARTS); break; }
     if (b == VB_RIGHT) { select_part((sel + 1) % FP_PARTS); break; }
-    if (b == VB_PLAY) { fpv_send(C_PLAY, 0, 0, 0, 0, 0); break; }
+    if (b == VB_PLAY) {                                /* nothing yet: the demo; during it: take over; else from the top */
+      demo_tick();
+      if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); break; }
+      if (nothing_yet()) { demo_begin(); break; }
+      fpv_send(C_PLAY, 0, 0, 0, 0, 0); break;
+    }
     if (b == VB_STOP) {
       if (shift) {
-        if (armed(clear_all_until)) { fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }
+        if (armed(clear_all_until)) { demo_end(0); fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }
         else { clear_all_until = now_f() + (uint64_t)(SR * 2.5f); say("SHIFT+STOP AGAIN: CLEAR ALL"); }
-      } else fpv_send(C_STOP, 0, 0, 0, 0, 0);
+      } else { demo_end(0); fpv_send(C_STOP, 0, 0, 0, 0, 0); }
       break;
     }
     if (b == VB_DATA_PUSH || b == VB_ENTER) {
@@ -1026,6 +1090,7 @@ void vibe_on_draw(uint16_t *fb)
 {
   if (toast_t > 0) toast_t--;
   hold_tick();
+  demo_tick();
   ptr_tick();
   view_draw(fb);
 }
