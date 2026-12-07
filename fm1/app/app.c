@@ -5,17 +5,19 @@
  * the screen reader (announce.c), the keys' touch (lib/touch.c) and the Bluetooth device helper (lib/btdev.c) are in
  * scope. The sound engine (fpm_engine.c) and the player (fpm_play.c) are units of their own.
  *
- * Who does what: the audio interrupt reads MIDI and runs the player and the engine (app_render); the main loop reads
- * the panel, posts what the keys and loop buttons did to the player (fpp_post), owns the settings and draws. */
+ * Who does what: the audio interrupt reads MIDI and runs the player and the engine (app_render); the 1 kHz tick reads
+ * the keys and the loop buttons and posts what they did to the player (app_tick, fpp_post); the main loop reads the
+ * rest of the panel, owns the settings and draws. */
 #include "fpm_engine.h"
 #include "fpm_play.h"
 
 /* ---------------------------------------------------------------- settings --- */
-#define FA_MAGIC 0x46504132u             /* the settings record; another magic loads the defaults */
+#define FA_MAGIC 0x46504133u             /* the settings record; another magic loads the defaults */
 typedef struct {
     uint8_t sound, tone, attack, release, space, press, slide, glide, level, pan;   /* a sound, then 0..100 each */
     uint8_t density, drift;              /* what the part plays by itself: how much of it (100 = all), how far it wanders (0 = not) */
     uint8_t rate, stay, dice, rsv;       /* its field: the step, how long paint stays, the dice number 1..FP_DICE */
+    uint8_t porta, vib, vdelay, trem;    /* MOTION: GLIDE, VIBRATO, DELAY, TREMOLO, 0..100 */
 } fa_part_t;
 typedef struct {
     uint32_t magic;
@@ -32,8 +34,8 @@ static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N };
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX", "DICE"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE"};
 #define FA_TEMPO_LO 75
 #define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
@@ -42,7 +44,7 @@ static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MIX", "FX", "D
 static struct {
     char msg[2][24];                     /* a short message over the header */
     uint32_t msg_until;
-    uint32_t keys, btn;                  /* held at the last input */
+    uint32_t keys, btn;                  /* held at the last input (the keys: at the last tick, app_tick's) */
     uint8_t prs[NKEYS];                  /* each key's pressure as last sent */
     uint8_t page, row, top;              /* the page; SETUP's row, and the first row shown */
     uint8_t all;                         /* draw everything again */
@@ -55,6 +57,13 @@ static struct {
     uint32_t surf_n, surf_t;             /* MIDI messages from a pad, and when their count last moved */
     uint32_t h_head, h_pad, h_knob, h_sta, h_stb, h_tile[FP_PARTS], h_row[FA_ROWS];   /* what each strip shows */
 } fa_ui;
+
+static void fa_post(int ev, int a, int b)    /* the main loop's word to the player: the tick (app_tick) posts too, */
+{                                            /* and the queue has one writer at a time */
+    uint32_t f = plat_lock();
+    fpp_post(ev, a, b);
+    plat_unlock(f);
+}
 
 /* ------------------------------------------------------------------- text --- */
 #define FA_TXT 96u                       /* a line of text: the longest is what a screen reader hears of the page */
@@ -186,6 +195,7 @@ static void fa_defaults(void)
         p->rate = 1;                                         /* a field: eighths, its paint gone in four bars */
         p->stay = 2;
         p->dice = 1;
+        p->vdelay = 30;                                      /* MOTION: no glide, no vibrato or tremolo; when they come, after 0.36 s */
     }
 }
 
@@ -239,6 +249,10 @@ static void fa_load(void)                /* the saved settings, or the defaults 
         p->rate = fa_lim(p->rate, FP_RATES - 1);
         p->stay = fa_lim(p->stay, FP_STAYS - 1);
         p->dice = (uint8_t)clamp((int32_t)p->dice, 1, FP_DICE);
+        p->porta = fa_lim(p->porta, 100);
+        p->vib = fa_lim(p->vib, 100);
+        p->vdelay = fa_lim(p->vdelay, 100);
+        p->trem = fa_lim(p->trem, 100);
     }
     fa_set.pad_name[20] = 0;
 }
@@ -277,6 +291,10 @@ static void fa_apply(void)
         p->rate = s->rate;
         p->stay = s->stay;
         p->dice = s->dice;
+        p->porta = (float)s->porta * 0.01f;
+        p->vib = (float)s->vib * 0.01f;
+        p->vdelay = (float)s->vdelay * 0.01f;
+        p->trem = (float)s->trem * 0.01f;
     }
     fp_prm.fx_depth = (float)fa_set.fx_depth * 0.01f;
     fp_prm.drive = (float)fa_set.drive * 0.01f;
@@ -390,8 +408,10 @@ static void fa_link_save(void)           /* SAVE on the link page: link the pad 
         return;
     }
     ev = btdev_save();
-    if (ev == BTDEV_LET_GO)
+    if (ev == BTDEV_LET_GO) {
         fa_ui.hunt_until = 0;
+        fa_post(PE_LINK_LOST, 0, 0);    /* (a finger still down on the pad let go of: its note-off will not come) */
+    }
     if (ev == BTDEV_CONNECTING)
         app_say("LINKING", btdev_name());
     else
@@ -441,9 +461,12 @@ static void fa_link(uint32_t now)
                     app_say("PAD", "NO ANSWER");
             } else if (ev == BTDEV_LOST) {
                 app_say("PAD", "LOST");
-                fpp_post(PE_LINK_LOST, 0, 0);
+                fa_post(PE_LINK_LOST, 0, 0);
                 fa_ui.surf_t = 0;
                 fa_hunt(now);
+            } else if (ev == BTDEV_COMPUTER_GONE) {  /* a computer or a tablet that played over Bluetooth went away
+                                                       * mid-note: what its notes hold is let go (as for the pad) */
+                fa_post(PE_LINK_LOST, 0, 0);
             }
         }
     }
@@ -459,7 +482,7 @@ static void fa_link(uint32_t now)
         app_say("USB PAD", "LOST");
     }
     if (plat_usb_lost()) {               /* a USB session ended: what its notes hold is let go */
-        fpp_post(PE_LINK_LOST, 0, 0);
+        fa_post(PE_LINK_LOST, 0, 0);
         fa_ui.surf_t = 0;
     }
 }
@@ -625,7 +648,8 @@ static void fa_item(int it, int32_t d, fa_txt *o)
 static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob i of a page: its setting and name */
 {
     static const char *const NAME[FA_KP_N][4] = {{"TONE", "SPACE", "PRESS", "SLIDE"},
-                                                 {"ATTACK", "RELEASE", "GLIDE", "PAN"},
+                                                 {"ATTACK", "RELEASE", "BEND", "PAN"},
+                                                 {"GLIDE", "VIBRATO", "DELAY", "TREMOLO"},
                                                  {"PART 1", "PART 2", "PART 3", "PART 4"},
                                                  {"DEPTH", "ECHO", "REVERB", "DRIVE"},
                                                  {"DENSITY", "DRIFT", "RATE", "STAY BARS"}};
@@ -636,6 +660,8 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
         return i == 0 ? &p->tone : i == 1 ? &p->space : i == 2 ? &p->press : &p->slide;
     case FA_KP_SOUND:
         return i == 0 ? &p->attack : i == 1 ? &p->release : i == 2 ? &p->glide : &p->pan;
+    case FA_KP_MOTION:
+        return i == 0 ? &p->porta : i == 1 ? &p->vib : i == 2 ? &p->vdelay : &p->trem;
     case FA_KP_MIX:
         return &fa_set.part[i].level;
     case FA_KP_DICE:
@@ -661,6 +687,16 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
             fa_ti(o, BARS[v]);
         else
             fa_ts(o, "ALWAYS");
+    } else if (page == FA_KP_MOTION && (i == 0 || i == 2)) {   /* GLIDE (added to the sound's own) and DELAY: in ms */
+        int32_t ms = i == 0 ? (int32_t)(v * v * 6u / 100u) : (int32_t)v * 12;
+        if (ms < 1)
+            ms = 1;
+        if (i == 0 && v == 0u) {
+            fa_ts(o, "OFF");
+        } else {
+            fa_ti(o, ms);
+            fa_ts(o, "MS");
+        }
     } else if (page == FA_KP_SOUND && i == 3) {      /* PAN: L50 .. C .. R50 */
         if (v == 50u)
             fa_ts(o, "C");
@@ -673,7 +709,7 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
-static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MIX, FX and round */
+static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MOTION, MIX, FX, DICE and round */
 {
     fa_set.kpage = (uint8_t)(((int32_t)fa_set.kpage + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N);
     app_say("KNOBS", FA_KP_NAME[fa_set.kpage]);
@@ -691,20 +727,22 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
             if (fa_ui.row >= fa_ui.top + FA_ROWS)
                 fa_ui.top = (uint8_t)(fa_ui.row - FA_ROWS + 1);
             fa_item(fa_ui.row, 0, &t);
-        } else {
+        } else if (enc == EN_K1) {                   /* KNOB 1 alone changes the row: no two knobs do the same */
             fa_item(fa_ui.row, e, &t);
+        } else {
+            return;
         }
         if (ann_on())
             ann_say(FA_S_NAME[fa_ui.row], t.t, ANN_NOW);
         return;
     }
     if (fa_ui.page == FA_PG_LINK) {
-        if (enc == EN_SELECT || enc == EN_ALGO) {
+        if (enc == EN_SELECT) {
             char name[21];
             btdev_choose(btdev_pick() + e);
             if (ann_on() && btdev_found(btdev_pick(), name, 0))
                 ann_say("PAD", name, ANN_NOW);
-        } else if (enc >= EN_K1) {                   /* a knob to the right: the USB port hosts a pad */
+        } else if (enc == EN_K1) {                   /* KNOB 1 to the right: the USB port hosts a pad */
             fa_item(FA_S_USB, e > 0 ? 1 : -1, &t);
             app_say("USB PORT", fa_set.usb_host ? "A PAD" : "COMPUTER");
         }
@@ -714,7 +752,7 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
                                                             way through the same loop or paint; the old number, the old way */
         fa_part_t *p = &fa_set.part[sel];
         int32_t v = clamp((int32_t)p->dice + e, 1, FP_DICE);
-        fpp_post(PE_FX_USED, 0, 0);                  /* (letting FX go is no tap now) */
+        fa_post(PE_FX_USED, 0, 0);                  /* (letting FX go is no tap now) */
         if (v != (int32_t)p->dice) {
             p->dice = (uint8_t)v;
             fa_dirty = 1;
@@ -727,7 +765,7 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         fa_ti(&s2, v);
         app_say(t.t, s2.t);
     } else if (enc == EN_SELECT) {
-        fpp_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
+        fa_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
     } else if (enc == EN_ALGO) {
         fa_kpage(e);
     } else if (enc == EN_PRESET) {
@@ -775,7 +813,7 @@ static void fa_page(int page)
     fa_ui.page = (uint8_t)page;
     fa_ui.all = 1;
     app_say(page == FA_PG_LINK ? "PAD LINK" : page == FA_PG_SETUP ? "SETUP" : APP_NAME,
-            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB" : "");
+            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB 1" : "");
 }
 
 static void fa_octave(int32_t d)
@@ -840,10 +878,38 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
     plat_leds(b, kl);
 }
 
-static void fa_input(uint32_t now)
+/* The keys and the player's buttons (FX, the parts, REC, PLAY, SEQ) are read in the 1 kHz tick, not in the main
+ * loop: on the FM-1 a frame of the screen takes up to ~77 ms and the main loop stalls 26 ms a second without USB, so
+ * a note, or the REC press that sets a loop's length, read there came late by that much, each time by another
+ * amount. The buttons before the keys: FX then a key a moment later is FX's key, as it was played */
+static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once the keys' readings are set up) */
+static uint32_t fa_tick_btn;             /* the player's buttons held at the last tick */
+#define FA_TICK_BTNS (1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT | 1u << B_REC | 1u << B_PLAY \
+                      | 1u << B_SEQ)
+
+void app_tick(void)
 {
-    uint32_t keys, btn = plat_buttons(), k;
-    int32_t e;
+    uint32_t keys, btn, k;
+    if (!fa_tick_on)
+        return;
+    btn = plat_buttons() & FA_TICK_BTNS;
+    for (k = 0; k < NB; k++) {
+        uint32_t bit = 1u << k;
+        int down = (btn & bit) != 0u;
+        if (down == ((fa_tick_btn & bit) != 0u))
+            continue;
+        if (k == B_FX)
+            fpp_post(PE_BTN, PB_FX, down);
+        else if (k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT)
+            fpp_post(PE_BTN, PB_PART1 + (k == B_SEL ? 0 : k == B_ENV ? 1 : k == B_LFO ? 2 : 3), down);
+        else if (k == B_REC)
+            fpp_post(PE_BTN, PB_REC, down);
+        else if (k == B_PLAY)
+            fpp_post(PE_BTN, PB_PLAY, down);
+        else if (k == B_SEQ)
+            fpp_post(PE_BTN, PB_REDO, down);
+    }
+    fa_tick_btn = btn;
     touch_poll();                        /* the sensed keys' presses, velocities and pressure */
     keys = touch_keys();
     for (k = 0; k < NKEYS; k++) {
@@ -862,22 +928,19 @@ static void fa_input(uint32_t now)
             }
         }
     }
+    fa_ui.keys = keys;
+}
+
+static void fa_input(uint32_t now)
+{
+    uint32_t keys = fa_ui.keys, btn = plat_buttons(), k;     /* (the keys as the tick last read them) */
+    int32_t e;
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         int down = (btn & bit) != 0u;
         if (down == ((fa_ui.btn & bit) != 0u))
             continue;
-        if (k == B_FX) {
-            fpp_post(PE_BTN, PB_FX, down);
-        } else if (k == B_SEL || k == B_ENV || k == B_LFO || k == B_EDIT) {
-            fpp_post(PE_BTN, PB_PART1 + (k == B_SEL ? 0 : k == B_ENV ? 1 : k == B_LFO ? 2 : 3), down);
-        } else if (k == B_REC) {
-            fpp_post(PE_BTN, PB_REC, down);
-        } else if (k == B_PLAY) {
-            fpp_post(PE_BTN, PB_PLAY, down);
-        } else if (k == B_SEQ) {
-            fpp_post(PE_BTN, PB_REDO, down);
-        } else if (!down) {
+        if (!down || (FA_TICK_BTNS & bit)) {         /* (the player's buttons: the tick's) */
             continue;
         } else if (k == B_ARP) {                     /* the way to play, round */
             fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
@@ -907,7 +970,6 @@ static void fa_input(uint32_t now)
     for (k = 0; k < NE; k++)
         if ((e = plat_enc((int)k)) != 0)
             fa_turn((int)k, e, now);
-    fa_ui.keys = keys;
     fa_ui.btn = btn;
     fa_leds(btn, keys, now);
 }
@@ -1197,7 +1259,7 @@ static void fa_draw_status(uint32_t now, int all)
             fa_ti(&a, nfx - 1);
         }
     } else if (fa_ui.page == FA_PG_SETUP) {
-        fa_ts(&a, "SELECT: ROW, KNOB: VALUE");
+        fa_ts(&a, "SELECT: ROW, KNOB 1: VALUE");
     } else if (fa_ui.page == FA_PG_LINK) {
         fa_ts(&a, "GLO: SETUP");
     } else {
@@ -1393,9 +1455,11 @@ static void fa_draw(uint32_t now)
 
 void app_ui_init(void)
 {
+    fa_tick_on = 0;                      /* (the tick stands down while the keys' readings are set up) */
     touch_on(1);                         /* velocity and pressure: the keys' readings on */
     touch_curve(fa_set.curve);
     touch_sens(fa_set.sens);
+    fa_tick_on = 1;
     lcd_fill(0, 0, 240, 240, C_BLACK);
     fa_ui.all = 1;
     if (!fa_ui.started) {                /* once: the pad's link as it was left */
@@ -1426,6 +1490,7 @@ void app_frame(void)
 void app_host_reboot(void)               /* the script's "reboot": what the panel and the screen kept in RAM is forgotten */
 {
     memset(&fa_ui, 0, sizeof fa_ui);
+    fa_tick_btn = 0;
     memset(fa_pi, 0, sizeof fa_pi);
     fa_dirty = 0;
     fa_gain = 0.0f;
@@ -1491,6 +1556,14 @@ int app_expect(const char *what, int *got)
         *got = fa_set.part[i].level;
     else if (!strncmp(what, "density", 7))
         *got = fa_set.part[i].density;
+    else if (!strncmp(what, "porta", 5))
+        *got = fa_set.part[i].porta;
+    else if (!strncmp(what, "vib", 3))
+        *got = fa_set.part[i].vib;
+    else if (!strncmp(what, "vdelay", 6))
+        *got = fa_set.part[i].vdelay;
+    else if (!strncmp(what, "trem", 4))
+        *got = fa_set.part[i].trem;
     else if (!strncmp(what, "drift", 5))
         *got = fa_set.part[i].drift;
     else if (!strncmp(what, "rate", 4))

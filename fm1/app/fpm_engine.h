@@ -17,7 +17,9 @@
 #include <stddef.h>
 
 #define FP_PARTS   4
-#define FP_VOICES  8
+#ifndef FP_VOICES
+#define FP_VOICES  8                  /* voices that may sound at once (a build may give more) */
+#endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
 #define FP_SOUNDS  30
@@ -58,6 +60,7 @@ typedef struct {
   float tone, attack, release, space, press, slide, glide;   /* 0..1, 0.5 = as the sound was made (glide: 1 = all the way) */
   float level, pan;                   /* 0..1, -1..1 */
   float density, drift;               /* what the part plays by itself: how much of it sounds (1 = all), how far it wanders (0 = not) */
+  float porta, vib, vdelay, trem;     /* MOTION, 0..1: notes glide into each other, a vibrato and a tremolo come in late (0 = as the sound was made) */
   int32_t rate, stay, dice;           /* its field: the step 0..FP_RATES-1, how long paint stays 0..FP_STAYS-1, the dice 1..FP_DICE */
 } fp_part_prm;
 typedef struct {
@@ -88,6 +91,7 @@ typedef struct {
      the step of the phrase it is on and how many steps the phrase has (0: it does not play now) */
   volatile int32_t f_n[FP_PARTS], f_note[FP_PARTS][FP_FIELD], f_step[FP_PARTS], f_steps[FP_PARTS], f_dice[FP_PARTS];
   volatile float f_w[FP_PARTS][FP_FIELD];
+  volatile int32_t m_pos;              /* where the first loop's clock is in it (0..master_len-1) */
 } fp_state_t;
 extern fp_state_t fp_st;
 

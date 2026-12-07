@@ -34,10 +34,11 @@ fp_params  fp_prm;
 /* ================================================================ maths ========================================= */
 typedef union { float f; uint32_t u; } fbits;
 static float SR, ISR;
-static float SIN[1025];
+static float SIN[1026];                                /* (one more: a phase a hair under 0 lands on 1.0) */
 static inline float fsin(float ph)                         /* ph in turns, any value */
 {
   ph -= (float)(int)ph; if (ph < 0) ph += 1.0f;
+  if (ph >= 1.0f) ph = 0.0f;                               /* -1e-9 + 1 rounds to 1.0: SIN[i + 1] would be SIN[1025] */
   float x = ph * 1024.0f; int i = (int)x;
   return SIN[i] + (SIN[i + 1] - SIN[i]) * (x - (float)i);
 }
@@ -211,14 +212,17 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w)
 #define SWN 5                                        /* a swarm's sawtooths */
 #define GENN 12                                      /* the points of a wave that wanders */
 #define G_LIVE FP_TAKES                              /* the group of what is played now (a part's layers: 0..FP_TAKES-1) */
-#define STRN 2048                                    /* a string's line (16 bits a sample) */
+#ifndef FP_STRN
+#define FP_STRN 2048                                 /* a string's line (16 bits a sample; a power of two) */
+#endif
+#define STRN FP_STRN
 #define STRSC 16384.0f
 
 /* what a voice is told to do in a block: a short list, in the order of the block's steps */
 enum { OP_ON = 1, OP_RETRIG, OP_OFF, OP_KILL, OP_CHOKE, OP_BEND, OP_PRESS, OP_SLIDE, OP_GBEND, OP_GPRESS, OP_GSLIDE, OP_GOFF };
 typedef struct { uint8_t sub, kind, a, pad; float v; } vop;
 #define FP_OPS 16
-typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed, lane; float vel, gb, gp, gs; } onrec;
+typedef struct { uint8_t part, note, autop, loop, sound, g_on; uint32_t seed, lane; float vel, gb, gp, gs, from; } onrec;   /* from: the pitch it glides from */
 #define FP_ONR 24
 static onrec ONR[FP_ONR];
 static int n_onr;
@@ -229,7 +233,9 @@ typedef struct {                                     /* what sounds: the voices'
   float vel, lift;
   float bend_t, press_t, slide_t, bend, press, slide;   /* what the finger says, and smoothed */
   float gb, gp, gs;                                  /* what the pad says to every key of the voice's group */
-  float note_cur;                                    /* the pitch it glides from (mono) */
+  float note_cur;                                    /* the pitch it is on, gliding to its note */
+  float gl;                                          /* GLIDE: semitones a second, to arrive in the knob's time (0: the sound's own glide) */
+  float mt;                                          /* time since the note began (a mono note: since it was taken over): MOTION's vibrato and tremolo come after DELAY */
   float ph1, ph2, ph3, phs, fbz, dt, g;
   float env, a_inc, d_coef, r_coef, sus;
   float fe;                                          /* the filter's envelope, 1 -> 0 */
@@ -261,7 +267,10 @@ static int cur_sub;                                  /* the step of the block th
 typedef struct {
   int sound; float tone, atk, rel, space, press, slide, glide; int oct; float level, pan; int mute;
   uint32_t dens, dp, seed; float drift; int hold, rate, stay;   /* DENSITY and DRIFT of 65536, the dice, a variation's stay, the field's step and paint */
+  float porta, vib, vdly, trem;                      /* MOTION: glide added (s), vibrato (semitones), its delay (s), tremolo's depth */
 } partprm;
+static float g_last[FP_PARTS], g_from[FP_PARTS];     /* MOTION's glide: a part's last note, and where the notes of that moment glide from */
+static uint32_t g_stamp[FP_PARTS];                   /* (the block and step of that moment: a chord's notes glide from one place) */
 static partprm PR[FP_PARTS];
 static uint32_t drift_t;                             /* where DRIFT's slow wander is: 256 a move, a move every two beats */
 #ifdef FP_TEST_TRACE
@@ -312,6 +321,13 @@ static void voice_on(uint32_t own, int group, int part, int note, float vel, int
   onrec *o = &ONR[n_onr];
   o->part = (uint8_t)part; o->note = (uint8_t)note; o->autop = (uint8_t)autop; o->loop = (own & (OWN_LOOP | OWN_FIELD)) != 0; o->sound = (uint8_t)si;
   o->vel = vel; o->seed = ++vage; o->lane = o->loop ? dice_lane(p->seed, own) | 1u : 0u;
+  o->from = (float)note;
+  if (s->kind != K_DRUM) {                            /* GLIDE: a note slides in from the part's last one, a chord's notes from one place */
+    uint32_t stamp = (fp_st.blocks << 6) + (uint32_t)cur_sub + 1u;
+    if (stamp != g_stamp[part]) { g_from[part] = g_stamp[part] ? g_last[part] : (float)note; g_stamp[part] = stamp; }
+    if (p->porta > 0) o->from = g_from[part];
+    g_last[part] = (float)note;
+  }
 #ifdef FP_TEST_TRACE
   fp_test_note(part, note, vel, own, cur_sub);
 #endif
@@ -391,7 +407,8 @@ static void op_apply(vrender *v, int idx, const vop *op)
     const onrec *o = &ONR[op->a]; const fp_sound *s = &SOUNDS[o->sound];
     memset(v, 0, sizeof *v);
     v->on = 1; v->gate = 1; v->part = o->part; v->note = o->note; v->kind = (uint8_t)s->kind; v->autop = o->autop; v->loop = o->loop;
-    v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = (float)o->note;
+    v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = o->from;
+    if (PR[o->part].porta > 0) v->gl = f_abs((float)o->note - o->from) / (s->porta + PR[o->part].porta);
     v->nz = 0x9E3779B9u ^ (o->seed * 2654435761u); if (!v->nz) v->nz = 1;
     { int w = o->note * 37, q = (int)((float)w * (1.0f / 13.0f) + 0.01f);   /* w mod 13, without an integer divide (felucca-bsp docs/CPU.md) */
       v->pan = ((float)(w - 13 * q) - 6.0f) * (0.3f / 6.0f); }
@@ -411,7 +428,8 @@ static void op_apply(vrender *v, int idx, const vop *op)
   case OP_RETRIG: {
     const onrec *o = &ONR[op->a];
     if (!v->on) break;
-    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1;
+    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0;
+    v->gl = PR[o->part].porta > 0 ? f_abs((float)o->note - v->note_cur) / (v->s->porta + PR[o->part].porta) : 0.0f;
     break; }
   case OP_OFF:
     if (!v->on || !v->gate) break;
@@ -513,10 +531,17 @@ static void voice_render(vrender *v, int idx, float *out)
   }
 
   /* pitch: the note (gliding there if mono), the bend as far as GLIDE lets it, vibrato from PRESS and by itself */
-  if (s->porta > 0) { float pc = 1.0f - f_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; } else v->note_cur = (float)v->note;
+  if (p->porta > 0 && v->gl > 0) {                    /* GLIDE: straight there, in the knob's time (added to the sound's own) */
+    float d = (float)v->note - v->note_cur, st = v->gl * dts;
+    v->note_cur = d > st ? v->note_cur + st : d < -st ? v->note_cur - st : (float)v->note;
+  } else if (s->porta > 0) { float pc = 1.0f - f_coef(s->porta, SR / (float)n); v->note_cur += ((float)v->note - v->note_cur) * pc; }
+  else v->note_cur = (float)v->note;
   v->vibph += 5.6f * dts; if (v->vibph >= 1) v->vibph -= 1;
   float vd = s->pvib * press;
   if (s->vibd > 0 && v->t > s->vibdly) { float rmp = (v->t - s->vibdly) * 3.0f; vd += s->vibd * (rmp > 1 ? 1 : rmp); }
+  float mr = 0;                                       /* MOTION: the late vibrato and tremolo, faded in over a quarter of a second after DELAY */
+  v->mt += dts;
+  if ((p->vib > 0 || p->trem > 0) && v->mt > p->vdly) { mr = (v->mt - p->vdly) * 4.0f; if (mr > 1) mr = 1; vd += p->vib * mr; }
   float pn = v->note_cur + v->bend * p->glide + (vd != 0 ? vd * fsin(v->vibph) : 0.0f);
   float freq = f_mtof(pn);
   if (freq > SR * 0.45f) freq = SR * 0.45f;
@@ -533,6 +558,7 @@ static void voice_render(vrender *v, int idx, float *out)
   float pa = s->pamp, pe = press > 1 ? 1 : press;
   float vg = v->vel * (0.35f + 0.65f * v->vel); vg += (1.0f - vg) * pa * 0.5f;   /* (a sound that PRESS drives listens less to the strike) */
   float g1 = vg * (1.0f - pa + pa * pe * (0.3f + 0.7f * pe) * 1.25f) * s->gain;
+  if (mr > 0 && p->trem > 0) g1 *= 1.0f - p->trem * mr * (0.5f - 0.5f * fsin(v->vibph + 0.25f));   /* (in step with the vibrato) */
   float g0 = v->g, dg = (g1 - g0) * (1.0f / (float)n);
   v->g = g1;
   float mod = s->pmod * press + s->smod * slide;
@@ -800,7 +826,12 @@ void fp_block_voices(int first, int last, int bus)
    The loop clock is 32 bits wide and goes round; only differences are ever looked at. */
 typedef struct { uint32_t w0, w1; } fp_ev;
 static fp_ev EVP[FP_EV_CHUNKS][FP_EV_CHUNK] FP_BIG;
-static uint8_t ch_free[FP_EV_CHUNKS]; static int ch_nfree;
+#if FP_EV_CHUNKS > 256
+typedef uint16_t fp_chunk;                           /* (a piece of loop memory: its number) */
+#else
+typedef uint8_t fp_chunk;
+#endif
+static fp_chunk ch_free[FP_EV_CHUNKS]; static int ch_nfree;
 enum { E_ON = 1, E_OFF, E_BEND, E_PRESS, E_SLIDE, E_GBEND, E_GPRESS, E_GSLIDE, E_GOFF };
 #define EV_T(e)    ((e).w0 & 0xFFFFFFu)
 #define EV_KIND(e) ((e).w0 >> 24)
@@ -814,11 +845,12 @@ typedef struct {
   take_t takes[FP_TAKES]; lap_t laps[FP_LAPS];
   uint32_t rec_c0, rec_base;                         /* when REC arrived, and where the layer begins in the music (latency) */
   uint32_t rec_ck, rec_bk;                           /* the same two, for the round being written */
+  uint32_t top;                                      /* a moment the part's loop was at its top (its first layer's start) */
   int rec_lap;                                       /* the lap being written */
   int serial;
   uint16_t t_serial[FP_TOUCH]; uint8_t t_rec[FP_TOUCH];
   float t_last[FP_TOUCH][3], g_last[3];
-  uint8_t chunk[FP_EV_CHUNKS]; int nchunk;           /* the pieces of loop memory it holds, in order */
+  fp_chunk chunk[FP_EV_CHUNKS]; int nchunk;           /* the pieces of loop memory it holds, in order */
 } part_t;
 static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
@@ -829,7 +861,7 @@ static ltouch LT[FP_TOUCH];
 static void field_take(int pi), field_release(int pi), field_printed(int pi), field_clear(int pi);
 static int fields_alive(void);
 
-static inline fp_ev *eva(int pi, int i) { return &EVP[PP[pi].chunk[i >> 6]][i & (FP_EV_CHUNK - 1)]; }
+static inline fp_ev *eva(int pi, int i) { return &EVP[PP[pi].chunk[(uint32_t)i / FP_EV_CHUNK]][(uint32_t)i % FP_EV_CHUNK]; }
 static int rec_open(const part_t *p) { return p->state == PS_REC || p->state == PS_DUB; }
 
 /* ---- the pool ---- */
@@ -939,6 +971,7 @@ static void rec_release_touches(int pi)                /* a layer ends: what is 
   if (gon[pi][G_LIVE]) ev_put(pi, E_GOFF, 0xFFFF, 0);
 }
 
+static void rec_stop(int pi);
 static void rec_finalize(int pi, int L)                /* the first layer of a part gets its length */
 {
   part_t *p = &PP[pi];
@@ -961,8 +994,16 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
     lp->count++;
   }
   tk->nev = p->nev - tk->ev0;
-  p->L = L; p->Lsave = L; p->target = 0;
-  if (!M) { M = L; origin = p->rec_c0; for (int j = 0; j < FP_PARTS; j++) if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); } }
+  p->L = L; p->Lsave = L; p->target = 0; p->top = p->rec_base;
+  if (!M) {
+    M = L; origin = p->rec_c0;
+    for (int j = 0; j < FP_PARTS; j++) {
+      if (j != pi && PP[j].nredo) { PP[j].nredo = 0; part_trim(j); }
+      /* a first layer that waits for its bars (it began over a field) while this one set the length: it is cut to
+         this length, or 2, 4, 8 times it, as any part's first layer is now. Else the two loops drift apart */
+      if (j != pi && PP[j].state == PS_REC && PP[j].target && PP[j].target % M && M % PP[j].target) { PP[j].target = 0; rec_stop(j); }
+    }
+  }
   for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) lap_seek(p, &p->laps[j], pi);
   p->state = PS_PLAY;
   part_trim(pi);
@@ -1031,7 +1072,11 @@ static void part_redo(int pi)
 {
   part_t *p = &PP[pi];
   if (!p->nredo || rec_open(p) || p->ntakes >= FP_TAKES) return;
-  if (!p->L) { if (M && p->Lsave % M) { p->nredo = 0; part_trim(pi); return; } p->L = p->Lsave; if (!M) { M = p->L; origin = clk; } }
+  if (!p->L) {
+    if (M && p->Lsave % M) { p->nredo = 0; part_trim(pi); return; }
+    p->L = p->Lsave;
+    if (!M) { M = p->L; origin = p->top + (clk - p->top) / (uint32_t)M * (uint32_t)M; }   /* (the clock goes on from where its loop is) */
+  }
   take_t *tk = &p->takes[p->ntakes];
   p->ntakes++; p->nredo--; p->nlaps = tk->lap0 + tk->nlaps; p->nev = tk->ev0 + tk->nev;
   for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) { p->laps[j].open = 0; lap_seek(p, &p->laps[j], pi); }
@@ -1310,7 +1355,10 @@ const char *const FP_FX_NAME[FP_FX] = { "REPEAT 1", "REPEAT 1/2", "REPEAT 1/4", 
 enum { FX_RPT1, FX_RPT2, FX_RPT4, FX_RISE, FX_REV, FX_STOP, FX_HALF, FX_DBL, FX_WOB, FX_CRUSH, FX_LP, FX_HP, FX_GATE, FX_PUMP, FX_ECHO, FX_FREEZE };
 
 /* the chorus: a short line, two heads that drift */
-#define CHN 1024
+#ifndef FP_CHO_N
+#define FP_CHO_N 1024                               /* (a power of two, longer than 21 ms) */
+#endif
+#define CHN FP_CHO_N
 static float cho_buf[CHN]; static int cho_w, cho_live; static float cho_p1, cho_p2 = 0.3f, cho_d1, cho_d2;
 
 /* the echo, at half the sample rate, 16 bits: two lines that throw the sound across */
@@ -1344,10 +1392,13 @@ typedef struct { int mode; uint32_t p0; int32_t L, j; float pos, rate; } reader;
 static reader rd_cur, rd_old;
 static float xf = 1;
 static int cur_tm = -1;
-#define WBN 2048
+#ifndef FP_WOB_N
+#define FP_WOB_N 2048                               /* (a power of two, longer than 33 ms) */
+#endif
+#define WBN FP_WOB_N
 static int16_t wob_buf[2][WBN]; static int wob_w, wob_fill; static float wob_mix, wob_ph, wob_ph2, wob_d;
 static float crush_mix, crush_hold[2], crush_cnt;
-static svf lpf[2], hpf[2]; static float lp_cut = 19000, hp_cut = 20, gate_g = 1, pump_g = 1;
+static svf lpf[2], hpf[2]; static float lp_cut = 19000, hp_cut = 20, lp_mix, hp_mix, gate_g = 1, pump_g = 1;
 static uint32_t blk_beat0;                           /* the beat clock at the block's start */
 
 static inline void hread(uint32_t ip, float fr, float *l, float *r)
@@ -1421,7 +1472,7 @@ static float smooth_lvl[FP_PARTS], smooth_pan[FP_PARTS];
 void fp_engine_init(float sr)
 {
   SR = sr; ISR = 1.0f / sr;
-  for (int i = 0; i <= 1024; i++) {                    /* the sine, from its series, a quarter at a time */
+  for (int i = 0; i <= 1025; i++) {                    /* the sine, from its series, a quarter at a time */
     int qd = (i >> 8) & 3, r = i & 255;
     float x = (float)((qd & 1) ? 256 - r : r) * (1.5707963f / 256.0f), x2 = x * x;
     float y = x * (1.0f - x2 * (1.0f / 6.0f - x2 * (1.0f / 120.0f - x2 * (1.0f / 5040.0f - x2 * (1.0f / 362880.0f - x2 * (1.0f / 39916800.0f))))));
@@ -1437,9 +1488,10 @@ void fp_engine_init(float sr)
   }
   ap_len[0] = (int)(142 * sr * (0.5f / 48000.0f)); ap_len[1] = (int)(379 * sr * (0.5f / 48000.0f));
   for (int i = 0; i < 2; i++) { if (ap_len[i] > 250) ap_len[i] = 250; if (ap_len[i] < 4) ap_len[i] = 4; }
-  beat_len = sr * 0.5f; ec_time = beat_len * 0.75f;
+  beat_len = sr * 0.5f;
+  ec_time = beat_len * 0.375f; while (ec_time > FP_ECHO_N - 8) ec_time *= 0.5f;   /* as the render's own target: 0.75 of a beat is past the buffer's end */
   cho_d1 = 0.012f * sr; cho_d2 = 0.016f * sr;
-  ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (uint8_t)i;
+  ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (fp_chunk)i;
   static const int DEF_SOUND[FP_PARTS] = { 27, 7, 0, 12 };
   for (int i = 0; i < FP_PARTS; i++) {
     fp_part_prm *p = &fp_prm.part[i];
@@ -1447,6 +1499,7 @@ void fp_engine_init(float sr)
     p->tone = p->attack = p->release = p->space = p->press = p->slide = 0.5f; p->glide = 1.0f;
     p->level = 0.8f; p->pan = i == 2 ? 0.2f : i == 0 ? -0.1f : 0.0f;
     p->density = 1.0f; p->drift = 0.0f; p->rate = 1; p->stay = 2; p->dice = 1;
+    p->porta = p->vib = p->trem = 0.0f; p->vdelay = 0.3f;
     PR[i].dens = 65536u; PR[i].rate = 1; PR[i].stay = 2; PR[i].hold = 4; FD[i].k = -1;
     PR[i].atk = PR[i].rel = 1; PR[i].press = PR[i].slide = PR[i].glide = 1; PR[i].tone = 0.5f; PR[i].space = 1.0f; PR[i].level = 0.8f; PR[i].sound = DEF_SOUND[i];
     smooth_lvl[i] = p->level; smooth_pan[i] = p->pan;
@@ -1520,7 +1573,12 @@ static void command(const fp_cmd *c)
       voice_off((uint32_t)i + 1, 0.8f); LT[i].on = 0;
       if (p->t_rec[i]) { ev_put(LT[i].part, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
     }
-    for (int i = 0; i < FP_PARTS; i++) { group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); } }
+    for (int i = 0; i < FP_PARTS; i++) {
+      /* the pad let go of the keys' notes: a layer being written says so too, or it plays the last bend and pressure
+         on from its next round's first note (as C_GLOBAL's "off" does) */
+      if (gon[i][G_LIVE] && rec_open(&PP[i])) { ev_put(i, E_GOFF, 0xFFFF, 0); PP[i].g_last[0] = PP[i].g_last[1] = PP[i].g_last[2] = -99; }
+      group_move(i, G_LIVE, 3, 0); if (c->a) { field_clear(i); voices_off_where(i, G_LIVE, 0); }
+    }
     break;
   default: break;
   }
@@ -1570,6 +1628,10 @@ void fp_block_begin(int frames)
     p->oct = u->oct < -2 ? -2 : u->oct > 2 ? 2 : u->oct;
     p->dens = (uint32_t)(f_clamp(u->density, 0, 1) * 65536.0f);
     p->drift = f_clamp(u->drift, 0, 1); p->dp = (uint32_t)(p->drift * 65536.0f);
+    { float k = f_clamp(u->porta, 0, 1); p->porta = k * k * 0.6f;              /* GLIDE: up to 0.6 s more (half way: 0.15 s) */
+      p->vib = f_clamp(u->vib, 0, 1);                                            /* VIBRATO: up to a semitone either way (30: a chip lead's) */
+      p->vdly = f_clamp(u->vdelay, 0, 1) * 1.2f;                                 /* DELAY: up to 1.2 s */
+      p->trem = f_clamp(u->trem, 0, 1) * 0.9f; }                                 /* TREMOLO: down to a tenth at its deepest */
     p->hold = p->drift > 0.66f ? 1 : p->drift > 0.33f ? 2 : 4;
     p->rate = u->rate < 0 ? 0 : u->rate >= FP_RATES ? FP_RATES - 1 : u->rate;
     p->stay = u->stay < 0 ? 0 : u->stay >= FP_STAYS ? FP_STAYS - 1 : u->stay;
@@ -1657,6 +1719,7 @@ void fp_block_end(float *out_l, float *out_r)
   float outg = vol * (1.0f / (0.6f + 0.4f * drive)) * 1.25f;
   float opk = 0;
   const float xfi = 1.0f / (SR * 0.006f);
+  const float xfade = 1.0f / (SR * 0.005f);         /* (LOWPASS and HIPASS come and go in 5 ms) */
   const int half = FP_SUB / 2;
 
   for (int s = 0; s < blk_sub; s++) {
@@ -1814,18 +1877,30 @@ void fp_block_end(float *out_l, float *out_r)
 
     /* LOWPASS, HIPASS */
     lp_cut += (lp_target - lp_cut) * fcoef; hp_cut += (hp_target - hp_cut) * fcoef;
-    if (lp_cut < 18000.0f) {
+    /* each filter fades in over a few milliseconds from a line at rest, and out again before it rests: no step where
+       it comes and goes */
+    if (lp_cut < 18000.0f || lp_mix > 0.0f) {
       svfc c; svf_set(&c, lp_cut, 1.3f);
-      float a1 = lpf[0].ic1, a2 = lpf[0].ic2, b1_ = lpf[1].ic1, b2_ = lpf[1].ic2, v1, v2;
-      for (int k = 0; k < FP_SUB; k++) { SVF_STEP(a1, a2, c, ol[k], v1, v2); ol[k] = v2; SVF_STEP(b1_, b2_, c, orr[k], v1, v2); orr[k] = v2; }
+      float a1 = lpf[0].ic1, a2 = lpf[0].ic2, b1_ = lpf[1].ic1, b2_ = lpf[1].ic2, v1, v2, m = lp_mix, dm = lp_cut < 18000.0f ? xfade : -xfade;
+      for (int k = 0; k < FP_SUB; k++) {
+        m = f_clamp(m + dm, 0.0f, 1.0f);
+        SVF_STEP(a1, a2, c, ol[k], v1, v2); ol[k] += (v2 - ol[k]) * m; SVF_STEP(b1_, b2_, c, orr[k], v1, v2); orr[k] += (v2 - orr[k]) * m;
+      }
+      lp_mix = m;
       lpf[0].ic1 = snap0(a1); lpf[0].ic2 = snap0(a2); lpf[1].ic1 = snap0(b1_); lpf[1].ic2 = snap0(b2_);
-    } else { lpf[0].ic1 = lpf[0].ic2 = lpf[1].ic1 = lpf[1].ic2 = 0; }
-    if (hp_cut > 25.0f) {
+      if (m <= 0.0f) lpf[0].ic1 = lpf[0].ic2 = lpf[1].ic1 = lpf[1].ic2 = 0;
+    }
+    if (hp_cut > 25.0f || hp_mix > 0.0f) {
       svfc c; svf_set(&c, hp_cut, 1.1f);
-      float a1 = hpf[0].ic1, a2 = hpf[0].ic2, b1_ = hpf[1].ic1, b2_ = hpf[1].ic2, v1, v2;
-      for (int k = 0; k < FP_SUB; k++) { SVF_STEP(a1, a2, c, ol[k], v1, v2); ol[k] = ol[k] - c.k * v1 - v2; SVF_STEP(b1_, b2_, c, orr[k], v1, v2); orr[k] = orr[k] - c.k * v1 - v2; }
+      float a1 = hpf[0].ic1, a2 = hpf[0].ic2, b1_ = hpf[1].ic1, b2_ = hpf[1].ic2, v1, v2, m = hp_mix, dm = hp_cut > 25.0f ? xfade : -xfade;
+      for (int k = 0; k < FP_SUB; k++) {
+        m = f_clamp(m + dm, 0.0f, 1.0f);
+        SVF_STEP(a1, a2, c, ol[k], v1, v2); ol[k] -= (c.k * v1 + v2) * m; SVF_STEP(b1_, b2_, c, orr[k], v1, v2); orr[k] -= (c.k * v1 + v2) * m;
+      }
+      hp_mix = m;
       hpf[0].ic1 = snap0(a1); hpf[0].ic2 = snap0(a2); hpf[1].ic1 = snap0(b1_); hpf[1].ic2 = snap0(b2_);
-    } else { hpf[0].ic1 = hpf[0].ic2 = hpf[1].ic1 = hpf[1].ic2 = 0; }
+      if (m <= 0.0f) hpf[0].ic1 = hpf[0].ic2 = hpf[1].ic1 = hpf[1].ic2 = 0;
+    }
 
     /* GATE, PUMP: on the beat the first loop made */
     if (gate_on || pump_on || gate_g < 0.999f || pump_g < 0.999f) {
@@ -1846,12 +1921,18 @@ void fp_block_end(float *out_l, float *out_r)
     }
 
     /* drive, volume, and never past the ends */
+#ifdef FP_OUTPUT                                       /* (a build with an output stage of its own: FP_OUTPUT(l, r, n)) */
+    FP_OUTPUT(ol, orr, FP_SUB);
+    for (int k = 0; k < FP_SUB; k++) { float a = f_abs(ol[k]), b = f_abs(orr[k]); if (b > a) a = b; if (a > opk) opk = a; }
+    (void)drive; (void)outg;
+#else
     for (int k = 0; k < FP_SUB; k++) {
       float yl = f_tanh(ol[k] * drive) * outg, yr = f_tanh(orr[k] * drive) * outg;
       if (yl > 1) yl = 1; if (yl < -1) yl = -1; if (yr > 1) yr = 1; if (yr < -1) yr = -1;
       ol[k] = yl; orr[k] = yr;
       float a = yl < 0 ? -yl : yl; if (a > opk) opk = a;
     }
+#endif
   }
 
   /* ---- for the screen ----------------------------------------------------------------------------------------- */
@@ -1868,7 +1949,11 @@ void fp_block_end(float *out_l, float *out_r)
     const part_t *p = &PP[i];
     fp_st.state[i] = p->state; fp_st.len[i] = p->L; fp_st.takes[i] = p->ntakes; fp_st.redo[i] = p->nredo; fp_st.target[i] = p->target;
     fp_st.events[i] = p->nev; fp_st.rec_frames[i] = rec_open(p) ? (int32_t)(clk - p->rec_c0) : 0;
-    if (p->L) { int32_t r = (int32_t)(clk - origin) % p->L; fp_st.pos[i] = r < 0 ? r + p->L : r; } else fp_st.pos[i] = 0;
+    if (p->L) {                                      /* where its own loop is: from its top, which need not be the first loop's */
+      uint32_t d = clk - p->top;
+      if (d >= 0x40000000u) { PP[i].top += d / (uint32_t)p->L * (uint32_t)p->L; d = clk - p->top; }   /* (the top keeps up with the clock) */
+      fp_st.pos[i] = (int32_t)(d % (uint32_t)p->L);
+    } else fp_st.pos[i] = 0;
     float pk = b0->pk[i] > b1->pk[i] ? b0->pk[i] : b1->pk[i];
     fp_st.peak[i] = pk > fp_st.peak[i] ? pk : fp_st.peak[i] * 0.82f;
   }
@@ -1877,6 +1962,7 @@ void fp_block_end(float *out_l, float *out_r)
     for (int k = 0; k < f->n; k++) { fp_st.f_note[i][k] = f->note[k]; fp_st.f_w[i][k] = f->w[k]; }
     fp_st.f_n[i] = f->n; fp_st.f_steps[i] = f->steps; fp_st.f_step[i] = f->n && (running || !M) ? f->k : -1;
   }
+  if (M > 0) { int32_t r = (int32_t)(clk - origin) % M; fp_st.m_pos = r < 0 ? r + M : r; } else fp_st.m_pos = 0;
   fp_st.master_len = M; fp_st.running = running; fp_st.fx_active = (int32_t)mask; fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
   fp_st.out_peak = opk > fp_st.out_peak ? opk : fp_st.out_peak * 0.85f;
   fp_st.blocks++;

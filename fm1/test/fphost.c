@@ -6,7 +6,7 @@
  *
  * A script is one command a line ('#' starts a comment):
  *   set NAME VALUE          a setting. A part's, with the part's number 0..3 at its end: sound tone attack release
- *                           space press slide glide level pan (as the engine takes them: 0..1, pan -1..1), oct, mute,
+ *                           space press slide glide level pan porta vib vdelay trem (as the engine takes them: 0..1, pan -1..1), oct, mute,
  *                           density drift (0..1), rate stay (their steps), dice (1..99). The whole instrument's: fx_depth drive echo
  *                           reverb volume after latency tempo. The player's: mode keys_part key_press octave mpe bend
  *                           slide_abs grid key scale grid_oct
@@ -19,7 +19,8 @@
  *   wait X                  let time pass: 250 (milliseconds), 2.5s, 4b (beats at the tempo now), 10k (blocks)
  *   wav FILE | wavstop      what comes out from here on, 16 bits stereo
  *   mark TEXT               a line in the trace
- *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), time
+ *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), fx (the effects on,
+ *                           and those latched), time
  * The trace also has a line for every note that starts: "on FRAME PART NOTE VEL OWN" (OWN: 1.. a touch, L a loop's
  * note, F a field's). */
 #include <stdio.h>
@@ -127,6 +128,7 @@ static int set_part(const char *n, double v)
     F("tone", tone) F("attack", attack) F("release", release) F("space", space) F("press", press) F("slide", slide)
     F("glide", glide) F("level", level) F("pan", pan)
     F("density", density) F("drift", drift) I("rate", rate) I("stay", stay) I("dice", dice)
+    F("porta", porta) F("vib", vib) F("vdelay", vdelay) F("trem", trem)
 #undef F
 #undef I
     return 0;
@@ -178,6 +180,8 @@ static void print(const char *what, const char *arg)
                         (double)fp_st.v_pitch[i], (double)fp_st.v_press[i], (double)fp_st.v_slide[i],
                         (double)fp_st.v_amp[i]);
         fprintf(trace, "\n");
+    } else if (!strcmp(what, "fx")) {
+        fprintf(trace, "fx %u mask %x latch %x\n", frames, (unsigned)fp_fx_mask, (unsigned)fpp_st.fx_latch);
     } else if (!strcmp(what, "field")) {
         int p = arg ? atoi(arg) & 3 : 0;
         fprintf(trace, "field %u %d dice %d step %d n %d", frames, p, fp_st.f_dice[p], fp_st.f_step[p], fp_st.f_n[p]);

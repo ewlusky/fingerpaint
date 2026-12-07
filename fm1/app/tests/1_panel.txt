@@ -34,23 +34,42 @@ turn K1 3
 expect tone2 56
 tap HOME
 expect kpage 1
+# MOTION (GLIDE VIBRATO DELAY TREMOLO): the selected part's (part 3)
 turn ALGO 1
 expect kpage 2
+expect porta2 0
+expect vdelay2 30
+turn K1 5
+expect porta2 10
+turn K2 10
+expect vib2 20
+turn K4 3
+expect trem2 6
+shot motion.png
+turn K1 -5
+turn K2 -10
+turn K4 -3
+expect porta2 0
+expect vib2 0
+expect trem2 0
+turn ALGO 1
+expect kpage 3
 turn K4 -5
 expect level3 70
 shot mix.png
 turn ALGO 1
-expect kpage 3
+expect kpage 4
 turn K1 5
 expect depth 60
 shot fxknobs.png
 turn ALGO 1
-expect kpage 4
+expect kpage 5
 shot diceknobs.png
 turn ALGO 1
 expect kpage 0
 turn ALGO -1
-expect kpage 4
+expect kpage 5
+turn ALGO -1
 turn ALGO -1
 turn ALGO -1
 turn ALGO -1
@@ -93,9 +112,9 @@ turn K1 -1
 expect mpe 0
 turn SELECT 5
 expect row 10
-turn PRESET -1
+turn K1 -1
 expect scale 6
-turn PRESET 1
+turn K1 1
 expect scale 7
 turn SELECT 20
 expect row 17

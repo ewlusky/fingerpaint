@@ -4,11 +4,12 @@ FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop
 no computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play
 too, and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository:
 the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since
-1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice").
+1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
+since 1.1 the glide and late vibrato of a chip-game lead (MOTION).
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.0, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
+**Status: 1.1, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
 120 checks listen to what they play, and hold everything 0.9 could do to how it sounded there), the whole firmware
 in fm1-base's host simulator (six scripts press the buttons and keys and send the pad's MIDI, with a picture of the
 screen at every step), and its package is built on GitHub. Three things only an FM-1 can tell: how much of
@@ -67,7 +68,7 @@ range of 48. MIDI channel 1 is taken for a keyboard. SETUP changes that (MPE: AU
 Three things play by dice, and all three are worked out from a number, never drawn: the same number gives the same
 music every time, so nothing is lost by trying, and everything can be put back.
 
-**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME four times) belongs to the selected part:
+**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME five times) belongs to the selected part:
 
 - **DENSITY** is how much of the part plays. At 100 a loop plays every note as it was recorded. Turned down, its soft
   notes drop out first, the same ones every time round, and every lower setting is a thinning of the one above it:
@@ -155,10 +156,18 @@ The knobs' pages:
 | Page | KNOB 1 | KNOB 2 | KNOB 3 | KNOB 4 |
 | --- | --- | --- | --- | --- |
 | PLAY (the selected part) | TONE | SPACE (its share of echo and reverb) | PRESS (how much pressure does) | SLIDE (how much slide does) |
-| SOUND (the selected part) | ATTACK | RELEASE | GLIDE (how far a glide bends) | PAN |
+| SOUND (the selected part) | ATTACK | RELEASE | BEND (how far a finger's sideways glide bends) | PAN |
+| MOTION (the selected part) | GLIDE (notes slide into each other, OFF to 600 ms) | VIBRATO (a late one, up to a semitone) | DELAY (until the vibrato and tremolo come, 0 to 1.2 s) | TREMOLO (its depth) |
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
 | FX | DEPTH (of the punch-in effects) | ECHO | REVERB | DRIVE |
 | DICE (the selected part) | DENSITY (how much of it plays) | DRIFT (how far it wanders) | RATE (its field's step) | STAY BARS (how long paint lasts) |
+
+**MOTION** is the chip-game lead: turn GLIDE up and every note of the part slides in from the one before it, in the
+time it shows, a chord's notes all from the same place (even played a while later, and on loops and fields too). Turn
+VIBRATO up and a held note wobbles in pitch, but only after DELAY, faded in over a quarter of a second; TREMOLO does the
+same to its level, in step with the vibrato. Every new note starts clean and waits again. At GLIDE OFF, VIBRATO 0 and
+TREMOLO 0 a part sounds as its sound was made (a sound's own glide and vibrato stay; these add to them). Try SAW HERO
+or PULSE HERO with GLIDE 40 ms, VIBRATO 30, DELAY 300 ms.
 
 The keys as the loop pedal (PAINT, or while FX is held):
 
@@ -187,7 +196,7 @@ messages.
 
 ## SETUP
 
-GLO twice. SELECT picks a row, any knob changes it, SAVE keeps it.
+GLO twice. SELECT picks a row, KNOB 1 changes it, SAVE keeps it.
 
 | Row | |
 | --- | --- |
