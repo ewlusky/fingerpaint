@@ -24,6 +24,11 @@ gets its vibrato late, then the effects and the dice).
 late, as in a chip-game lead); thirty sounds instead of twenty; every value on exactly one knob. Settings saved by
 1.0 are taken over.
 
+**What is new in 1.2:** PLAY with nothing recorded plays a 24-second demo built of real loops (play a note and the
+loops are yours to layer on; STOP or CLEAR ends it); a FIELD now listens to the order you play in and plays on in that style; in a
+DAW it follows the tempo, lays loops on the DAW's bars and starts, stops and jumps with it; HOME's help fits on two
+pages.
+
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
 by Bluetooth MIDI or USB (8 voices, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
 play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twenty voices and longer lines.
