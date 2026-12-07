@@ -10,12 +10,15 @@ play in.
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.2, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
-142 checks listen to what they play, and hold everything 0.9 could do to how it sounded there), the whole firmware
-in fm1-base's host simulator (six scripts press the buttons and keys and send the pad's MIDI, with a picture of the
-screen at every step), and its package is built on GitHub. Three things only an FM-1 can tell: how much of
-the chip's time eight voices and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on
-the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
+**Status: 1.2, installed and played on a real FM-1** (7 December 2026, from a PC with the install page, 14 minutes on
+Windows: it starts, a loop records and plays, an effect punches in, PLAY stops and starts it again; nothing crashed,
+the sound timer was never more than 0.1 ms late, and the USB output was clean, no clipping and no dropouts). Its
+sound engine and player are also tested on a bench (`fm1/test/check.py`: 142 checks listen to what they play, and
+hold everything 0.9 could do to how it sounded there), the whole firmware in fm1-base's host simulator (six scripts
+press the buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is
+built on GitHub. Three things are still to try with a pad on the hardware: how much of the chip's time eight voices
+and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on the USB port behind a powered
+hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
 "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
