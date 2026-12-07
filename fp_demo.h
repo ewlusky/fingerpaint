@@ -11,6 +11,7 @@
  * where it is (fpv_demo_phase). */
 
 #define DM_FINGERS 6
+#define DM_VEL 0.6f                                  /* (the demo's touches softer: it sits with other firmwares, about -13 LUFS) */
 enum { DS_REC, DS_TOUCH, DS_PHASE, DS_END };
 enum { DZ_FLAT, DZ_SWELL, DZ_LEAN };                 /* the pressure while a finger is down */
 #define DF_AUTO  1                                   /* a key: no pressure of its own */
@@ -108,7 +109,7 @@ static void demo_run(int n)
       if (f->on) fp_send_audio(C_OFF, FP_DEMO_SLOT + k, 0, 0, 0.5f, 0);
       f->on = 1; f->part = s->part; f->t0 = s->t; f->len = s->len; f->z = s->z; f->dy = s->dy; f->shape = s->shape;
       f->autop = (s->flags & DF_AUTO) != 0;
-      fp_send_audio(C_ON, FP_DEMO_SLOT + k, s->part, s->note, s->vel,
+      fp_send_audio(C_ON, FP_DEMO_SLOT + k, s->part, s->note, s->vel * DM_VEL,
                     (float)((f->autop ? ON_AUTO : 0) | (s->flags & DF_PAINT ? ON_PAINT : 0)));
       if (!f->autop) fp_send_audio(C_PRESS, FP_DEMO_SLOT + k, 0, 0, dm_press(f, 0), 0);
     }
