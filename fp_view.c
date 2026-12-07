@@ -104,6 +104,12 @@ static void field_text(int t, char *b)               /* "5 NOTES PAINTED" */
 }
 static const uint32_t MODE_COL[MODE_COUNT] = { TEXT, PINK, CYAN, ORANGE, VIOLET };
 static uint32_t mode_col(void) { return MODE_COL[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
+static int blank(void)                                 /* nothing recorded or painted anywhere: PLAY would start the demo */
+{
+  if (fp_st.master_len > 0) return 0;
+  for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
+  return 1;
+}
 
 /* where a sounding voice sits on the grid (u from the left, v from the bottom, in pads), how hard, how loud */
 /* A glide (MOTION) slides the dot from the pad it left to the pad it goes to, as far as the pitch has got. */
@@ -351,7 +357,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.2.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.2.1 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -463,6 +469,7 @@ void view_draw(uint16_t *fb)
     else if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
     else if (fp_st.master_len) { b[0] = 0; cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, fp_st.running ? TEXT : DIM, VG_RIGHT); }
     else if (fp_st.f_n[0] + fp_st.f_n[1] + fp_st.f_n[2] + fp_st.f_n[3] > 0) { b[0] = 0; cat(b, vg_itoa((int)(pget(P_TEMPO) + 0.5f), t), 48); cat(b, " BPM FIELD", 48); vg_text(b, 468, 21, VG_SMALL, VIOLET, VG_RIGHT); }
+    else if (blank()) vg_text("PLAY = A DEMO", 468, 21, VG_SMALL, PINK, VG_RIGHT);   /* a first visit: where the sound is */
     else vg_text("NO LOOP YET", 468, 21, VG_SMALL, DIM, VG_RIGHT);
   }
   /* tabs */
@@ -725,6 +732,8 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
       vg_frame(CV_X - 6, CV_Y - 6, CV_S + 12, CV_S + 12, 2, vg_mix(0x10101C, cur % 4 == 0 ? PCOL[sel] : LINE, 0.8f));
     field_bar(sel, CV_X + 2, 520, 496);
   } else if (fp_st.f_n[sel] > 0) field_bar(sel, CV_X + 2, 524, 496);
+  else if (blank() && mode_now != MODE_FIELD)                                        /* a first visit: where the sound is */
+    vg_text("nothing here yet: press PLAY for a demo · or drag on this grid", CV_X + 250, 521, VG_SMALL, PINK, VG_CENTER);
   else vg_text(mode_now == MODE_FIELD ? "touch to paint notes in · they play on by dice · REC writes them down"
                : "play the pad, the keys or this grid · REC keeps it as a loop", CV_X + 250, 521, VG_SMALL, 0x5A5880, VG_CENTER);
 
