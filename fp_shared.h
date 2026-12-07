@@ -19,6 +19,7 @@
 #define FP_ECHO_N    65536
 #define FP_ROOM_N    36864
 #define FP_OUTPUT(l, r, n) fpv_output(l, r, n)   /* the output stage: fp_host.c (clean, level-matched) */
+#define FP_HOST      1                 /* a host may lead (a DAW): fp_prm.host_* (fp_host.c) */
 void fpv_output(float *l, float *r, int n);
 #include "fm1/app/fpm_engine.h"
 

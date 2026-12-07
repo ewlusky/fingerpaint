@@ -855,8 +855,10 @@ typedef struct {
 } part_t;
 static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
+#ifdef FP_HOST
 static int org_host;                                 /* the first loop was laid while a host played: where its top is in the song */
 static int64_t org_song;
+#endif
 static int running, M, lat;
 typedef struct { uint8_t on, part, note, autop, paint; float vel, bend, press, slide; } ltouch;
 static ltouch LT[FP_TOUCH];
@@ -952,7 +954,9 @@ static void rec_start(int pi)
   if (!running) running = 1;
   uint32_t back = 0;                                 /* a host plays: a first loop begins on the bar REC came in */
   if (!M && fp_prm.host_on && fp_prm.host_pre > 0 && fp_prm.host_pre < (int32_t)(16 * beat_len)) back = (uint32_t)fp_prm.host_pre;
+#ifdef FP_HOST
   if (!M) { org_host = fp_prm.host_on; org_song = fp_prm.host_pos - (int64_t)back; }
+#endif
   if (!M) origin = clk - back;
   take_t *tk = &p->takes[p->ntakes];
   tk->lap0 = p->nlaps; tk->nlaps = 1; tk->ev0 = p->nev; tk->nev = 0;
@@ -1105,10 +1109,14 @@ static void play_from(uint32_t off);
 static void play_all(void) { play_from(0); }          /* every loop from its top */
 static void play_host(void)                          /* the host starts (or jumps): every loop where the song is */
 {
+#ifdef FP_HOST                                       /* (the VIBE's: the FM-1 has no host, and no 64-bit division) */
   int Lmax = 0; for (int i = 0; i < FP_PARTS; i++) if (PP[i].L > Lmax) Lmax = PP[i].L;
   if (!org_host || !Lmax) { play_from(0); return; }
   int64_t d = (fp_prm.host_pos - org_song) % (int64_t)Lmax; if (d < 0) d += Lmax;
   play_from((uint32_t)d);
+#else
+  play_from(0);
+#endif
 }
 static void play_from(uint32_t off)
 {
