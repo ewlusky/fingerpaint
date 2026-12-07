@@ -5,12 +5,13 @@ no computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on
 too, and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository:
 the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since
 1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
-since 1.1 the glide and late vibrato of a chip-game lead (MOTION).
+since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
+play in.
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.1, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
-120 checks listen to what they play, and hold everything 0.9 could do to how it sounded there), the whole firmware
+**Status: 1.2, not yet tried on a real FM-1.** Its sound engine and player are tested on a bench (`fm1/test/check.py`:
+142 checks listen to what they play, and hold everything 0.9 could do to how it sounded there), the whole firmware
 in fm1-base's host simulator (six scripts press the buttons and keys and send the pad's MIDI, with a picture of the
 screen at every step), and its package is built on GitHub. Three things only an FM-1 can tell: how much of
 the chip's time eight voices and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on
@@ -91,8 +92,11 @@ leaned on. The field plays on by itself, a step at a time:
 - **RATE** is the step: 1/4, 1/8, 1/8T, 1/16, 1/16T, 1/32.
 - **DENSITY** is the share of the steps that sound, to the note. The first beat of a bar is the last to go, then the
   other beats, then the eighths between them.
-- Which note a step plays is drawn by weight: the notes you leaned on come up most. About one note in five is tied
-  into the next.
+- Which note a step plays: the field listens to how you played. Notes played one after another are a line, and the
+  field goes on from the notes it has just played the way you went on from them. It joins your steps in new ways
+  rather than playing your line back, and the more of a line you play into it, the more it follows you. Notes struck
+  together are a chord with no order: from those it picks by weight, the notes you leaned on coming up most. A note
+  you played on a beat comes back on beats more than between them. About one note in five is tied into the next.
 - The phrase repeats exactly. It is two bars long before there is a loop, and as long as the first loop after (a
   loop shorter than two bars counts twice or four times). DRIFT lets it change; the dice number picks another phrase.
 - **STAY BARS** is how long paint lasts: 1, 2, 4, 8 or 16 bars, or ALWAYS. As a note fades it is played softer and
@@ -246,9 +250,10 @@ against a pinned hash. `.github/workflows/fm1-build.yml` does all of it on GitHu
 
 The sources: `fm1/app/fpm_engine.c` (the sound engine: voices, loops, fields, effects; floats only, no maths
 library), `fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play) and `app.c` (the
-panel, the screen, the pad's link). The first two know no hardware and build anywhere. `fpm_dice.h` is the dice: a
-roll is a pure function of a seed and of where it is asked, with no state. It is PIKOVIBE FM-1's `pv_dice.h`, copied
-unchanged. `fpm_wt.h` is the wavetables, written by `fm1/tools/wt_make.py`.
+panel, the screen, the pad's link). The first two know no hardware and build anywhere. `db_*.h` are dicebox, the
+generative library the three firmwares share (its source and its bench are in `dicebox/` at the top of this
+repository; these are copies that `dicebox/check.sh` holds to it): `db_dice.h` the dice (a roll is a pure function of
+a seed and of where it is asked, with no state), `db_ear.h` the ear the field listens with. `fpm_wt.h` is the wavetables, written by `fm1/tools/wt_make.py`.
 
 ## Licence and credits
 

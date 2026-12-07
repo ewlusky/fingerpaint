@@ -1,5 +1,6 @@
 # FINGERPAINT, FM-1 edition (fm1/): tests it and builds its package on GitHub.
-#   check    the sound engine and the player on a bench of their own (fm1/test/check.py): no fm1-base, no toolchain
+#   check    dicebox's own bench (dicebox/test.sh) and the copy in fm1/app, then the sound engine and the player on a
+#            bench of their own (fm1/test/check.py): no fm1-base, no toolchain
 #   host     the app in fm1-base's host simulator on the runner: fm1/app/tests/*.txt press the buttons and the keys
 #            and send the pad's MIDI, the log says what was checked, the screenshots are in the log as base64 PNG
 #   package  the real thing: fm1/out/fingerpaint-fm1-<version>.fwsc, identity FM-1_953
@@ -13,7 +14,7 @@ name: fm1-build
 on:
   push:
     branches: ['main', 'claude/**']
-    paths: ['.github/workflows/fm1-build.yml', 'fm1/**']
+    paths: ['.github/workflows/fm1-build.yml', 'fm1/**', 'dicebox/**']
   workflow_dispatch:
 
 permissions:
@@ -34,6 +35,11 @@ jobs:
 
       - name: numpy (Ubuntu's own package)
         run: sudo apt-get install -y -qq python3-numpy
+
+      - name: dicebox on its bench, and the copy the firmware builds with
+        run: |
+          sh dicebox/test.sh
+          sh dicebox/check.sh fm1/app
 
       - name: The engine and the player on the bench
         run: sh fm1/build.sh check

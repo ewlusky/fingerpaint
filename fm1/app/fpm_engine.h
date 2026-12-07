@@ -5,7 +5,7 @@
  * times a block (begin, the voices – on one core or two –, end) and reads fp_st for the screen.
  *
  * What a part plays by itself: its loop (what the fingers did, layer on layer) and its field (notes that were painted
- * and are played on by dice, fpm_dice.h). DENSITY and DRIFT are for both: how much of it sounds, and how far it
+ * and are played on by dice, db_dice.h). DENSITY and DRIFT are for both: how much of it sounds, and how far it
  * wanders from what was played. At DENSITY 1 and DRIFT 0 a loop is exactly what was played, every time round.
  *
  * Who writes what: the main loop writes fp_prm (but each part's mute) and sends commands with fp_send; the player

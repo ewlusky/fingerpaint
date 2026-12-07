@@ -1,9 +1,12 @@
-/* The dice core: chance that can be kept, played again and cleared.
+/* dicebox: the dice core. Chance that can be kept, played again and cleared.
  * SPDX-License-Identifier: MIT - Copyright (c) 2026 Evan (ewlusky).
  *
  * One header, plain C, whole numbers only (32-bit: no 64-bit multiply, no division by anything but a caller's own
- * number, no floats), nothing kept between calls except the small ring at the end. It is not PIKOVIBE's alone: FMLOOP
- * and FINGERPAINT can take the file as it is, and so can the VIBE FM editions.
+ * number, no floats), nothing kept between calls except the small ring at the end. It is shared by PIKOVIBE, FMLOOP
+ * and FINGERPAINT, on the FM-1 and on the VIBE FM (it was PIKOVIBE's pv_dice.h; the code is unchanged). The rest of
+ * dicebox is built on it: db_ear.h (a phrase learned from what was played), db_harm.h (scales, chords, walks on the
+ * Tonnetz), db_form.h (what repeats and what comes back). The copy in ewlusky/fingerpaint dicebox/ is the one to
+ * change; the firmwares carry copies that dicebox/check.sh holds to it.
  *
  * The rule everything here follows: a roll is not drawn from a generator that moves on, it is worked out from where
  * it is asked. The same seed, lane, variation and step always give the same roll, so
@@ -29,6 +32,8 @@
  * mover on it from Squarp's Hapax. The code is this project's own. */
 #pragma once
 #include <stdint.h>
+
+#define DICEBOX_VERSION "1.0"
 
 /* a 32-bit mix (the last step of MurmurHash3): every bit of x reaches every bit of the result */
 static inline uint32_t dice_mix(uint32_t x)
