@@ -36,7 +36,8 @@ enum {
   P_SELECT = P_MIX + 3 * FP_PARTS,                          /* mix_select 1..4 */
   P_PART0,                                                  /* then TK_COUNT per part */
   P_PADFEEL = P_PART0 + TK_COUNT * FP_PARTS,                /* 1.3: the Lightpad's sensitivities (fpm_pad.c), at the end: */
-  P_COUNT                                                   /*   every index before it stays what it was */
+  P_MIDIOUT,                                                /* 1.3.1: MIDI OUT (fp_host.c): OFF, ALL PARTS, NO DRUMS, THIS PART */
+  P_COUNT                                                   /*   every index before them stays what it was */
 };
 #define PT(t, k) (P_PART0 + (t) * TK_COUNT + (k))
 #define PM_LEVEL(t) (P_MIX + (t) * 3)
@@ -48,7 +49,12 @@ enum { MODE_DUO, MODE_PAINT, MODE_SHAPE, MODE_SHAPEFX, MODE_FIELD, MODE_COUNT };
 
 /* ---- control -> audio --------------------------------------------------------------------------------------- */
 void fpv_send(int cmd, int a, int b, int c, float v, float w);   /* control flow only: a command for the engine */
-void fpv_audio(float *l, float *r, int frames);                  /* audio flow: any block size, any rate */
+void fpv_audio(float *l, float *r, int frames, int at);          /* audio flow: any block size, any rate (at: where l[0] is
+                                                                    in the host's block, for MIDI OUT's stamps) */
+/* the MIDI queue has one writer at a time: MIDI OUT's notes go from the audio flow, the Lightpad's SysEx from the control
+   flow. Each takes the queue only for the moment it writes, and neither ever waits: refused, it tries again later. */
+int  fpv_midi_take(void);                                        /* 1: the queue is this flow's until fpv_midi_give */
+void fpv_midi_give(void);
 
 /* ---- the demo (fp_demo.h): PLAY with nothing recorded ---------------------------------------------------------- */
 #define FP_DEMO_SLOT (FP_TOUCH - 6)                              /* its touches' slots: the control flow keeps them free */
