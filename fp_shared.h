@@ -35,7 +35,8 @@ enum {
   P_MIX,                                                    /* mix_<n>_level, _pan, _mute for n = 1..4 (SDK 11) */
   P_SELECT = P_MIX + 3 * FP_PARTS,                          /* mix_select 1..4 */
   P_PART0,                                                  /* then TK_COUNT per part */
-  P_COUNT = P_PART0 + TK_COUNT * FP_PARTS
+  P_PADFEEL = P_PART0 + TK_COUNT * FP_PARTS,                /* 1.3: the Lightpad's sensitivities (fpm_pad.c), at the end: */
+  P_COUNT                                                   /*   every index before it stays what it was */
 };
 #define PT(t, k) (P_PART0 + (t) * TK_COUNT + (k))
 #define PM_LEVEL(t) (P_MIX + (t) * 3)

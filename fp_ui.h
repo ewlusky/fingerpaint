@@ -36,6 +36,12 @@ extern uint32_t fx_latch;
 extern float tm[5];
 extern uint32_t mpe_seen;                              /* bit c: channel c + 1 sent a touch */
 extern int bend_from_surface;                          /* the surface said its bend range itself (RPN 0) */
+/* 1.3: the Lightpad, when the MIDI out reaches it (fpm_pad.c): FINGERPAINT sets it up and reads it back */
+extern int pad_on;                                     /* a ROLI block answered our SysEx */
+extern int sustain;                                    /* held notes ring on (CC 64, the stage's HOLD) */
+void  sustain_set(int on);
+int   pad_ok(void);                                    /* a Lightpad answered and FINGERPAINT set it up */
+void  pad_text(char *b, int n);                        /* its state in a line, for SETUP */
 
 float pget(int i);
 void  pset(int i, float v);

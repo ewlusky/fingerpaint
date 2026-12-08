@@ -94,7 +94,46 @@ const S = {
   value: (id) => e.vibe_wasm_param_value(pid[id]),
   at: (t, fn) => steps.push({ t, fn }),
   log: {},
+  // a ROLI Lightpad on the MIDI out and in (what fpm_pad.c talks to): S.lightpad({ cfg }) – it takes setConfig, answers
+  // requestConfig a block later, and its side button steps its own grid (S.side(t)); S.lp.mute = true: it falls silent
+  lightpad: (o = {}) => {
+    S.lp = { cfg: { 2: 1, 0: 1, 1: 1, 3: 48, 6: 74, 7: 2, 15: 0, 10: 50, 11: 100, 12: 127, 13: 64, 14: 127, 22: 0, 23: 0, 5: 0, 4: 0, 20: 4, ...(o.cfg || {}) },
+      sets: [], asks: 0, out: [], mute: false, t0: 0 };
+    return S.lp;
+  },
+  side: (t) => steps.push({ t, fn: () => { const G = [1, 2, 4, 5], g = S.lp.cfg[20], i = G.indexOf(g); S.lp.cfg[20] = G[(i + 1) % 4]; } }),
+  sysex_out: [],
 };
+// ROLI's BLOCKS bit stream (roli_blocks_basics: 7 bits a byte, low bits first) and checksum, for the pretend Lightpad
+function bitsOut() { const b = []; let bits = 0; return { put(v, n) { while (n > 0) { if (!bits) b.push(0); const take = Math.min(7 - bits, n); b[b.length - 1] |= (v & ((1 << take) - 1)) << bits; v = Math.floor(v / (1 << take)); n -= take; bits += take; if (bits >= 7) bits = 0; } }, b }; }
+function bitsIn(d) { let i = 0, bit = 0; return { get(n) { let v = 0, s = 0; while (n > 0 && i < d.length) { const take = Math.min(7 - bit, n); v += ((d[i] >> bit) & ((1 << take) - 1)) * 2 ** s; s += take; n -= take; bit += take; if (bit >= 7) { bit = 0; i++; } } return v; }, left: () => (d.length - i) * 7 - bit }; }
+function cks(p) { let c = p.length & 255; for (const x of p) c = (c + c * 2 + x) & 255; return c & 0x7F; }
+function lpHear(m, t) {                               // a SysEx FINGERPAINT sent: the pad takes it
+  S.sysex_out.push({ t, m });
+  const lp = S.lp; if (!lp || m.length < 9 || m[1] !== 0 || m[2] !== 0x21 || m[3] !== 0x10 || m[4] !== 0x77 || (m[5] & 0x40)) return;
+  const body = m.slice(6, m.length - 2); if (cks(body) !== m[m.length - 2]) { lp.bad = (lp.bad || 0) + 1; return; }
+  const r = bitsIn(body); if (r.get(7) !== 0x10) return;
+  const cmd = r.get(4);
+  if (cmd === 0) { const id = r.get(8), v = r.get(32) | 0; lp.cfg[id] = v; lp.sets.push({ t, id, v }); }
+  else if (cmd === 1) { r.get(32); const id = r.get(8); lp.asks++; if (!lp.mute) lp.out.push(lpReply(id, lp.cfg[id] ?? 0, t)); }
+}
+function lpReply(id, v, t) {
+  const w = bitsOut(); w.put(Math.round(t * 1000) >>> 0, 32); w.put(0x18, 7); w.put(4, 4); w.put(id, 8); w.put(v >>> 0, 32); w.put(0, 32); w.put(127, 32); w.put(0, 7);
+  return [0xF0, 0x00, 0x21, 0x10, 0x77, 0x41, ...w.b, cks(w.b), 0xF7];
+}
+function midiDrain(t) {                               // the firmware's MIDI out queue, as the web player drains it after a block
+  if (!e.vibe_wasm_midi_out) return;
+  const base = e.vibe_wasm_midi_out(), dv = new DataView(e.memory.buffer), w = dv.getUint32(base, true);
+  for (let r = dv.getUint32(base + 4, true); r !== w; r = (r + 1) >>> 0) {
+    const q = base + 16 + (r % 256) * 6, st = dv.getUint8(q + 2), len = dv.getUint8(q + 5);
+    if (!len && st === 0xF0) { const n = dv.getUint32(base + 12, true); if (n >= 2 && n <= 256) lpHear(Array.from(new Uint8Array(e.memory.buffer, base + 1552, n)), t); dv.setUint32(base + 12, 0, true); }
+  }
+  dv.setUint32(base + 4, w, true);
+}
+function lpSpeak() {                                  // what the pad said, into the firmware (VIBE_EV_SYSEX)
+  const lp = S.lp; if (!lp || !lp.out.length || !e.vibe_wasm_sysex_in) return;
+  for (const b of lp.out.splice(0)) { new Uint8Array(e.memory.buffer, e.vibe_wasm_sysex_buf(), b.length).set(b); e.vibe_wasm_sysex_in(b.length); }
+}
 const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);
 scen.default(S);
 const seconds = scen.seconds || 8;
@@ -126,7 +165,9 @@ for (let b = 0; b < total; b++) {
     if (s.mark) marks.push({ name: s.mark, frame: b * block });
     if (s.fn) s.fn(S);
   }
+  lpSpeak();
   const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
+  midiDrain(t);
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
   L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);
   if (vOut >= 0) while (vNext / vFps < t + block / sr) {             /* this block holds the frame's moment */

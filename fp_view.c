@@ -348,7 +348,8 @@ static void draw_setup(void)
   b[0] = 0;
   if (n) { cat(b, vg_itoa(n, t), 96); cat(b, n == 1 ? " channel played · glide reaches " : " channels played · glide reaches ", 96); value_text(P_BEND, t); cat(b, t, 96); cat(b, bend_from_surface ? " st (it said so)" : " st", 96); }
   else cat(b, "nothing yet: channel 1 = the keys, 2-16 = the pad's fingers", 96);
-  vg_text("PAD", 22, 98, VG_BOLD, n ? GREEN : DIM, VG_LEFT); vg_text(b, 84, 98, VG_SMALL, n ? TEXT : DIM, VG_LEFT);
+  if (pad_on) pad_text(b, 96);                       /* a Lightpad answered: what FINGERPAINT set it to */
+  vg_text("PAD", 22, 98, VG_BOLD, n || pad_ok() ? GREEN : DIM, VG_LEFT); vg_text(b, 84, 98, VG_SMALL, n || pad_on ? TEXT : DIM, VG_LEFT);
   vg_text("PAINT", 22, 118, VG_BOLD, PINK, VG_LEFT);
   vg_text("keys C D E F loop · C# D# F# G# mute · G undo · A up: effects", 84, 118, VG_SMALL, DIM, VG_LEFT);
   b[0] = 0; cat(b, "sound out ", 96); cat(b, vg_itoa(vibe_latency_out(), t), 96); cat(b, " frames late: layers land where you heard them", 96);
@@ -357,7 +358,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.2.1 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.3.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
