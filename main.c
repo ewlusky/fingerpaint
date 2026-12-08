@@ -415,7 +415,7 @@ static void demo_tick(void)                          /* each picture: where the 
   if (dm_shown < 0) return;
   int p = fpv_demo_phase();
   if (p == dm_shown || p < 0) return;
-  if (p >= 4) { demo_end("YOUR TURN: HOLD A PAD FOR AN EFFECT"); return; }
+  if (p >= 4) { demo_end("YOUR TURN: PLAY · F5 PUNCHES AN EFFECT"); return; }
   dm_shown = p; select_part(PART[p]); say(SAY[p]);
 }
 
