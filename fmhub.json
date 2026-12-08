@@ -1,19 +1,13 @@
 {
-  "what": "A synth for your fingers that loops what they do: every touch is kept with its pressure, slide and glide. Four parts, a FIELD of painted notes that plays on in the order you played them, 30 wavetable sounds, 16 punch-in effects, dice you can keep. Follows the DAW. Press PLAY for a demo.",
+  "what": "A synth for your fingers that loops what they do: every touch keeps its pressure, slide and glide. It sets up a ROLI Lightpad itself, and MIDI OUT sends it all as MPE. Four parts, a FIELD of painted notes, 30 sounds, 16 punch-in effects. No pad? Drag on the stage or press PLAY.",
   "displayname": "FINGERPAINT",
   "author": "Evan",
   "kinds": [
-    "synth",
-    "groove"
+    "synth"
   ],
-  "video": "https://evanlusky.com/fm1/vibes/fingerpaint/demo.mp4",
+  "video": "https://raw.githubusercontent.com/ewlusky/fingerpaint/main/media/fingerpaint-in-60-seconds.mp4",
   "cheat": "https://github.com/ewlusky/fingerpaint/blob/main/README.md",
   "image": "media/card.png",
   "color": "#F84CA0",
-  "sounds": "own: the MP3s are recordings of FINGERPAINT itself; every sound is synthesized by the firmware, no samples",
-  "smk37": {
-    "what": "The same engine on the FM-1: four looping parts, 30 wavetable sounds, glide and late vibrato like a Mega Man lead, a FIELD that plays on in the order you played, dice you can keep.",
-    "install": "https://evanlusky.com/fm1/native/",
-    "guide": "https://github.com/ewlusky/fingerpaint/blob/main/fm1/README.md"
-  }
+  "sounds": "own"
 }
