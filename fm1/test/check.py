@@ -5,11 +5,17 @@ and Python 3 with numpy. It builds fm1/test/fphost.c, plays scripts through it a
 
     python3 fm1/test/check.py            every check, a line each; the exit code says whether all passed
     python3 fm1/test/check.py v09 field  only the checks whose name holds one of these words
-    python3 fm1/test/check.py --v09 OLD  write v09.json from OLD, a fphost built from version 0.9's engine
+    python3 fm1/test/check.py --ref      write ref13.json, the levels the v09 check holds the build to, from this build
+    python3 fm1/test/check.py --v09 OLD  write v09.json from OLD, a fphost built from version 0.9's engine (before 1.3)
 
 What it holds the build to:
-  v09      everything version 0.9 could do sounds as it did there (its twenty sounds under a key and a finger, loops,
-           layers, the effects, undo, redo, stop, play), window by window against fm1/test/v09.json
+  v09      everything version 0.9 could do (its twenty sounds under a key and a finger, loops, layers, the effects,
+           undo, redo, stop, play) sounds as 1.3 plays it, window by window against fm1/test/ref13.json
+  lightpad touches shaped as a linked ROLI Lightpad sends them: the lightest touch is heard, leaning in swells, slide
+           brightens, glide is a semitone a pad, a slow lift rings, single-channel mode still expresses, the grids are the
+           pad's, the side button steps the parts, SUSTAIN holds
+  pad      fpm_pad.c's settings messages byte for byte, the link's handshake, the side button (fm1/test/padtest.c)
+  fx       each of the sixteen effects clearly heard over a loop and live at the default DEPTH; pressing goes deeper
   sounds   the ten new sounds are in tune, as loud as the old ones, end when let go, and answer to PRESS and SLIDE the
            way the manual says
   density  DENSITY thins a loop from the soft notes up, the same notes every round, each lower setting out of the one
@@ -191,21 +197,32 @@ def prints(a, w=4096):
     return np.maximum(-900, np.round(100 * np.log10(np.maximum(e, 1e-12)))).astype(int)
 
 
+REF = os.path.join(HERE, "ref13.json")
+
+
 def check_v09():
-    ref = json.load(open(os.path.join(HERE, "v09.json")))
+    """version 0.9's script (its twenty sounds under a key and a finger, loops, layers, effects, undo, redo, stop, play)
+    against the levels 1.3 played it at. Until 1.3 it was held to 0.9's own engine (v09.json, in the history); 1.3 changed
+    every level on purpose (the strike curve, the press bloom, the settling, PUMP and ECHO), so 1.3 is the reference now:
+    a change that moves a window by more than 0.2 dB is a change to say, and then write the reference again (--ref)."""
+    ref = json.load(open(REF))
     a, _ = run(v09_script(NAMES), "v09")
     got = prints(a)
     want = np.array(ref["levels"]).reshape(-1, 2)
     ok(len(a) == ref["frames"] and got.shape == want.shape, "v09: as long as it was", "%d frames, was %d" % (len(a), ref["frames"]))
     if got.shape == want.shape:
         loud = np.maximum(got, want) > -700
-        # 0.9's echo started reading from before its buffer (its first time was 0.75 of a beat, the buffer 0.55):
-        # what it read there was whatever lay in memory. Its first time is now the beat's own, so the echo of the
-        # first 5 s (the first 64 windows) may differ by up to 1 dB; everything after must be as it was.
         diff = np.abs(got - want)
-        diff[:64] = np.maximum(diff[:64] - 8, 0)
         worst = int(diff[loud].max()) if loud.any() else 0
-        ok(worst <= 2, "v09: its sounds, loops and effects as they were", "a window is %.1f dB off" % (worst / 10))
+        ok(worst <= 2, "v09: 0.9's sounds, loops and effects as 1.3 plays them", "a window is %.1f dB off" % (worst / 10))
+
+
+def write_ref():
+    a, _ = run(v09_script(NAMES), "v09ref")
+    json.dump({"what": "FINGERPAINT FM-1 1.3 playing check.py's v09 script: the level of every 4096 frames of each side, "
+                       "in tenths of a dB", "frames": len(a), "levels": prints(a).reshape(-1).tolist()},
+              open(REF, "w"), separators=(",", ":"))
+    print("ref13.json: %d frames" % len(a))
 
 
 def write_v09(old_host):
@@ -565,7 +582,11 @@ def check_motion():
     ok(e < -150 and abs(l) < 8, "motion: GLIDE 50, a note slides in from the part's last one, a second and a half later too",
        "%.0f c, then %.1f c" % (e, l))
     st = [cents(pitch(win(m, b, t, t + 0.05))) for t in np.arange(0.0, 0.6, 0.05)]
-    ok(all(st[i + 1] >= st[i] - 3 for i in range(len(st) - 1)), "motion: and it slides one way, no overshoot", " ".join("%.0f" % c for c in st))
+    # (up to the note, every step higher; there, within a few cents of it: two detuned saws beat, and the pitch read off
+    # them wanders by a cent or two)
+    k = next((i for i, c in enumerate(st) if abs(c) < 5), len(st))
+    ok(k < len(st) and all(st[i + 1] >= st[i] - 3 for i in range(k)) and all(abs(c) < 6 for c in st[k:]),
+       "motion: and it slides one way, no overshoot", " ".join("%.0f" % c for c in st))
 
     m, b = two(["set vib0 0.7", "set vdelay0 0.5"])
     pre = [cents(pitch(win(m, b, t, t + 0.05))) for t in np.arange(0.1, 0.55, 0.05)]
@@ -830,13 +851,94 @@ def check_pad():
     ok(r.returncode == 0, "pad: every check of padtest passed", r.stdout[-300:])
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad)]
+# ------------------------------------------------------------------------------------------------ the effects ----
+# Each of the sixteen punch-in effects, held on its key (FX + a white key) at the default DEPTH, over a loop and while
+# the pad plays live: the moment must differ clearly from the same moment without it, frame by frame in its spectrum
+# or its level (the 90th percentile of the frames' difference: a pump or a gate is in some frames, not all).
+FX_KEYS = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26]
+FX_NAMES = ["REPEAT 1", "REPEAT 1/2", "REPEAT 1/4", "RISE", "REVERSE", "TAPE STOP", "HALF", "DOUBLE", "WOBBLE", "CRUSH",
+            "LOWPASS", "HIPASS", "GATE", "PUMP", "ECHO", "FREEZE"]
+
+
+def fx_base():
+    return ["set sound0 %d" % ix("KIT 808"), "set sound1 %d" % ix("GROWL BASS"), "set sound2 %d" % ix("GLASS KEYS"),
+            "set tempo 120"] + LP + ["wait 50"]
+
+
+def fx_hold(fx, press=None):
+    if fx is None:
+        return ["wait 1500"]
+    o = ["btn FX 1", "key %d 100" % FX_KEYS[fx]] + (["kpress %d %d" % (FX_KEYS[fx], press)] if press is not None else [])
+    return o + ["wait 1500", "key %d 0" % FX_KEYS[fx], "btn FX 0"]
+
+
+def fx_loop(fx, press=None):
+    s = fx_base() + ["sel 0", "wait 20", "tap REC", "wait 10"]
+    for st in range(32):                     # two bars of kick, snare and hats, as fingers on the kit's 4 x 4
+        hits = [42] + ([36] if st % 8 == 0 else []) + ([38] if st % 8 == 4 else [])
+        s += ["pad %d %d 100" % (0x91 + i, n) for i, n in enumerate(hits)] + ["wait 60"]
+        s += ["pad %d %d 64" % (0x81 + i, n) for i, n in enumerate(hits)] + ["wait 65"]
+    return s + ["tap REC", "wait 2000", "mark fx"] + fx_hold(fx, press) + ["wait 1000"]
+
+
+def fx_live(fx, press=None):
+    s = fx_base() + ["sel 2", "wait 20", "pad 0xE1 0 64", "pad 0xB1 74 64", "pad 0xD1 60 0", "pad 0x91 60 90",
+                     "pad 0x92 64 90", "pad 0x93 67 90", "wait 1500", "mark fx"]
+    if fx is not None:
+        s += ["btn FX 1", "key %d 100" % FX_KEYS[fx]] + (["kpress %d %d" % (FX_KEYS[fx], press)] if press is not None else [])
+    for _ in range(12):
+        s += ["pad 0x94 72 100", "wait 60", "pad 0x84 72 64", "wait 65"]
+    if fx is not None:
+        s += ["key %d 0" % FX_KEYS[fx], "btn FX 0"]
+    return s + ["pad 0x81 60 64", "pad 0x82 64 64", "pad 0x83 67 64", "wait 800"]
+
+
+def fx_apart(a, b, t0, t1):
+    """how far apart two recordings are from t0 to t1: the 90th percentile of the frames' difference, in their
+    spectrum (dB a sixth of an octave) or in their level (dB, 10 ms frames), whichever is larger"""
+    x, y = a.mean(axis=1)[int(t0 * SR):int(t1 * SR)], b.mean(axis=1)[int(t0 * SR):int(t1 * SR)]
+    w = 2048
+    f = np.fft.rfftfreq(w, 1 / SR)
+    def spec(z):
+        o = []
+        for i in range(len(z) // w):
+            sp = np.abs(np.fft.rfft(z[i * w:(i + 1) * w] * np.hanning(w))) ** 2
+            o.append([10 * np.log10(sp[(f >= lo) & (f < lo * 1.122)].sum() + 1e-10) for lo in 60 * 1.122 ** np.arange(48)])
+        return np.maximum(np.array(o), -70)
+    sd = float(np.percentile(np.abs(spec(x) - spec(y)).mean(1), 90))
+    n = len(x) // 441
+    env = lambda z: np.maximum(-60, 20 * np.log10(np.sqrt((z[:n * 441].reshape(n, 441) ** 2).mean(1)) + 1e-9))
+    return max(sd, float(np.percentile(np.abs(env(x) - env(y)), 90)))
+
+
+def check_fx():
+    for name, fn in (("over a loop", fx_loop), ("while the pad plays", fx_live)):
+        a0, tr0 = run(fn(None), "fx0")
+        t = marks(tr0)["fx"] / SR
+        r = []
+        for i in range(16):
+            a, _ = run(fn(i), "fx1")
+            r.append(fx_apart(a, a0, t + 0.1, t + 1.4))
+        w = int(np.argmin(r))
+        ok(r[w] >= 7, "fx: each of the sixteen effects is clearly heard %s at the default DEPTH" % name, "%s %.1f dB" % (FX_NAMES[w], r[w]))
+    # pressing on the effect's key takes it deeper than DEPTH (LOWPASS: the cutoff further down)
+    a0, tr0 = run(fx_live(10), "fx0")
+    a1, _ = run(fx_live(10, 127), "fx1")
+    t = marks(tr0)["fx"] / SR
+    d = fx_apart(a1, a0, t + 0.1, t + 1.4)
+    ok(d >= 3 and lp_level(a1, t + 0.2, t + 1.4) < lp_level(a0, t + 0.2, t + 1.4), "fx: pressing on an effect's key takes it deeper", "%.1f dB" % d)
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("fx", check_fx)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
         write_v09(sys.argv[2])
         sys.exit(0)
     clean = build()
+    if sys.argv[1:] == ["--ref"]:
+        write_ref()
+        sys.exit(0)
     want = sys.argv[1:]
     for name, fn in CHECKS:
         if not want or any(w in name for w in want):

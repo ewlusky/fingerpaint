@@ -1882,7 +1882,7 @@ void fp_block_end(float *out_l, float *out_r)
     if (b0->used[B_DLY] || b1->used[B_DLY] || echo_send > 1e-4f) ec_quiet = 0;
     if (ec_quiet < FP_ECHO_N) {
       const float *e0 = b0->x[B_DLY] + o, *e1 = b1->x[B_DLY] + o;
-      float fbk = 0.42f + 0.3f * echo_send, eg = echo_lvl * 1.2f + echo_send * 0.6f, rs = 0.15f * echo_lvl;
+      float fbk = 0.42f + 0.38f * echo_send, eg = echo_lvl * 1.2f + echo_send * 0.9f, rs = 0.15f * echo_lvl;
       float lp0 = ec_lp[0], lp1 = ec_lp[1], z = ec_z, pl = ec_prev[0], pr = ec_prev[1], tme = ec_time;
       int w = ec_w, quiet = ec_quiet;
       for (int j = 0; j < half; j++) {
@@ -2035,11 +2035,11 @@ void fp_block_end(float *out_l, float *out_r)
       uint32_t x = c % per;
       if (M > 0) x = (x * (uint32_t)fp_st.beats) % per;
       float iper = (M > 0 ? (float)fp_st.beats : 1.0f) / (float)per, ph = (float)x / (float)per;
-      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.5f + 0.5f * depth, gg = gate_g, pg = pump_g;
+      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.7f + 0.3f * depth, gg = gate_g, pg = pump_g;
       for (int k = 0; k < FP_SUB; k++) {
         float gt = 1, pt = 1;
         if (gate_on) { float p4 = ph * 4.0f; p4 -= (float)(int)p4; gt = p4 < 0.5f ? 1.0f : gdep; }
-        if (pump_on) { float e = 1.0f - ph; pt = 1.0f - pdep * e * e * e; }
+        if (pump_on) { float e = 1.0f - ph; pt = 1.0f - pdep * e * e; }   /* (ducked on the beat, back by the next) */
         gg += (gt - gg) * 0.01f; pg += (pt - pg) * 0.01f;
         ol[k] *= gg * pg; orr[k] *= gg * pg;
         ph += iper; if (ph >= 1) ph -= 1;

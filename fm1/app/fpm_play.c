@@ -67,6 +67,9 @@ int fpp_keys_part(void) { int k = fpp_set.keys_part; return k >= 1 && k <= FP_PA
 /* ================================================================ the punch-in effects ============================ */
 enum { FS_KEYS, FS_SURF, FS_COUNT };                 /* held by: the keys, the pad's squares */
 static uint32_t fx_src[FS_COUNT], fx_latch;
+/* how deep the effects go while a finger or a key presses on them: from FX DEPTH up, the harder the deeper (a light
+   touch is DEPTH itself: an effect is always heard) */
+static float fx_live_of(float p) { float d = f_clamp(fp_prm.fx_depth, 0.0f, 1.0f); return d + (1.0f - d) * f_clamp(p, 0.0f, 1.0f); }
 static void fx_publish(void) { fp_fx_mask = fx_latch | fx_src[FS_KEYS] | fx_src[FS_SURF]; fpp_st.fx_latch = fx_latch; }
 /* a double tap on an effect's key latches it, like a pocket operator's held punch; again: it lets go */
 static uint32_t fx_t_dn[FP_FX], fx_t_up[FP_FX];
@@ -87,6 +90,7 @@ static void fx_hold(int src, int i, int down)
   if (i < 0 || i >= FP_FX) return;
   if (down) fx_src[src] |= 1u << i; else fx_src[src] &= ~(1u << i);
   if (src == FS_KEYS) fx_tap(i, down);
+  if (!fx_src[FS_KEYS] && !fx_src[FS_SURF]) fp_fx_live = -1.0f;
   fx_publish();
 }
 
@@ -256,6 +260,7 @@ static void key_event(int k, int vel)
 }
 static void key_press(int k, int p)                  /* a held key leans in: louder, brighter, a roll on a kit */
 {
+  if (k >= 0 && k < FPP_KEYS && key_job[k] > JOB_FX) { fp_fx_live = fx_live_of((float)p * (1.0f / 127.0f)); return; }   /* (an effect's key: deeper) */
   int s = ct_find(SRC_KEYS, 0, k);
   if (s < 0 || CT[s].autop) return;
   float x = (float)p * (1.0f / 127.0f), r = key_rest(&CT[s]);
@@ -324,7 +329,7 @@ static void surf_note(int ch, int note, int down, float vel)
       int i = surf_pad(note) % FP_FX;
       if (sfx_note[ch][note]) fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0);
       sfx_note[ch][note] = (uint8_t)(i + 1); fx_hold(FS_SURF, i, 1);
-      fp_fx_live = 0.15f + 0.85f * (m->fp ? m->press : vel);
+      fp_fx_live = fx_live_of(m->fp ? m->press : 0.0f);
       return;
     }
     if (mode_now == FPM_SHAPE) {
@@ -366,7 +371,7 @@ static void surf_note(int ch, int note, int down, float vel)
 static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 1 press 0..1, 2 slide -1..1 */
 {
   if (MC[ch].nheld > 0) fpp_st.tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
-  if (mode_now == FPM_SHAPEFX) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = 0.15f + 0.85f * v; return; }
+  if (mode_now == FPM_SHAPEFX) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = fx_live_of(v); return; }
   if (mode_now == FPM_SHAPE) { if (ch == xp_ch) fp_send_audio(C_GLOBAL, xp_part, k, 0, v, 0); return; }
   for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && !CT[s].sus && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send_audio(C_BEND + k, s, 0, 0, v, 0);
 }
