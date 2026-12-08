@@ -37,11 +37,13 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { "TAKE", "CANCELLED" }, { "LAYER", "TAKEN OFF" }, { "LAYER", "BACK" }, { "NOTHING", "TO BRING BACK" }, { 0, "CLEARED" },
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
-    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" } };
+    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
-  if (!*b) *b = FPP_LAYOUT_NAME[arg < 0 || arg >= LY_N ? 0 : arg];
+  if (code == SAY_SIDE) *b = fp_sound_name(fp_prm.part[arg & 3].sound);
+  else if (code == SAY_SUSTAIN) *b = arg ? "HELD" : "OFF";
+  else if (!*b) *b = FPP_LAYOUT_NAME[arg < 0 || arg >= LY_N ? 0 : arg];
 }
 
 /* ================================================================ the panel's events (main loop -> here) ========= */
@@ -159,9 +161,10 @@ static void hold_tick(void)
 /* A touch is one finger on the pad or one key. Each gets a slot; the engine is told when it begins, how it moves and
    when it ends. */
 enum { SRC_KEYS = 1, SRC_KEYB, SRC_MPE };           /* the FM-1's keys, a keyboard on MIDI, a finger on the pad */
-typedef struct { uint8_t on, src, ch, key, part, autop, drums; uint32_t age; } ctouch;
+typedef struct { uint8_t on, src, ch, key, part, autop, drums, sus; uint32_t age; float lift; } ctouch;
 static ctouch CT[FP_TOUCH];
 static uint32_t ct_age;
+static int sustain;                                  /* ARP held: what lets go rings on until ARP comes up */
 
 static int ct_find(int src, int ch, int key)
 {
@@ -171,8 +174,19 @@ static int ct_find(int src, int ch, int key)
 static void ct_off(int s, float lift)
 {
   if (s < 0 || !CT[s].on) return;
-  CT[s].on = 0;
+  CT[s].on = 0; CT[s].sus = 0;
   fp_send_audio(C_OFF, s, 0, 0, lift, 0);
+}
+static void ct_let_go(int s, float lift)             /* a finger or a key lets go: under SUSTAIN the note rings on */
+{
+  if (s < 0 || !CT[s].on) return;
+  if (sustain) { CT[s].sus = 1; CT[s].lift = lift; return; }
+  ct_off(s, lift);
+}
+static void sustain_set(int on)
+{
+  sustain = on;
+  if (!on) for (int i = 0; i < FP_TOUCH; i++) if (CT[i].on && CT[i].sus) ct_off(i, CT[i].lift);
 }
 static int ct_on(int src, int ch, int key, int note, int part, float vel, int autop)   /* key: who it is; note: what it plays */
 {
@@ -182,7 +196,7 @@ static int ct_on(int src, int ch, int key, int note, int part, float vel, int au
     if (s < 0) { uint32_t old = 0; s = 0; for (int i = 0; i < FP_TOUCH; i++) if (ct_age - CT[i].age > old) { old = ct_age - CT[i].age; s = i; } }
   }
   ctouch *t = &CT[s];
-  t->on = 1; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->key = (uint8_t)key; t->part = (uint8_t)part; t->autop = (uint8_t)autop;
+  t->on = 1; t->sus = 0; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->key = (uint8_t)key; t->part = (uint8_t)part; t->autop = (uint8_t)autop;
   t->drums = (uint8_t)is_drums(part); t->age = ++ct_age;
   /* FIELD: what is played is painted as well, into the field of the part it plays */
   fp_send_audio(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, f_clamp(vel, 0.01f, 1.0f),
@@ -220,7 +234,7 @@ static void key_event(int k, int vel)
       if (j < JOB_MUTE) part_button(j, 0); else if (j >= JOB_FX) fx_hold(FS_KEYS, j - JOB_FX, 0);
       return;
     }
-    ct_off(ct_find(SRC_KEYS, 0, k), 0.5f);
+    ct_let_go(ct_find(SRC_KEYS, 0, k), 0.5f);
     return;
   }
   if (fpp_keys_are_jobs()) {
@@ -251,7 +265,7 @@ static void key_press(int k, int p)                  /* a held key leans in: lou
 /* ---- a keyboard on MIDI (channel 1, or every channel with MPE off) ------------------------------------------------ */
 static void keyb_note(int ch, int note, int down, float vel)
 {
-  if (!down) { ct_off(ct_find(SRC_KEYB, ch, note), 0.5f); return; }
+  if (!down) { ct_let_go(ct_find(SRC_KEYB, ch, note), 0.5f); return; }
   ct_on(SRC_KEYB, ch, note, note, fpp_keys_part(), vel, 1);
   fpp_st.tm[TM_STRIKE] = vel;
 }
@@ -262,7 +276,22 @@ static mchan MC[16];
 static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a held pad punches (+1) */
 static int xp_ch = -1, xp_part;                      /* SHAPE: the channel whose finger shapes the keys' notes */
 static int fingers;
-static int layout(void) { int g = fpp_set.grid; return g >= FPG_SET && g < FPG_SET + LY_N ? g - FPG_SET : lay_now; }
+/* the grid: set by hand in SETUP; with a pad FINGERPAINT set up, the part's own (a kit 4 x 4, the rest 5 x 5, as NOISE
+   lays its drums and its instruments out); else what the notes that come in tell (grid_follow) */
+static int layout(void)
+{
+  int g = fpp_set.grid;
+  if (g >= FPG_SET && g < FPG_SET + LY_N) return g - FPG_SET;
+  if (fpp_set.pad_link) return is_drums(sel) ? LY_4 : fpp_set.pad_notes ? LY_KEY : LY_ALL;
+  return lay_now;
+}
+void fpp_pad_wants(int32_t *grid, int32_t *hide, int32_t *key, int32_t *oct)
+{
+  static const int8_t G[LY_N] = { 5, 5, 4, 2, 1 };
+  int ly = layout(), small = ly >= LY_4;
+  *grid = G[ly]; *hide = ly == LY_KEY;
+  *key = small ? 0 : fpp_set.key; *oct = small ? 0 : fpp_set.grid_oct;
+}
 static float bend_range(void)
 {
   static const float ST[5] = { 2.0f, 12.0f, 24.0f, 48.0f, 96.0f };
@@ -275,7 +304,10 @@ static void grid_follow(int note, int cc);
    one is all the way) */
 static float slide_of(const mchan *m)
 {
-  float s = fpp_set.slide_abs ? (float)(m->cc74 - 64) * (1.0f / 63.0f) : m->origin < 0 ? 0.0f : (float)(m->cc74 - m->origin) * (1.0f / 36.0f);
+  /* (the pad set up to measure from the touch: 64 where it landed, full scale about a pad away, so 56 steps is all the
+     way; a pad that sends where the finger is on its whole surface: about 25 steps a pad, 36 is all the way) */
+  float s = fpp_set.slide_abs ? (float)(m->cc74 - 64) * (1.0f / 63.0f) : m->origin < 0 ? 0.0f
+          : (float)(m->cc74 - m->origin) * (fpp_set.slide_rel ? 1.0f / 56.0f : 1.0f / 36.0f);
   return s > 1 ? 1 : s < -1 ? -1 : s;
 }
 static void surf_note(int ch, int note, int down, float vel)
@@ -327,7 +359,7 @@ static void surf_note(int ch, int note, int down, float vel)
   }
   sfx_note[ch][note] = 0;
   if (ch == xp_ch && m->nheld <= 1) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; fpp_st.shaping = 0; }
-  ct_off(ct_find(SRC_MPE, ch, note), lift);
+  ct_let_go(ct_find(SRC_MPE, ch, note), lift);
   if (held) { if (m->nheld > 0) m->nheld--; if (fingers > 0) fingers--; }
   if (!m->nheld) { m->fb = m->fp = m->fs = 0; m->bend = 0; m->press = 0; m->pn = 0; }   /* what the channel said belongs to that finger only */
 }
@@ -336,7 +368,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
   if (MC[ch].nheld > 0) fpp_st.tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
   if (mode_now == FPM_SHAPEFX) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = 0.15f + 0.85f * v; return; }
   if (mode_now == FPM_SHAPE) { if (ch == xp_ch) fp_send_audio(C_GLOBAL, xp_part, k, 0, v, 0); return; }
-  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send_audio(C_BEND + k, s, 0, 0, v, 0);
+  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && !CT[s].sus && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send_audio(C_BEND + k, s, 0, 0, v, 0);
 }
 
 /* nothing may hang when the way to play changes, a controller says "all notes off" or the pad goes away */
@@ -350,7 +382,8 @@ static void surface_reset(void)
 static void release_all(int hard)
 {
   fp_send_audio(C_PANIC, hard, 0, 0, 0, 0);
-  for (int i = 0; i < FP_TOUCH; i++) CT[i].on = 0;
+  for (int i = 0; i < FP_TOUCH; i++) CT[i].on = CT[i].sus = 0;
+  sustain = 0;
   for (int k = 0; k < FPP_KEYS; k++) key_job[k] = 0;
   for (int t = 0; t < FP_PARTS; t++) hold_part[t].down = 0;
   xp_ch = -1;
@@ -368,7 +401,12 @@ static void link_lost(void)
 }
 
 /* ---- MIDI ---------------------------------------------------------------------------------------------------------- */
-static int is_surface(int ch) { int m = fpp_set.mpe; return m == 1 ? 1 : m == 2 ? 0 : ch >= 1; }
+static int from_pad;                                 /* (fpp_midi_pad: this message came from the linked pad) */
+static int is_surface(int ch) { int m = fpp_set.mpe; return from_pad || m == 1 ? 1 : m == 2 ? 0 : ch >= 1; }
+/* Everything the linked pad sends is a finger, whatever its channel: a Lightpad left in single-channel mode by another
+   app sends every finger on channel 1, and that must still glide, press and slide (its glide, press and slide then
+   move every note it holds). FINGERPAINT asks it for MPE anyway (fpm_pad.c). */
+void fpp_midi_pad(int status, int d1, int d2) { from_pad = 1; fpp_midi(status, d1, d2); from_pad = 0; }
 void fpp_midi(int status, int d1, int d2)
 {
   int st = status & 0xF0, ch = status & 15;
@@ -511,7 +549,7 @@ static int lay_fit(int k, int note, int cc)
 static void grid_follow(int note, int cc)            /* cc: the slide value the touch began with, or -1 */
 {
   static int n_miss, mask, osc, was = -1, flipped; static uint32_t flip_t;
-  if (fpp_set.grid != FPG_FOLLOW || follow_off) return;
+  if (fpp_set.grid != FPG_FOLLOW || follow_off || fpp_set.pad_link) return;
   if (cc == 0 || cc == 64) cc = -1;                  /* (a slide that starts there on every touch says nothing) */
   int cur = lay_now, lay = lay5, to = -1;
   int ord[LY_N] = { cur < LY_4 ? !cur : LY_4, cur < LY_4 ? LY_4 : cur == LY_2 ? LY_4 : LY_2, cur < LY_4 ? LY_2 : cur == LY_1 ? LY_4 : LY_1, cur < LY_4 ? LY_1 : lay, cur < LY_4 ? cur : !lay };
@@ -609,6 +647,8 @@ void fpp_block(int frames)
     else if (ev == PE_SELECT) select_part(a);
     else if (ev == PE_LINK_LOST) { link_lost(); fpp_st.fingers = 0; }
     else if (ev == PE_FX_USED) fx_used = 1;
+    else if (ev == PE_SIDE) { select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel); }
+    else if (ev == PE_SUSTAIN) { sustain_set(a); say(SAY_SUSTAIN, a); }
   }
   pqr = w;
   hold_tick();

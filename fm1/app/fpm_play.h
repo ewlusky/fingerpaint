@@ -40,6 +40,11 @@ typedef struct {
   volatile int32_t slide_abs;         /* slide: 0 from where the finger landed, 1 from the middle of the pad */
   volatile int32_t grid;              /* FPG_FOLLOW, or FPG_SET + LY_* */
   volatile int32_t key, scale, grid_oct;   /* 0..11, 0..FPP_SCALES-1, -2..2 */
+  volatile int32_t pad_link;          /* 1: a ROLI pad is linked and FINGERPAINT set it up (fpm_pad.c): every channel it
+                                         sends on is a finger, and its grid is the one FINGERPAINT asked for */
+  volatile int32_t pad_notes;         /* the 5 x 5 of a melodic part: 0 every note, the scale lit (as NOISE); 1 only the
+                                         scale's notes (the pad's hide mode) */
+  volatile int32_t slide_rel;         /* 1: the pad measures slide from where the finger landed (64 there) */
 } fpp_set_t;
 extern fpp_set_t fpp_set;
 
@@ -49,7 +54,9 @@ enum { PE_KEY = 1,                    /* a = key 0..26 (0 = F3), b = velocity 1.
        PE_BTN,                        /* a = PB_*, b = 1 pressed, 0 let go */
        PE_SELECT,                     /* a = the part to select, 0..3 */
        PE_LINK_LOST,                  /* the pad or the keyboard went away: let its notes go */
-       PE_FX_USED };                  /* FX was held for something the main loop does itself (the dice): letting go is no tap */
+       PE_FX_USED,                    /* FX was held for something the main loop does itself (the dice): letting go is no tap */
+       PE_SIDE,                       /* the pad's side button: the next part (as NOISE's next instrument) */
+       PE_SUSTAIN };                  /* a = 1: notes ring on after the finger or the key lets go, 0: they all let go now */
 enum { PB_FX,                         /* held: the keys work as in PAINT (white = effects, black = loops) */
        PB_PART1, PB_PART2, PB_PART3, PB_PART4,   /* select the part (FX held: mute it) */
        PB_REC,                        /* the selected part's loop button: record / play / a new layer; held a second = take a layer off (FX held: clear the part's field, or, when it has none, the part) */
@@ -64,7 +71,7 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_FIELD_CLEARED, SAY_COUNT };
+       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_COUNT };
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
   volatile int32_t bend_st;           /* semitones a full bend means now */
@@ -85,6 +92,10 @@ void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a mes
 void fpp_init(float sr);
 void fpp_block(int frames);           /* first: the panel's events, the settings, the held buttons */
 void fpp_midi(int status, int d1, int d2);   /* then every MIDI message that came in (status with its channel) */
+void fpp_midi_pad(int status, int d1, int d2);   /* the same for a message from the linked pad: every channel a finger */
+/* what the pad should show now (the main loop reads it for fpm_pad.c): its grid 1, 2, 4, 5 pads a side, hide mode, and
+   the key and octave its lowest note comes from (a kit: 0 and 0, so that the 4 x 4 starts at its first drum, C1) */
+void fpp_pad_wants(int32_t *grid, int32_t *hide, int32_t *key, int32_t *oct);
 
 /* ---- the grid, for the picture (they only read) ------------------------------------------------------------------ */
 int   fpp_grid_n(void);                                   /* pads a side: 5, 4, 2, 1 */

@@ -237,6 +237,7 @@ def check_sounds():
     for n in V09[:17]:
         _, seg, _ = one(n, 0.72)
         old.append(db(rms(seg)))
+    mid = float(np.median([v for v in old if v > -30]))  # (the held ones: NYLON and RUBBER BASS have died away by then)
     for n in NEW:
         m, seg, a = one(n, 0.72)
         lvl, p = db(rms(seg)), pitch(seg)
@@ -244,7 +245,8 @@ def check_sounds():
         cents = min(cents, 1200 - cents)
         struck = n == "GLASS HARP"
         ok(cents < 25, "sounds: %s is in tune" % n, "%.0f cents" % cents)
-        ok(-24.5 <= lvl <= -16.5 or (struck and -27 <= lvl), "sounds: %s is as loud as the others" % n, "%.1f dB (the old ones: %.1f to %.1f)" % (lvl, min(old), max(old)))
+        ok(mid - 4 <= lvl <= mid + 4 or (struck and mid - 8 <= lvl <= mid + 4), "sounds: %s is as loud as the others" % n,
+           "%.1f dB (the old ones: %.1f to %.1f)" % (lvl, min(old), max(old)))
         ok(np.abs(a).max() < 0.95 and np.isfinite(a).all(), "sounds: %s stays under full level" % n, "%.2f" % np.abs(a).max())
         ok(db(rms(m[-int(0.3 * SR):])) < -34, "sounds: %s ends when it is let go" % n, "%.1f dB two seconds later" % db(rms(m[-int(0.3 * SR):])))
     # SWARM: PRESS pulls the five into one voice, SLIDE up frees them, down locks them
@@ -651,7 +653,184 @@ def check_qa():
        and where.get("touch_keys") == {"app_tick"}, "qa: the keys and the loop buttons are read in the tick; the main loop posts locked", str(where))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa)]
+# ------------------------------------------------------------------------------------------------ the Lightpad ----
+# Touches shaped as a ROLI Lightpad that FINGERPAINT set up sends them (fpm_pad.c): a finger a channel from 2, glide 48
+# semitones, the slide measured from where the finger landed (64 there, a pad's height about 56 steps), and at every
+# touch the bend, the slide and the pressure first, then the note. The targets are those of the overhaul's plan (7.1).
+LP = ["set pad_link 1", "set slide_rel 1", "set slide_abs 0"]
+MORPH = ("CHIP KEYS", "SYNC HERO", "VOWELS", "CHAOS", "EMBERS", "GLASS KEYS")   # (slide moves through waves, not only brighter)
+
+
+def lp_touch(ch, note, vel, press, cc=64, bend=8192, how="pad"):
+    return ["%s %d %d %d" % (how, 0xE0 + ch, bend & 127, bend >> 7), "%s %d 74 %d" % (how, 0xB0 + ch, cc),
+            "%s %d %d 0" % (how, 0xD0 + ch, press), "%s %d %d %d" % (how, 0x90 + ch, note, vel)]
+
+
+def lp_snd(name, extra=()):
+    return ["set sound0 %d" % ix(name), "sel 0", "set space0 0"] + LP + list(extra) + ["wait 50"]
+
+
+def lp_level(a, t0, t1):
+    return db(rms(a.mean(axis=1)[int(t0 * SR):int(t1 * SR)]))
+
+
+def lp_strike(name, ch=1):
+    out, n = [], 36 if name.startswith("KIT") else 60          # (a kit: its kick, in the 4 x 4's corner)
+    for vel, pr in ((20, 8), (127, 70)):
+        a, _ = run(lp_snd(name) + lp_touch(ch, n, vel, pr) + ["wait 400", "pad %d %d 64" % (0x80 + ch, n), "wait 600"], "lp_s")
+        out.append(lp_level(a, 0.08, 0.40))
+    return out[1] - out[0]
+
+
+def lp_bloom(name, ch=1, how="pad"):
+    out = []
+    for top in (8, 127):                      # leaning in against not: the same soft touch, at the same moment
+        s = lp_snd(name) + lp_touch(ch, 60, 30, 8, how=how)
+        s += ["wait 20\n%s %d %d 0" % (how, 0xD0 + ch, 8 + (top - 8) * (i + 1) // 40) for i in range(40)]
+        s += ["wait 300", "%s %d 60 64" % (how, 0x80 + ch), "wait 500"]
+        a, _ = run(s, "lp_b")
+        out.append(lp_level(a, 0.95, 1.15))
+    return out[1] - out[0]
+
+
+def bands(x):
+    sp = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    e = np.array([10 * np.log10(sp[(f >= lo) & (f < lo * 1.26)].sum() + 1e-12) for lo in 100 * 1.26 ** np.arange(18)])
+    return e - e.max()
+
+
+def lp_slide(name, ch=1, how="pad", steps=56):
+    """slide over a pad's height: (how far the brightness moved, in octaves; how far the spectrum moved, dB a band)"""
+    s = lp_snd(name) + lp_touch(ch, 60, 80, 40, how=how) + ["wait 500"]
+    s += ["wait 20\n%s %d 74 %d" % (how, 0xB0 + ch, 64 + steps * (i + 1) // 15) for i in range(15)]
+    s += ["wait 500", "%s %d 60 64" % (how, 0x80 + ch), "wait 300"]
+    a, _ = run(s, "lp_l")
+    m = a.mean(axis=1)
+    x0, x1 = m[int(0.3 * SR):int(0.5 * SR)], m[int(0.9 * SR):int(1.1 * SR)]
+    b0, b1 = bands(x0), bands(x1)
+    k = (b0 > -50) | (b1 > -50)
+    return float(np.log2(max(centroid(x1), 1) / max(centroid(x0), 1))), float(np.abs(b0 - b1)[k].mean())
+
+
+def lp_glide(name, ch=1, how="pad"):
+    """a finger that lands on note 57 and moves one pad to the right: the pitch the engine plays then, in semitones"""
+    b = 8192 + round(8192 / 48)
+    s = lp_snd(name) + lp_touch(ch, 57, 80, 40, how=how) + ["wait 300", "print voices", "%s %d %d %d" % (how, 0xE0 + ch, b & 127, b >> 7),
+                                                             "wait 300", "print voices", "%s %d 57 64" % (how, 0x80 + ch), "wait 100"]
+    _, tr = run(s, "lp_g")
+    p = [float(" ".join(v).split("|")[1].split()[3]) for v in lines(tr, "voices") if "|" in " ".join(v)]
+    return p[1] - p[0] if len(p) == 2 else 0.0
+
+
+def lp_lift(name, ch=1):
+    """how long it rings after the finger leaves fast (127), and slowly (8)"""
+    out = []
+    for lv in (127, 8):
+        a, _ = run(lp_snd(name) + lp_touch(ch, 60, 90, 50) + ["wait 600", "pad %d 60 %d" % (0x80 + ch, lv), "wait 3000"], "lp_r")
+        m = a.mean(axis=1)
+        ref, w, t = rms(m[int(0.4 * SR):int(0.6 * SR)]), 441, 3.0
+        for i in range(int(0.65 * SR), len(m) - w, w):
+            if rms(m[i:i + w]) < ref * 0.0316:
+                t = i / SR - 0.65
+                break
+        out.append(t)
+    return out
+
+
+def check_lightpad():
+    mel = [n for n in NAMES if not n.startswith("KIT")]
+    r = {n: lp_strike(n) for n in NAMES}
+    w = max(r, key=r.get)
+    ok(r[w] <= 12, "lightpad: the lightest touch (20) is at most 12 dB under the hardest, every sound", "%s %.1f dB" % (w, r[w]))
+    r = {n: lp_bloom(n) for n in mel}
+    w = min(r, key=r.get)
+    ok(r[w] >= 9, "lightpad: leaning in swells a soft note by 9 dB or more, every melodic sound", "%s %.1f dB" % (w, r[w]))
+    r = {n: lp_slide(n) for n in mel}
+    bad = [n for n in mel if not (r[n][0] >= 1.0 or (n in MORPH and r[n][1] >= 6))]
+    ok(not bad, "lightpad: slide over a pad brightens by an octave (a wave sound: changes its wave), every melodic sound",
+       " ".join("%s %.2f oct %.1f dB" % (n, r[n][0], r[n][1]) for n in bad))
+    r = {n: lp_glide(n) for n in mel}
+    w = max(r, key=lambda n: abs(r[n] - 1))
+    ok(abs(r[w] - 1) <= 0.05, "lightpad: glide across a pad is a semitone within 5 cents, every melodic sound", "%s %.0f cents" % (w, 100 * r[w]))
+    r = {n: lp_lift(n) for n in mel}
+    bad = [n for n in mel if r[n][1] < 2 * r[n][0]]
+    ok(not bad, "lightpad: a slow lift rings at least twice as long as a fast one, every melodic sound",
+       " ".join("%s %.2f/%.2f s" % (n, r[n][0], r[n][1]) for n in bad))
+    # a drum held and flicked off is choked; tapped, it rings (the kick of KIT 808: note 36)
+    rings = []
+    for hold, lv in ((600, 127), (600, 8), (60, 127)):
+        a, _ = run(lp_snd("KIT 808") + lp_touch(1, 36, 110, 30) + ["wait %d" % hold, "pad 0x81 36 %d" % lv, "wait 1200"], "lp_d")
+        rings.append(lp_level(a, hold / 1000 + 0.25, hold / 1000 + 0.45))
+    ok(rings[0] < rings[1] - 12 and rings[2] > rings[0] + 12, "lightpad: a held drum flicked off is choked, a tap rings",
+       "flicked %.1f, slow %.1f, tapped %.1f dB" % tuple(rings))
+    # a pad left in single-channel mode (every finger on channel 1) still glides, swells and slides
+    g, bl, sl = lp_glide("SAW HERO", 0), lp_bloom("SAW HERO", 0), lp_slide("SAW HERO", 0)
+    ok(abs(g - 1) <= 0.05 and bl >= 9 and sl[0] >= 1, "lightpad: a pad in single-channel mode still glides, swells and slides",
+       "glide %.0f cents, swell %.1f dB, slide %.2f oct" % (100 * g, bl, sl[0]))
+    # the grid: the kit part 4 x 4 from C1 (36) in the bottom left, four a row, as the pad lays its drums; a melodic part
+    # 5 x 5 from the key's C3, a semitone to the right, five up (or the scale only, when PAD NOTES says so)
+    _, tr = run(["set sound0 %d" % ix("KIT 808"), "set sound1 %d" % ix("GLASS KEYS"), "set key 2", "set scale 1",
+                 "set grid_oct 0"] + LP + ["sel 0", "wait 20", "print grid 0", "sel 1", "wait 20", "print grid 1",
+                 "set pad_notes 1", "wait 20", "print grid 1"], "lp_grid")
+    gl = [" ".join(l) for l in lines(tr, "grid")]
+    want_kit = list(range(36, 52))
+    want_all = [50 + c + 5 * r for r in range(5) for c in range(5)]
+    def grid_of(l):
+        h, n = l.split("|")
+        return [int(x) for x in h.split()[3:4] + h.split()[5:9]], [int(x) for x in n.split()]
+    k, kn = grid_of(gl[0]); m, mn = grid_of(gl[1]); h, hn = grid_of(gl[2])
+    ok(k == [4, 4, 0, 0, 0] and kn == want_kit, "lightpad: the kit is the pad's 4 x 4, 36 in the bottom left, four a row", gl[0])
+    ok(m == [5, 5, 0, 2, 0] and mn == want_all, "lightpad: a melodic part is the pad's 5 x 5 from the key's C3, five a row", gl[1])
+    ok(h[:3] == [5, 5, 1] and all(fpp_in_scale_ok(n, 2) for n in hn) and hn[0] == 50, "lightpad: PAD NOTES lays out the scale only (the pad's hide mode)", gl[2])
+    # each of the sixteen squares plays its own drum
+    s = ["set sound0 %d" % ix("KIT 808")] + LP + ["sel 0", "wait 20"]
+    for i in range(16):
+        s += lp_touch(1, 36 + i, 100, 20) + ["wait 60", "pad 0x81 %d 64" % (36 + i), "wait 60"]
+    _, tr = run(s, "lp_16")
+    got = [n for _, n, _ in notes(tr, "T", 0)]
+    ok(got == want_kit, "lightpad: each of the 4 x 4's squares plays its own drum", str(got))
+    # the side button: the next part, round and round, and the grid follows (the kit 4 x 4, the rest 5 x 5)
+    s = ["set sound0 %d" % ix("GLASS KEYS"), "set sound1 %d" % ix("SUB PRESS"), "set sound2 %d" % ix("SAW HERO"),
+         "set sound3 %d" % ix("KIT 808")] + LP + ["sel 0", "wait 20"]
+    for i in range(5):
+        s += lp_touch(1, 60, 100, 20) + ["wait 50", "pad 0x81 60 64", "print grid %d" % ((i) & 3), "side", "wait 50"]
+    _, tr = run(s, "lp_side")
+    parts = [p for _, p in [(l.split()[1], int(l.split()[2])) for l in tr if l.startswith("on ")]]
+    grids = [int(l[3]) for l in lines(tr, "grid")]
+    ok(parts == [0, 1, 2, 3, 0] and grids == [5, 5, 5, 4, 5], "lightpad: the side button goes to the next part, the grid with it",
+       "parts %s grids %s" % (parts, grids))
+    # ARP held: notes ring on after the finger lets go, until ARP comes up
+    a, _ = run(lp_snd("SAW HERO") + ["sustain 1"] + lp_touch(1, 60, 100, 60) + ["wait 300", "pad 0x81 60 100", "wait 700",
+               "sustain 0", "wait 1000"], "lp_sus")
+    on, off = lp_level(a, 0.75, 0.95), lp_level(a, 1.85, 2.0)
+    ok(on > -35 and off < on - 30, "lightpad: under SUSTAIN a note rings on after the finger, and ends when it comes up",
+       "%.1f dB held, %.1f dB after" % (on, off))
+
+
+def fpp_in_scale_ok(note, key, iv=(0, 2, 3, 5, 7, 8, 10)):   # (scale 1: minor)
+    return (note - key) % 12 in iv
+
+
+def check_pad():
+    """fpm_pad.c: the ROLI settings messages byte for byte against ones captured from ROLI's own software, the link's
+    handshake, the reading back, the side button (fm1/test/padtest.c)"""
+    exe = os.path.join(OUT, "padtest")
+    cc = os.environ.get("CC", "cc")
+    r = subprocess.run([cc, "-std=c99", "-O2", "-Wall", "-Wextra", "-o", exe, os.path.join(HERE, "padtest.c"),
+                        os.path.join(APP, "fpm_pad.c")], capture_output=True, text=True)
+    ok(r.returncode == 0 and not r.stderr.strip(), "pad: the pad's code builds without a warning", r.stderr[:300])
+    if r.returncode:
+        return
+    r = subprocess.run([exe], capture_output=True, text=True)
+    for ln in r.stdout.splitlines():
+        if ln.startswith(("ok ", "FAIL ")):
+            name = ln.split(None, 1)[1].strip()
+            ok(ln.startswith("ok "), name if name.startswith("pad:") else "pad: " + name)
+    ok(r.returncode == 0, "pad: every check of padtest passed", r.stdout[-300:])
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
