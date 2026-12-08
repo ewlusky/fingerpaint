@@ -711,15 +711,24 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
   if (!is_shape()) {
     field_glow(sel, CV_X, CV_Y, CV_C, now);
     float life = 1.8f * SR;
-    int n = seg_n < NSEG ? (int)seg_n : NSEG;
-    for (int k = 0; k < n; k++) {
+    int n = seg_n < NSEG ? (int)seg_n : NSEG, k0 = n;
+    /* (1.3: a budget of painted area, newest first: twenty fingers gliding at once drew 1024 fat strokes a frame, over
+       20 ms; the oldest, most dried ones go first, and a thin stroke needs no round end) */
+    for (float area = 0.0f; k0 > 0 && area < 80000.0f; k0--) {
+      const seg *sg = &SEG[(seg_n - (uint32_t)n + (uint32_t)(k0 - 1)) % NSEG];
+      float t = (float)(now - sg->born) / life;
+      if (t >= 1 || t < 0) continue;
+      float wd = sg->w * 100.0f * (1.0f - t), du = (sg->u1 - sg->u0) * CV_C, dv = (sg->v1 - sg->v0) * CV_C;
+      area += (vd_absf(du) + vd_absf(dv) + wd) * (wd < 1.5f ? 1.5f : wd);
+    }
+    for (int k = k0; k < n; k++) {
       const seg *sg = &SEG[(seg_n - (uint32_t)n + (uint32_t)k) % NSEG];
       float t = (float)(now - sg->born) / life;
       if (t >= 1 || t < 0) continue;
       float wd = sg->w * 100.0f * (1.0f - t); if (wd < 1.5f) wd = 1.5f;
       uint32_t col = t < 0.12f ? vg_mix(0xFFFFFF, sg->col, t / 0.12f) : vg_mix(sg->col, 0x202034, (t - 0.12f) * 0.75f);
       vg_line(SX(sg->u0), SY(sg->v0), SX(sg->u1), SY(sg->v1), wd, col);
-      vg_circle(SX(sg->u1), SY(sg->v1), wd * 0.5f, col);
+      if (wd > 5.0f) vg_circle(SX(sg->u1), SY(sg->v1), wd * 0.5f, col);
     }
     for (int i = 0; i < FP_VOICES; i++) {
       float uu, vv, pr, am;
