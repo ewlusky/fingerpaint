@@ -7,9 +7,10 @@ glides, how it slides and how it leaves all shape the sound. Whatever you play c
 **every move**, not only the notes, and you can stack layers on top like on a loop pedal, in four parts (keys, bass,
 lead, drums). Sixteen punch-in effects mangle the lot.
 
-It was written around the **ROLI Lightpad Block M**: it speaks the pad's own layout (its 5 x 5 note grid and the small
-4 x 4, 2 x 2 and one-pad grids of its side button), and the picture on screen follows the pad by itself. Any MPE
-controller works, and so do plain keys, the mouse and a touch screen.
+It was written around the **ROLI Lightpad Block M**: when the MIDI out reaches the pad, FINGERPAINT sets it up itself
+(MPE, its sensitivities, the grid, key and scale on screen) in ROLI's own BLOCKS SysEx, and the pad's side button picks
+the next part. Any MPE controller works, and so do plain keys, the mouse and a touch screen: the stage plays like a
+Lightpad too.
 
 *All sounds are synthesized by the firmware. No samples ship with it.*
 
@@ -18,6 +19,25 @@ controller works, and so do plain keys, the mouse and a touch screen.
 Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played by a script the way the pad plays:
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
+
+**What is new in 1.3 (the Lightpad overhaul, after a first real playtest on the pad):**
+
+- **It sets the pad up.** A Lightpad keeps whatever an app last gave it (Evan's was on one MIDI channel: no glide, no
+  pressure). FINGERPAINT asks for it in ROLI's BLOCKS SysEx and, once it answers, sets MPE on channels 2 to 16, bend 48,
+  slide counted from the touch, **PAD FEEL** (SETUP, SHIFT: SOFT lets the lightest touch through), and the grid, key,
+  scale and octave the screen shows, so the pad's own lights agree. It reads them back; SETUP says how the pad stands.
+  A kit gets the 4 x 4, the rest the 5 x 5, as ROLI's NOISE lays them out. The pad's **side button** is the next part.
+  In the web player and the plugin this needs nothing more than the pad's MIDI port: the SysEx goes out to it.
+- **The 1.3 engine** (shared with the FM-1 edition): light touches are heard (the lightest about 12 dB under the
+  hardest, not 23), leaning in swells every melodic sound by 9 dB or more, every sound answers all five touches, and
+  the sixteen effects follow pressure from the effect's own depth upward.
+- **Sustain:** CC 64 from any controller keeps what you let go ringing until it comes up.
+- **A pad left on one channel still expresses:** its slide reaches the keys' part as well as its bend and pressure.
+- **The stage plays like a Lightpad:** a square struck near its edge is harder than in its middle, held it leans in,
+  let go while still it rings on and flicked off it stops short. With nothing recorded a big **PLAY THE DEMO** button
+  sits on the grid (or press SPACE).
+- **Level:** 4 dB lower than 1.2.1, and the output limiter now watches the true peak (between the samples, as
+  ITU-R BS.1770 measures it): nothing passes -1 dBTP, also in an MP3.
 
 **What is new in 1.1:** FIELD, the fifth way to play (what you play stays painted and plays on by itself); DICE
 (DENSITY, DRIFT and a dice number for every part); MOTION (a glide between notes and a vibrato and tremolo that come
@@ -88,9 +108,11 @@ wheel presses harder. The VIBE's keys play too.
 The amounts are per part: Press and Slide on the **PLAY** page, Bend (how far a glide bends) on **SOUND**. A loop
 keeps all five for every note.
 
-### The picture follows the pad
+### The pad and the picture agree
 
-The grid on the display and on the stage is the pad's own:
+With a Lightpad on the MIDI out, FINGERPAINT sets the pad's grid itself: the 4 x 4 for a kit, the 5 x 5 for the rest
+(IN KEY or ALL NOTES as **Grid notes** says), and the pad's side button moves to the next part. Without one, the grid on
+the display and on the stage is still the pad's own:
 
 | Pad grid | Notes | Good for |
 |---|---|---|
@@ -99,15 +121,16 @@ The grid on the display and on the stage is the pad's own:
 | **2 x 2** | four notes from C2 | four big drum pads |
 | **1 x 1** | one note, C2 | one big pad to lean on: pressure, glide and slide |
 
-Press the pad's side button to change its grid and play a note or two: FINGERPAINT works out which grid it is from the
-notes and from where the fingers land, and says so ("4 x 4 GRID, AS THE PAD PLAYS"). If you set the grid by hand
+An MPE pad FINGERPAINT cannot reach (its MIDI out goes elsewhere, or another kind of pad): change its grid and play a
+note or two, and FINGERPAINT works out which grid it is from the notes and from where the fingers land, and says so
+("4 x 4 GRID, AS THE PAD PLAYS"). If you set the grid by hand
 (**TOUCH**, SHIFT held: **Pad grid**, **Grid notes**) it stays as you set it, also the next time.
 
 A kit always starts in the bottom left corner: kick, rim, snare, clap, and on along the rows. A bass sound sits an
 octave under the pad, so the 5 x 5 plays it from C2.
 
-If the lit pads on screen differ from the pad's own lights, set **Key** and **Scale** (TOUCH page) to what
-the pad uses. The pad comes in C major; FINGERPAINT starts in C minor pentatonic, which is kinder to a mouse. The notes
+A Lightpad FINGERPAINT set up always shows the screen's key and scale. Another pad, or one it cannot reach: if the lit
+pads on screen differ from the pad's own lights, set **Key** and **Scale** (TOUCH page) to what the pad uses. The pad comes in C major; FINGERPAINT starts in C minor pentatonic, which is kinder to a mouse. The notes
 you hear are always the pad's.
 
 ## The five ways to play (F1)
@@ -261,7 +284,9 @@ trail of its glide, the selected part's field glowing on its pads, the four part
 effects, the selected part's DICE and MOTION (lit where they differ from as-played), the mode. Its edge breathes on the
 beat. Everything on it is a control you also have on the device:
 
-- the grid: click and drag = one finger (sideways glide, up and down slide, hold = lean in, wheel = press harder)
+- the grid: click and drag = one finger (near a square's edge = a harder strike, sideways glide, up and down slide,
+  hold = lean in, wheel = press harder; let go while still = it rings on, flick off = it stops short)
+- with nothing recorded: **PLAY THE DEMO** (or SPACE)
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
 - `<` `>`: the selected part's sound
 - an effect's tile: punch it while held · **ALL OFF** (while any is latched): SHIFT + F5
@@ -275,12 +300,19 @@ In SHAPE the grid turns into the field the pad's finger moves in; in SHAPE FX in
 
 ## Setting up the pad
 
-Nothing has to be set for a Lightpad Block M as it comes: MPE, fifteen channels (2 to 16), a pitch bend range of 48
-semitones, slide on controller 74, pressure as channel pressure. If yours is set up differently:
+A Lightpad Block whose MIDI port the host can send to (the web player sends SysEx to every port that is an input and an
+output; the plugin to its MIDI output) is set up by FINGERPAINT, every time it is found: MPE on channels 2 to 16, bend
+48, slide on controller 74 counted from the touch, PAD FEEL, and the grid, key, scale and octave. SETUP's PAD line says
+"Lightpad set up" and what it is set to; "answers nothing" means the pad hears us but will not answer (set it up in
+ROLI Dashboard then). Keep ROLI Dashboard, Studio and Connect closed while you play: they set the pad up their own way.
+Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
 
 - **Bend range** (TOUCH page): what a full pitch bend means on your pad. A pad that announces it (RPN 0) sets it itself.
 - **Slide** (TOUCH page): RELATIVE counts from where the finger landed, ABSOLUTE from the middle.
-- **MPE** (SETUP): AUTO takes channel 1 as plain keys and 2 to 16 as fingers. ALL makes every channel a finger. OFF
+- **Pad feel** (SETUP, SHIFT): SOFT, MEDIUM or FIRM, how hard the Lightpad wants to be played (its strike, press and
+  lift sensitivities).
+- **MPE** (SETUP): AUTO takes channel 1 as plain keys and 2 to 16 as fingers (with a Lightpad that answered, channel 1
+  too). ALL makes every channel a finger. OFF
   turns MPE off: the pitch wheel, the mod wheel and aftertouch then shape the keys' part.
 - **Key, Scale, Grid octave, Pad grid, Grid notes** (TOUCH page): only what the picture shows. The sound is always the
   pad's notes.
@@ -315,7 +347,10 @@ own note grid sends, `S.param()` sets a value by its id. The scenarios: `s_basic
 pad's four grids), `s_loop` and `s_edge` (the loop station), `s_shape` (SHAPE and SHAPE FX), `s_lat` (loop timing,
 also with a late output), `s_full` (the loop memory filled to its last move), `s_sounds` (every sound once),
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
-`s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording).
+`s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
+pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
+stage's strike, lift and DEMO button). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 ## Good to know
 
