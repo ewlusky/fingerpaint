@@ -42,6 +42,7 @@ extern int sustain;                                    /* held notes ring on (CC
 void  sustain_set(int on);
 int   pad_ok(void);                                    /* a Lightpad answered and FINGERPAINT set it up */
 void  pad_text(char *b, int n);                        /* its state in a line, for SETUP */
+void  play_pressed(void);                              /* PLAY (the button, SPACE, the stage's DEMO button) */
 
 float pget(int i);
 void  pset(int i, float v);

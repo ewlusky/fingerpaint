@@ -546,7 +546,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
 }
 
 /* nothing may hang when the mode changes or a controller says "all notes off" */
-typedef struct { uint8_t on, kind, fx, part, drums; int slot, note, deg; float u0, v0, press, add; uint64_t t0; } ptr_t;
+typedef struct { uint8_t on, kind, fx, part, drums; int slot, note, deg; float u0, v0, press, add, lu, lv, spd; uint64_t t0, lt; } ptr_t;
 static ptr_t PTR[11];
 static int grid_user;
 static void release_all(int hard)
@@ -806,6 +806,12 @@ static void pad_tick(void)
 {
   uint32_t ms = ms_now();
   uint8_t m[24];
+  if (!grid_user && (pad_ok() || !mpe_seen)) {       /* the part's own grid: a kit 4 x 4, the rest 5 x 5, as NOISE lays them out
+                                                        (a pad we set up, or none at all: the stage alone; an MPE surface we
+                                                        cannot set up is followed instead, grid_follow) */
+    int g = fp_sound_is_drums(sound_of(sel)) ? 1 : 0;
+    if (pint(P_PADGRID) != g) pset(P_PADGRID, (float)g);
+  }
   if (!pad_on) {
     /* (asked while MIDI comes in, and in the first 20 s: one 16-byte question every 2 s, which only ROLI blocks read) */
     if ((ms < 20000u || ms - midi_in_t < 30000u) && ms - pad_probe_t >= 2000u) {
@@ -818,10 +824,6 @@ static void pad_tick(void)
     pad_on = 0; pad_slide_rel = 0; pad_qn = 0; fpad_link(0, ms); pad_probe_t = ms;
     say("LIGHTPAD GONE");
     return;
-  }
-  if (!grid_user) {                                  /* the part's own grid: a kit 4 x 4, the rest 5 x 5, as NOISE lays them out */
-    int g = fp_sound_is_drums(sound_of(sel)) ? 1 : 0;
-    if (pint(P_PADGRID) != g) pset(P_PADGRID, (float)g);
   }
   int g = grid_n(), small = g < 5, b = pint(P_BEND);
   fpad_want(FPAD_GRID, g);
@@ -865,15 +867,18 @@ void ptr_down(int p, float u, float v)
   int g = grid_n(), col = (int)u, row = (int)v;
   if (col < 0) col = 0; if (col > g - 1) col = g - 1; if (row < 0) row = 0; if (row > g - 1) row = g - 1;
   q->u0 = u; q->v0 = v; q->t0 = vibe_frames(); q->add = 0; q->on = 1;
+  q->lu = u; q->lv = v; q->lt = q->t0; q->spd = 0;
   if (is_shape()) {
     if (surface_fx()) { q->kind = PK_FX; q->fx = (uint8_t)((col + row * g) % FP_FX); fx_hold(FS_PTR, q->fx, 1); }
     else { q->kind = PK_XP; q->part = (uint8_t)keys_part(); q->press = 0.72f; fpv_send(C_GLOBAL, q->part, 1, 0, q->press, 0); tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0; }
     return;
   }
-  float fy = v - (float)row; if (fy < 0) fy = 0; if (fy > 1) fy = 1;
   q->kind = PK_NOTE; q->part = (uint8_t)sel; q->drums = (uint8_t)fp_sound_is_drums(sound_of(sel));
   q->press = q->drums ? 0.3f : 0.35f;
-  float vel = 0.5f + 0.45f * fy;                       /* higher on the pad = harder */
+  /* 1.3: like a finger on a Lightpad's square, the further from its middle the harder (the middle a medium strike, so
+     a plain click is heard well; a corner the hardest) */
+  float dx = u - (float)col - 0.5f, dy = v - (float)row - 0.5f, dd = __builtin_sqrtf(dx * dx + dy * dy) / 0.5f;
+  float vel = 0.5f + 0.5f * (dd > 1.0f ? 1.0f : dd);
   q->deg = col + row * g; q->note = grid_note(sel, col, row);
   q->slot = touch_on(SRC_PTR, p, q->note, q->note, sel, vel, 0);
   fpv_send(C_PRESS, q->slot, 0, 0, q->press, 0);
@@ -884,6 +889,12 @@ void ptr_move(int p, float u, float v)
   if (!ptr_is_on(p)) return;
   ptr_t *q = &PTR[p];
   float gl = u - q->u0, sl = v - q->v0;
+  uint64_t nw = vibe_frames();
+  if (nw > q->lt) {                                  /* how fast it moves, in pads a second (smoothed): a flick lets go fast */
+    float dt = (float)(nw - q->lt) / SR, mu = u - q->lu, mv = v - q->lv, s = __builtin_sqrtf(mu * mu + mv * mv) / dt;
+    float a = dt / (dt + 0.04f); q->spd += (s - q->spd) * a;
+    q->lu = u; q->lv = v; q->lt = nw;
+  }
   if (q->kind == PK_NOTE) {
     if (!q->drums) gl = deg_to_pitch((float)q->deg + gl) - (float)q->note;   /* from pad to pad: the scale's notes */
     sl = sl > 1 ? 1 : sl < -1 ? -1 : sl;
@@ -900,7 +911,13 @@ void ptr_up(int p)
   if (!ptr_is_on(p)) return;
   ptr_t *q = &PTR[p];
   q->on = 0;
-  if (q->kind == PK_NOTE) { touch_let_go(q->slot, 0.5f); tm[TM_LIFT] = 0.5f; tm[TM_PRESS] = 0; }
+  if (q->kind == PK_NOTE) {
+    /* 1.3: the lift, as a pad measures it: let go while still = a slow lift (it rings on), flicked off = a fast one;
+       a pointer that stopped moving a while ago counts as still */
+    float idle = (float)(vibe_frames() - q->lt) / SR, s = idle > 0.08f ? 0.0f : q->spd;
+    float lift = vd_clamp(0.2f + s / 8.0f, 0.2f, 1.0f);
+    touch_let_go(q->slot, lift); tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
+  }
   else if (q->kind == PK_XP) { fpv_send(C_GLOBAL, q->part, 3, 0, 0, 0); tm[TM_PRESS] = 0; }
   else fx_hold(FS_PTR, q->fx, 0);
 }
@@ -1101,6 +1118,13 @@ static void soft_key(int k, int down)
 }
 
 static int rec_t, rec_shift, ped_t;
+void play_pressed(void)                              /* PLAY, SPACE, the stage's DEMO button: nothing yet: the demo; during it: take over; else from the top */
+{
+  demo_tick();
+  if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); return; }
+  if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(); return; }
+  fpv_send(C_PLAY, 0, 0, 0, 0, 0);
+}
 void vibe_on_event(const vibe_event *e)
 {
   int id, r = vf_event(e, &id);
@@ -1175,12 +1199,7 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }
     if (b == VB_LEFT) { select_part((sel + FP_PARTS - 1) % FP_PARTS); break; }
     if (b == VB_RIGHT) { select_part((sel + 1) % FP_PARTS); break; }
-    if (b == VB_PLAY) {                                /* nothing yet: the demo; during it: take over; else from the top */
-      demo_tick();
-      if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); break; }
-      if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(); break; }
-      fpv_send(C_PLAY, 0, 0, 0, 0, 0); break;
-    }
+    if (b == VB_PLAY) { play_pressed(); break; }
     if (b == VB_STOP) {
       if (shift) {
         if (armed(clear_all_until)) { demo_end(0); fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }

@@ -180,7 +180,7 @@ static uint32_t pad_col(int part, int col, int row, int *lit)
     static const uint8_t FAM[16] = { 0, 1, 1, 1, 1, 0, 2, 0, 2, 0, 2, 0, 2, 2, 2, 0 };
     return vg_mix(BG, FAM[d] == 0 ? c : FAM[d] == 1 ? TEXT : YELLOW, FAM[d] == 0 ? 0.42f : 0.26f);
   }
-  if (is_root(n)) return vg_mix(BG, c, 0.55f);
+  if (is_root(n)) return vg_mix(BG, vg_mix(c, 0xFFFFFF, 0.55f), 0.6f);   /* (the roots near white, as the pad lights them) */
   static const uint8_t WHITE[12] = { 1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1 };   /* CHROMATIC: the key's major scale stands out */
   int in = pget(P_SCALE) > 8.5f ? WHITE[(((n - (int)pget(P_KEY)) % 12) + 12) % 12] : in_scale(n);
   if (!in) { *lit = 0; return vg_mix(BG, c, 0.1f); }   /* (ALL NOTES: the notes outside the scale stay dark) */
@@ -595,11 +595,19 @@ void view_touch(int id, int x, int y)
 #define FX_Y  294                                    /* the effects: four rows of 36 */
 #define FX_H  36
 #define DM_Y  442                                    /* DICE and MOTION: what the selected part's dice and glide do */
-enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS };
+enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS };
 static int st_ptr[16], st_shift[16];
 static int xp_on; static float xp_x, xp_y;            /* SHAPE: a pointer on the field, and where */
+/* 1.3: a first visit sees a big DEMO button in the middle of the empty grid (a judge without a pad heard 10 s of
+   silence: the only pointer was the small line under the grid). It is there while nothing is recorded or sounding. */
+#define DB_X (CV_X + 100)
+#define DB_Y (CV_Y + 186)
+#define DB_W 300
+#define DB_H 104
+static int demo_btn(void) { return blank() && mode_now != MODE_FIELD && fp_st.voices == 0; }
 static int stage_hit(int x, int y)
 {
+  if (demo_btn() && x >= DB_X && x < DB_X + DB_W && y >= DB_Y && y < DB_Y + DB_H) return SH_DEMO;
   if (x >= CV_X && x < CV_X + CV_S && y >= CV_Y && y < CV_Y + CV_S) return SH_CANVAS;
   if (x < RP_X || x >= RP_X + 400) return SH_NONE;
   if (y >= 58 && y < 88) { int m = (x - RP_X) / 80; return m < MODE_COUNT ? SH_MODE + m : SH_NONE; }
@@ -624,6 +632,7 @@ void view_stage_event(const vibe_event *e)
     else if (h >= SH_PART) part_button(h - SH_PART, 1, sh);
     else if (h >= SH_MODE) set_mode(h - SH_MODE);
     else if (h == SH_DROP) fx_drop_all();
+    else if (h == SH_DEMO) play_pressed();
     else if (h == SH_PREV) sound_step(sel, -1);
     else if (h == SH_NEXT) sound_step(sel, 1);
   } else if (e->id == VIBE_STAGE_MOVE) {
@@ -723,6 +732,14 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
       if (!fp_st.v_loop[i]) vg_circle(x, y, r * 0.42f, 0xFFFFFF);
     }
   }
+  if (demo_btn()) {                                  /* the DEMO button, breathing */
+    float br = (float)(now % (uint64_t)(2.0f * SR)) / SR; br = br < 1.0f ? br : 2.0f - br;
+    vg_round(DB_X - 6, DB_Y - 6, DB_W + 12, DB_H + 12, 24, 0x10101C);
+    vg_round(DB_X, DB_Y, DB_W, DB_H, 20, vg_mix(PINK, 0xFFFFFF, 0.18f * br));
+    vg_tri(DB_X + 30, DB_Y + 28, DB_X + 30, DB_Y + 76, DB_X + 70, DB_Y + 52, 0x000000);
+    vg_text("PLAY THE DEMO", DB_X + 88, DB_Y + 26, VG_BIG, 0x000000, VG_LEFT);
+    vg_text("click · or press SPACE", DB_X + 88, DB_Y + 60, VG_BOLD, 0x2A0A1E, VG_LEFT);
+  }
   /* the beats of the first loop (or of the field's tempo), the one playing lit; the selected part's field steps above */
   int nb = fp_st.beats, M = fp_st.master_len;
   if (nb > 0 && M > 0 && nb <= 64) {
@@ -734,7 +751,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     field_bar(sel, CV_X + 2, 520, 496);
   } else if (fp_st.f_n[sel] > 0) field_bar(sel, CV_X + 2, 524, 496);
   else if (blank() && mode_now != MODE_FIELD)                                        /* a first visit: where the sound is */
-    vg_text("nothing here yet: press PLAY for a demo · or drag on this grid", CV_X + 250, 521, VG_SMALL, PINK, VG_CENTER);
+    vg_text("nothing here yet: PLAY or SPACE plays a demo · or drag on this grid", CV_X + 250, 521, VG_SMALL, PINK, VG_CENTER);
   else vg_text(mode_now == MODE_FIELD ? "touch to paint notes in · they play on by dice · REC writes them down"
                : "play the pad, the keys or this grid · REC keeps it as a loop", CV_X + 250, 521, VG_SMALL, 0x5A5880, VG_CENTER);
 

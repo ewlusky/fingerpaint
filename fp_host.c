@@ -132,11 +132,17 @@ void fpv_audio(float *l, float *r, int frames)
 /* ================================================================ the output stage ============================== */
 /* What leaves the VIBE: no DC (a bend of 96 semitones takes a saw down to nothing), DRIVE as a saturation that keeps
    the level where it was (at 0 the path is straight), VOLUME, then a limiter that only moves when a peak would pass
-   0.97 and gives the level back in 60 ms. Below that nothing touches the sound: no clipping, at any setting. */
-#define OUT_CEIL 0.97f
-#define OUT_TRIM 1.53f                               /* (at the default DRIVE and VOLUME: as loud as 1.0.1 was) */
+   -1.5 dB and gives the level back in 60 ms. 1.3: the peak it watches is the TRUE peak, the one a D/A converter or an
+   MP3 makes between the samples (three points between each two, from a 16-tap windowed sinc, as ITU-R BS.1770-4
+   measures it; the sound waits 8 samples, 0.17 ms, for it: bit-crushed and 1-bit sounds reach almost twice their
+   sample peak there), so nothing goes over -1 dBTP; and it sits 4 dB lower
+   than 1.2.1's, since the 1.3 engine's lighter strikes come out louder (judged in the Playground on 8 Dec: -10.8 LUFS,
+   +2.3 dBTP). Below the ceiling nothing touches the sound: no clipping, at any setting. */
+#define OUT_CEIL 0.84f                               /* (-1.5 dB, on the true peak) */
+#define OUT_TRIM 0.965f                              /* (1.2.1: 1.53; at the default DRIVE and VOLUME) */
 #define OUT_REF  0.32f                               /* (the level a mix sits at: DRIVE is matched there) */
 static float o_dx[2], o_dy[2], o_R, o_rel, o_lim = 1.0f, o_g = -1.0f, o_drv = -1.0f, o_dg = 1.0f, o_mk = 1.0f, o_wet;
+static float o_h[2][16], o_c[3][16];                 /* the last 16 samples of each side; the taps for 1/4, 1/2, 3/4 between */
 static void drive_set(float d)
 {
   o_drv = d; o_dg = 1.0f + 4.0f * d; o_wet = d * 8.0f > 1.0f ? 1.0f : d * 8.0f;
@@ -144,23 +150,50 @@ static void drive_set(float d)
   for (int i = 0; i < 64; i++) { float s = OUT_REF * fsin(((float)i + 0.5f) * (0.25f / 64.0f)), y = f_tanh(o_dg * s); a += s * s; b += y * y; }
   o_mk = b > 1e-12f ? __builtin_sqrtf(a / b) : 1.0f;
 }
+static void tp_taps(void)                            /* Lanczos (a = 8): sinc(x) sinc(x / 8), each set summed to 1 */
+{
+  for (int f = 0; f < 3; f++) {
+    float sum = 0.0f;
+    for (int j = 0; j < 16; j++) {
+      float x = (float)j - 7.0f - 0.25f * (float)(f + 1), ax = f_abs(x);
+      float c = ax < 1e-6f ? 1.0f : fsin(0.5f * x) / (3.14159265f * x) * (fsin(0.0625f * x) / (0.39269908f * x));
+      o_c[f][j] = c; sum += c;
+    }
+    for (int j = 0; j < 16; j++) o_c[f][j] /= sum;
+  }
+}
+static float tp_peak(const float *h)                 /* the biggest of h[7] and the three points between it and h[8] */
+{
+  float p = f_abs(h[7]);
+  for (int f = 0; f < 3; f++) {
+    const float *c = o_c[f];
+    float v = 0.0f;
+    for (int j = 0; j < 16; j++) v += c[j] * h[j];
+    v = f_abs(v);
+    if (v > p) p = v;
+  }
+  return p;
+}
 void fpv_output(float *l, float *r, int n)
 {
-  if (o_R == 0.0f) { o_R = 1.0f - 6.2831853f * 5.0f * ISR; o_rel = 1.0f - f_coef(0.06f, SR); }
+  if (o_R == 0.0f) { o_R = 1.0f - 6.2831853f * 5.0f * ISR; o_rel = 1.0f - f_coef(0.06f, SR); tp_taps(); }
   float d = f_clamp(fp_prm.drive, 0, 1);
   if (d != o_drv) drive_set(d);
   float g1 = f_clamp(fp_prm.volume, 0, 1) * OUT_TRIM, g = o_g < 0 ? g1 : o_g, dg = (g1 - g) / (float)n;
   o_g = g1;
   float R = o_R, rel = o_rel, lim = o_lim, wet = o_wet, mk = o_mk, dr = o_dg;
+  float *hl = o_h[0], *hr = o_h[1];
   for (int k = 0; k < n; k++) {
     float xl = l[k], xr = r[k];
     float yl = xl - o_dx[0] + R * o_dy[0], yr = xr - o_dx[1] + R * o_dy[1];
     o_dx[0] = xl; o_dx[1] = xr; o_dy[0] = snap0(yl); o_dy[1] = snap0(yr);
     if (wet > 0.0f) { yl += (mk * f_tanh(dr * yl) - yl) * wet; yr += (mk * f_tanh(dr * yr) - yr) * wet; }
     g += dg; yl *= g; yr *= g;
-    float a = f_abs(yl), b = f_abs(yr); if (b > a) a = b;
+    for (int j = 0; j < 15; j++) { hl[j] = hl[j + 1]; hr[j] = hr[j + 1]; }
+    hl[15] = yl; hr[15] = yr;
+    float a = tp_peak(hl), b = tp_peak(hr); if (b > a) a = b;
     if (a * lim > OUT_CEIL) lim = OUT_CEIL / a; else lim += (1.0f - lim) * rel;
-    l[k] = yl * lim; r[k] = yr * lim;
+    l[k] = hl[7] * lim; r[k] = hr[7] * lim;
   }
   o_lim = lim;
 }
