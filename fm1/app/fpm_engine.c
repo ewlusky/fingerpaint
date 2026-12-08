@@ -593,8 +593,9 @@ static void voice_render(vrender *v, int idx, float *out)
   float mod = s->pmod * press + s->smod * slide;
   /* a held note that is leant on decays no further than the press holds it (a struck or plucked sound a little less):
      a key that fades can be held up by pressing in, and comes back up when pressed again */
-  float sus = v->sus;
-  if (v->gate) {                                     /* (and one that is not leant on settles lower: the swell has room) */
+  float sus = v->sus, ph = (!v->autop || gp >= 0) ? pc : 0.0f;   /* (only a press that was felt: a key or a keyboard
+                                                       that sends none plays its sound as it is, a struck one fades) */
+  if (v->gate && ph > 0.0f) {                        /* (and one that is not leant on settles lower: the swell has room) */
     sus *= 0.6f + 0.4f * pc;
     float hold = pc * (s->cat == CAT_KEYS ? 0.8f : 0.95f); if (hold > sus) sus = hold;
   }
@@ -644,7 +645,7 @@ static void voice_render(vrender *v, int idx, float *out)
     float damp = f_clamp(1.0f - s->pw + slide * s->smod + tone * 0.3f + (v->vel - 0.5f) * 0.2f, 0.06f, 1.0f);
     float D1 = SR / freq - (1.0f - damp) / damp - 1.0f; if (D1 < 2) D1 = 2; if (D1 > STRN - 8) D1 = STRN - 8;
     float D0 = v->dlen > 0 ? v->dlen : D1, dD = (D1 - D0) * (1.0f / (float)n); v->dlen = D1;
-    float t60 = v->gate ? 0.25f + s->sus * 9.0f + pc * 8.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);   /* (leant on, it rings on) */
+    float t60 = v->gate ? 0.25f + s->sus * 9.0f + ph * 8.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);   /* (leant on, it rings on) */
     float fbk = f_exp2(-9.97f / (freq * t60)); if (fbk > 0.9995f) fbk = 0.9995f;
     float bright = f_clamp(0.21f + s->shape * 0.8f + v->vel * 0.13f + tone * 0.3f, 0.05f, 1.0f);   /* (the strike brightens a little: its level is the level law's) */
     /* (a light touch draws the bow too; PRESS bows any string, as an e-bow does a plucked one) */

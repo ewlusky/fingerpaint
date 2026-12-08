@@ -1133,11 +1133,11 @@ static void fa_input(uint32_t now)
             fa_octave(1, btn);
         }
     }
-    if (fa_ui.arp_t && !fa_ui.arp_long && now - fa_ui.arp_t >= 250u) {   /* ARP held: what lets go rings on */
+    if (fa_ui.arp_t && !fa_ui.arp_long && (int32_t)(now - fa_ui.arp_t) >= 250) {   /* ARP held: what lets go rings on (signed: the mark is now | 1) */
         fa_ui.arp_long = 1;
         fa_post(PE_SUSTAIN, 1, 0);
     }
-    if (fa_ui.home_t && !fa_ui.home_long && now - fa_ui.home_t >= 600u) {   /* HOME held: what the pad sends, as it sends it */
+    if (fa_ui.home_t && !fa_ui.home_long && (int32_t)(now - fa_ui.home_t) >= 600) {   /* HOME held: what the pad sends, as it sends it */
         fa_ui.home_long = 1;
         fa_page(FA_PG_CHECK);
     }
