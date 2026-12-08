@@ -257,6 +257,7 @@ typedef struct {                                     /* what sounds: the voices'
   float mt;                                          /* time since the note began (a mono note: since it was taken over): MOTION's vibrato and tremolo come after DELAY */
   float ph1, ph2, ph3, phs, fbz, dt, g;
   float env, a_inc, d_coef, r_coef, sus;
+  float pbase;                                       /* the lightest the press has been since the note began (-1: not yet) */
   float fe;                                          /* the filter's envelope, 1 -> 0 */
   float vibph, t;
   svf f; uint32_t nz;
@@ -431,7 +432,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
     v->nz = 0x9E3779B9u ^ (o->seed * 2654435761u); if (!v->nz) v->nz = 1;
     { int w = o->note * 37, q = (int)((float)w * (1.0f / 13.0f) + 0.01f);   /* w mod 13, without an integer divide (felucca-bsp docs/CPU.md) */
       v->pan = ((float)(w - 13 * q) - 6.0f) * (0.3f / 6.0f); }
-    v->fe = 1; v->est = 1;
+    v->fe = 1; v->est = 1; v->pbase = -1.0f;
     v->g_on = o->g_on; v->gb = o->gb; v->gp = o->gp; v->gs = o->gs;
     env_setup(v, s, &PR[o->part]);
     if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.75f + 0.25f * o->vel;   /* (the strike is in the level already) */ v->exc_n = -1; }
@@ -447,7 +448,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
   case OP_RETRIG: {
     const onrec *o = &ONR[op->a];
     if (!v->on) break;
-    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->choke = 0; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0;
+    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->choke = 0; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0; v->pbase = -1.0f;
     v->gl = PR[o->part].porta > 0 ? f_abs((float)o->note - v->note_cur) / (v->s->porta + PR[o->part].porta) : 0.0f;
     break; }
   case OP_OFF:
@@ -505,6 +506,7 @@ static void voice_render(vrender *v, int idx, float *out)
   if (f_abs(v->bend - bt) < 1e-5f) v->bend = bt; if (f_abs(v->press - pt) < 1e-5f) v->press = pt; if (f_abs(v->slide - st) < 1e-5f) v->slide = st;
   v->fresh = 0;
   float press = v->press * p->press; if (press > 1.3f) press = 1.3f;
+  if (v->pbase < 0.0f || press < v->pbase) v->pbase = press;
   float slide = v->slide * p->slide;
   float dts = (float)n * ISR;
   v->t += dts;
@@ -593,11 +595,14 @@ static void voice_render(vrender *v, int idx, float *out)
   float mod = s->pmod * press + s->smod * slide;
   /* a held note that is leant on decays no further than the press holds it (a struck or plucked sound a little less):
      a key that fades can be held up by pressing in, and comes back up when pressed again */
-  float sus = v->sus, ph = (!v->autop || gp >= 0) ? pc : 0.0f;   /* (only a press that was felt: a key or a keyboard
-                                                       that sends none plays its sound as it is, a struck one fades) */
-  if (v->gate && ph > 0.0f) {                        /* (and one that is not leant on settles lower: the swell has room) */
+  /* leaning in is pressing harder than the touch has rested: a key resting at its own press, a finger that landed and
+     settled, or a key that sends no press at all hold nothing up, and a struck sound under them fades as it should */
+  float sus = v->sus, lean = v->pbase < 1.0f ? (pe - v->pbase) / (1.0f - v->pbase) : 0.0f;
+  lean = lean < 0.0f ? 0.0f : lean > 1.0f ? 1.0f : lean;
+  float ph = lean * (0.3f + 0.7f * lean);
+  if (v->gate) {                                     /* (and one that is not leant on settles lower: the swell has room) */
     sus *= 0.6f + 0.4f * pc;
-    float hold = pc * (s->cat == CAT_KEYS ? 0.8f : 0.95f); if (hold > sus) sus = hold;
+    float hold = ph * (s->cat == CAT_KEYS ? 0.8f : 0.95f); if (hold > sus) sus = hold;
   }
   float env = v->env, a_inc = v->a_inc, d_coef = v->d_coef, r_coef = v->r_coef; int est = v->est;
   float ic1 = v->f.ic1, ic2 = v->f.ic2, v1, v2;
