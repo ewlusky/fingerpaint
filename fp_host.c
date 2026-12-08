@@ -96,12 +96,137 @@ static void host_in(int n)
   h_next = beat + (double)n / fpb;
 }
 
+/* ================================================================ MIDI OUT: what sounds, as MPE (1.3.1) ========= */
+/* MIDI OUT (SETUP, SHIFT) sends what sounds the way a Lightpad would send it, so a DAW track records it and any MPE
+   synth plays it: each note on a channel of its own (2-16, the lower zone), with its glide as pitch bend (48 semitones),
+   its slide as controller 74 (64 in the middle) and its press as channel pressure, all three before the note-on; the
+   lift as the note-off's velocity. The loops' notes too, and the demo's. ALL PARTS, NO DRUMS, or THIS PART (the one
+   selected: a DAW records the parts a track each). More notes than 15 channels: the oldest gives its channel up.
+   From the audio flow, after each block the engine makes, stamped where that block begins in the host's block. Switched
+   on, it first says so (the MPE Configuration Message, and 48 semitones of bend on each channel). */
+static volatile uint32_t mo_lock;                    /* (0 free, 1 taken: the MIDI queue's one writer at a time) */
+int  fpv_midi_take(void) { uint32_t z = 0; return __atomic_compare_exchange_n(&mo_lock, &z, 1u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED); }
+void fpv_midi_give(void) { __atomic_store_n(&mo_lock, 0u, __ATOMIC_RELEASE); }
+
+enum { MO_OFF, MO_ALL, MO_NODRUMS, MO_PART };
+#define MO_CHS 15                                    /* member channels 2..16 */
+typedef struct { uint8_t slot1, note; int16_t bend; int8_t cc, pr; uint32_t t_on, t_off, t_x; } mo_chan;
+static mo_chan mo_c[MO_CHS];                         /* slot1: the voice slot + 1 its note is (0: free) */
+static int8_t mo_ch[FP_VOICES];                      /* a slot's channel + 1 (0: none; -1: it gave its channel up) */
+static int32_t mo_gen[FP_VOICES];
+static uint32_t mo_t;                                /* frames since the start */
+static int mo_at, mo_cfg, mo_n;                      /* (mo_n: sent in this host block) */
+#define MO_MAX 160                                   /* of the 256 the queue holds a block */
+static void mo_send(int st, int d1, int d2)
+{
+  if (mo_n < MO_MAX && vibe_midi_send_at((uint8_t)st, (uint8_t)d1, (uint8_t)d2, mo_at) == 0) mo_n++;
+}
+static int mo_7(float v) { int x = (int)(v * 127.0f + 0.5f); return x < 0 ? 0 : x > 127 ? 127 : x; }
+static int mo_bend(int i, int note)                  /* the slot's pitch against its note, 48 semitones = the whole wheel */
+{
+  float b = 8192.0f + (fp_st.v_pitch[i] - (float)note) * (8192.0f / 48.0f);
+  return b < 0.0f ? 0 : b > 16383.0f ? 16383 : (int)(b + 0.5f);
+}
+static int mo_cc(int i) { return mo_7(0.5f + 0.5f * fp_st.v_slide[i]); }
+static int mo_pr(int i) { return mo_7(fp_st.v_press[i]); }
+static int mo_wants(int i, int mode)                 /* the slot's note should be heard on a channel: its finger (or its
+                                                        loop's) is down, even where its own sound has died away */
+{
+  const voice *w = &V[i]; const vrender *v = &w->r;
+  if (!((w->c_on && w->c_gate) || fp_held[i])) return 0;
+  if (mode == MO_NODRUMS && v->kind == K_DRUM) return 0;
+  if (mode == MO_PART && (int)v->part != fp_sel) return 0;
+  return mode != MO_OFF;
+}
+static void mo_expr(int c, int i, int now)           /* bend, slide and press where they moved (at most every 4 ms) */
+{
+  mo_chan *m = &mo_c[c];
+  int st = c + 1, b = mo_bend(i, m->note), cc = mo_cc(i), pr = mo_pr(i);
+  if (!now && (mo_t - m->t_x < (uint32_t)(SR * 0.004f) || mo_n > MO_MAX - 40)) return;
+  int db = b - m->bend; if (db < 0) db = -db;
+  if (now || db >= 3) { mo_send(0xE0 | st, b & 127, b >> 7); m->bend = (int16_t)b; }
+  if (now || cc != m->cc) { mo_send(0xB0 | st, 74, cc); m->cc = (int8_t)cc; }
+  if (now || pr != m->pr) { mo_send(0xD0 | st, pr, 0); m->pr = (int8_t)pr; }
+  m->t_x = mo_t;
+}
+static void mo_off(int c, int vel)
+{
+  mo_chan *m = &mo_c[c];
+  mo_send(0x80 | (c + 1), m->note, vel);
+  m->slot1 = 0; m->t_off = mo_t;
+}
+static int mo_free(void)                             /* a free channel, the one quiet longest (its release has rung out
+                                                        most); none: the oldest note's */
+{
+  int best = -1; uint32_t age = 0;
+  for (int c = 0; c < MO_CHS; c++) if (!mo_c[c].slot1 && (best < 0 || mo_t - mo_c[c].t_off > age)) { best = c; age = mo_t - mo_c[c].t_off; }
+  if (best >= 0) return best;
+  for (int c = 0; c < MO_CHS; c++) if (best < 0 || mo_t - mo_c[c].t_on > age) { best = c; age = mo_t - mo_c[c].t_on; }
+  mo_ch[mo_c[best].slot1 - 1] = -1;
+  mo_off(best, 64);
+  return best;
+}
+static void mo_config(void)                          /* MPE on: the lower zone, 15 channels; 48 semitones each; then the
+                                                        RPN closed again (a stray data entry changes nothing) */
+{
+  mo_send(0xB0, 101, 0); mo_send(0xB0, 100, 6); mo_send(0xB0, 6, MO_CHS); mo_send(0xB0, 101, 127); mo_send(0xB0, 100, 127);
+  for (int c = 1; c <= MO_CHS; c++) {
+    mo_send(0xB0 | c, 101, 0); mo_send(0xB0 | c, 100, 0); mo_send(0xB0 | c, 6, 48); mo_send(0xB0 | c, 38, 0);
+    mo_send(0xB0 | c, 101, 127); mo_send(0xB0 | c, 100, 127);
+  }
+}
+static void mo_run(int n, int at)                    /* after each engine block: what changed goes out */
+{
+  int mode = pvi(P_MIDIOUT);
+  if (mode < MO_OFF || mode > MO_PART) mode = MO_OFF;
+  mo_t += (uint32_t)n;
+  int busy = 0;
+  for (int c = 0; c < MO_CHS; c++) if (mo_c[c].slot1) { busy = 1; break; }
+  if (mode == MO_OFF) mo_cfg = 0;
+  if (mode == MO_OFF && !busy) return;
+  if (!fpv_midi_take()) return;                      /* (the Lightpad's SysEx is going out this moment: next block) */
+  mo_at = at;
+  if (mode != MO_OFF && !mo_cfg) { mo_config(); mo_cfg = 1; fpv_midi_give(); return; }
+  for (int i = 0; i < FP_VOICES; i++) {              /* notes that end: let go, a new note in the slot, or not sent now */
+    int c = mo_ch[i] - 1;
+    if (mo_ch[i] < 0 && vgen[i] != mo_gen[i]) mo_ch[i] = 0;   /* (gave its channel up: its next note may have one) */
+    if (c < 0) continue;
+    const vrender *v = &V[i].r;
+    int want = mo_wants(i, mode), same = vgen[i] == mo_gen[i];
+    if (want && same && v->note == mo_c[c].note) continue;
+    if (want && same) {                              /* a mono sound's next note, the same finger: on before off, so a
+                                                        synth that glides glides (the bend carries the glide itself) */
+      int old = mo_c[c].note;
+      mo_c[c].note = v->note;
+      mo_expr(c, i, 1);
+      mo_send(0x90 | (c + 1), v->note, mo_7(v->vel) ? mo_7(v->vel) : 1);
+      mo_send(0x80 | (c + 1), old, 64);
+      continue;
+    }
+    mo_off(c, same && v->on && !v->gate ? mo_7(v->lift) : 64);
+    mo_ch[i] = 0;
+  }
+  for (int i = 0; i < FP_VOICES; i++) {              /* notes that begin */
+    if (mo_ch[i] || !mo_wants(i, mode) || mo_n > MO_MAX - 8) continue;
+    int c = mo_free();
+    mo_chan *m = &mo_c[c];
+    const vrender *v = &V[i].r;
+    m->slot1 = (uint8_t)(i + 1); m->note = v->note; m->t_on = mo_t;
+    mo_ch[i] = (int8_t)(c + 1); mo_gen[i] = vgen[i];
+    mo_expr(c, i, 1);
+    int vel = mo_7(v->vel);
+    mo_send(0x90 | (c + 1), v->note, vel ? vel : 1);
+  }
+  for (int c = 0; c < MO_CHS; c++) if (mo_c[c].slot1) mo_expr(c, mo_c[c].slot1 - 1, 0);
+  fpv_midi_give();
+}
+
 /* ================================================================ the block ===================================== */
 void vibe_on_job(int k, int frames) { (void)frames; if (k == 0) fp_block_voices(FP_VSPLIT, FP_VOICES, 1); }
 
 static float ob_l[FP_BLOCK], ob_r[FP_BLOCK];
 static int ob_n, ob_pos;                             /* rendered and not yet given to the host */
-static void render(int want, int pend)
+static void render(int want, int pend, int at)
 {
   int n = (want + FP_SUB - 1) / FP_SUB * FP_SUB;
   if (n > FP_BLOCK) n = FP_BLOCK;
@@ -117,12 +242,14 @@ static void render(int want, int pend)
   vibe_jobs_wait();
   fp_block_end(ob_l, ob_r);
   ob_n = n; ob_pos = 0;
+  mo_run(n, at);
 }
-void fpv_audio(float *l, float *r, int frames)
+void fpv_audio(float *l, float *r, int frames, int at)
 {
   int done = 0, pend = ob_n - ob_pos;
+  if (at == 0) mo_n = 0;                             /* (a new host block: the queue was emptied) */
   while (done < frames) {
-    if (ob_pos >= ob_n) render(frames - done, pend);
+    if (ob_pos >= ob_n) render(frames - done, pend, at + done);
     int k = ob_n - ob_pos; if (k > frames - done) k = frames - done;
     for (int i = 0; i < k; i++) { l[done + i] = ob_l[ob_pos + i]; r[done + i] = ob_r[ob_pos + i]; }
     done += k; ob_pos += k;

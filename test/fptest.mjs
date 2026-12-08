@@ -103,6 +103,7 @@ const S = {
   },
   side: (t) => steps.push({ t, fn: () => { const G = [1, 2, 4, 5], g = S.lp.cfg[20], i = G.indexOf(g); S.lp.cfg[20] = G[(i + 1) % 4]; } }),
   sysex_out: [],
+  midi_out: [],                                       // every other message the firmware sent: { t, st, d1, d2 } (t: its frame's time)
 };
 // ROLI's BLOCKS bit stream (roli_blocks_basics: 7 bits a byte, low bits first) and checksum, for the pretend Lightpad
 function bitsOut() { const b = []; let bits = 0; return { put(v, n) { while (n > 0) { if (!bits) b.push(0); const take = Math.min(7 - bits, n); b[b.length - 1] |= (v & ((1 << take) - 1)) << bits; v = Math.floor(v / (1 << take)); n -= take; bits += take; if (bits >= 7) bits = 0; } }, b }; }
@@ -127,6 +128,7 @@ function midiDrain(t) {                               // the firmware's MIDI out
   for (let r = dv.getUint32(base + 4, true); r !== w; r = (r + 1) >>> 0) {
     const q = base + 16 + (r % 256) * 6, st = dv.getUint8(q + 2), len = dv.getUint8(q + 5);
     if (!len && st === 0xF0) { const n = dv.getUint32(base + 12, true); if (n >= 2 && n <= 256) lpHear(Array.from(new Uint8Array(e.memory.buffer, base + 1552, n)), t); dv.setUint32(base + 12, 0, true); }
+    else S.midi_out.push({ t: t + dv.getUint16(q, true) / sr, st, d1: dv.getUint8(q + 3), d2: dv.getUint8(q + 4) });
   }
   dv.setUint32(base + 4, w, true);
 }

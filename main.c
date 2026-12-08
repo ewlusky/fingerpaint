@@ -36,6 +36,7 @@ static const char *const ONOFF[] = { "OFF", "ON" };
 static const char *const LAYS[] = { "IN KEY", "ALL NOTES" };
 static const char *const PADGRIDS[] = { "5 x 5", "4 x 4", "2 x 2", "1 x 1" };
 static const char *const FEELS[] = { "SOFT", "MEDIUM", "FIRM" };
+static const char *const MIDIOUTS[] = { "OFF", "ALL PARTS", "NO DRUMS", "THIS PART" };
 static const char *SOUNDN[FP_SOUNDS];
 static const char *const PART_SOUND[FP_PARTS] = { "P1 · SOUND", "P2 · SOUND", "P3 · SOUND", "P4 · SOUND" };
 static const char *const PART_TOUCH[FP_PARTS] = { "P1 · TOUCH", "P2 · TOUCH", "P3 · TOUCH", "P4 · TOUCH" };
@@ -113,6 +114,7 @@ static void build_params(void)
   }
   defp(P_SELECT, "mix_select", "Part", 1, FP_PARTS, 1, "", FP_PARTS, 0, "LOOP · MIXER");
   defp(P_PADFEEL, "pad_feel", "Pad feel", 0, 2, 0, "", 3, FEELS, "SETUP · MPE");
+  defp(P_MIDIOUT, "midi_out", "MIDI out", 0, 3, 0, "", 4, MIDIOUTS, "SETUP · MPE");
 }
 
 static inline int finite_f(float v) { union { float f; uint32_t u; } b; b.f = v; return ((b.u >> 23) & 255u) != 255u; }   /* (-ffast-math: by the bits) */
@@ -191,7 +193,7 @@ int enc_param(int pg, int sh, int c)
   case PG_TOUCH: { static const int K[2][4] = { { P_BEND, P_SLIDEMODE, P_KEY, P_SCALE }, { P_GRIDOCT, P_GRIDLAY, P_PADGRID, P_LINKPIC } }; return K[sh][c]; }
   case PG_LOOP: return sh ? PM_PAN(c) : PM_LEVEL(c);
   case PG_FX: { static const int K[2][4] = { { P_FXDEPTH, P_ECHO, P_REVERB, P_DRIVE }, { P_VOLUME, P_AFTER, -2, -1 } }; int p = K[sh][c]; return p == -2 ? PT(s, TK_DICE) : p; }
-  default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { P_PADFEEL, -1, -1, -1 } }; return K[sh][c]; }
+  default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { P_PADFEEL, P_MIDIOUT, -1, -1 } }; return K[sh][c]; }
   }
 }
 const char *layer_name(int pg, int sh)                 /* what a page's second row is called */
@@ -785,12 +787,15 @@ static void grid_follow(int note, int cc)            /* cc: the slide value the 
 static uint32_t pad_heard_t, pad_probe_t = 0u - 2000u, midi_in_t;   /* (the first question goes out at once) */
 static uint32_t pad_side_n;
 static uint8_t pad_q[24]; static int pad_qn;          /* (the host takes one SysEx a block: one that did not fit waits here) */
-static int pad_send(const uint8_t *m, int n)
+static int pad_send(const uint8_t *m, int n)           /* 1: nothing waits (the next may be made) */
 {
-  if (pad_qn) { if (vibe_midi_send_sysex(pad_q, pad_qn) != 0) return 0; pad_qn = 0; }
-  if (n <= 0 || n > 24) return 1;
-  if (vibe_midi_send_sysex(m, n) != 0) { for (int i = 0; i < n; i++) pad_q[i] = m[i]; pad_qn = n; }
-  return 1;
+  if (n > 0 && n <= 24 && !pad_qn) { for (int i = 0; i < n; i++) pad_q[i] = m[i]; pad_qn = n; }
+  if (!pad_qn) return 1;
+  if (!fpv_midi_take()) return 0;                     /* (MIDI OUT's notes are going out this moment: next tick) */
+  int ok = vibe_midi_send_sysex(pad_q, pad_qn) == 0;
+  fpv_midi_give();
+  if (ok) pad_qn = 0;
+  return ok;
 }
 static uint32_t ms_now(void) { return (uint32_t)(now_f() * 1000u / (uint64_t)(SR > 1000.0f ? SR : 48000.0f)); }
 int pad_ok(void) { return pad_on && (fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API); }
@@ -817,7 +822,7 @@ static void pad_tick(void)
     if ((ms < 20000u || ms - midi_in_t < 30000u) && ms - pad_probe_t >= 2000u) {
       if (pad_send(m, 0)) pad_send(m, fpad_enc_ask(FPAD_ID[FPAD_GRID], m));
       pad_probe_t = ms;
-    }
+    } else if (pad_qn) pad_send(m, 0);               /* (one that had to wait goes at the next tick) */
     return;
   }
   if (ms - pad_heard_t > 4000u) {                    /* (it answers four times a second while it is there) */
@@ -1023,7 +1028,7 @@ void vibe_on_init(float sample_rate)
     { "MIXER", 8, 0 }, { "LOOPER", 4, "what REC does after the first pass" },
     { "PUNCH", 4, "hold pads 1-16 to punch in" }, { "SPACE", 4, 0 }, { "MASTER", 4, 0 },
     { "MODE", 6, "DUO · PAINT: keys loop and punch · SHAPE: the pad shapes the keys · SHAPE FX · FIELD: what you play plays on" },
-    { "MPE", 6, "what the surface sends" }, { "GRID", 12, "the grid on screen, and the scale it lights" } };
+    { "MPE", 6, "what the surface sends, and what goes out" }, { "GRID", 12, "the grid on screen, and the scale it lights" } };
   vibe_editor_cards(CARDS, sizeof CARDS / sizeof CARDS[0]);
   vibe_editor_accent(PINK);
   vibe_editor_tab_color("LOOP", GREEN); vibe_editor_tab_color("FX", ORANGE); vibe_editor_tab_color("SETUP", DIM);
@@ -1049,6 +1054,8 @@ void vibe_on_init(float sample_rate)
   vibe_editor_control(P_FXPICK, VIBE_CTL_MENU); vibe_editor_control(P_MODE, VIBE_CTL_MENU); vibe_editor_control(P_SCALE, VIBE_CTL_MENU);
   vibe_editor_control(P_KEY, VIBE_CTL_MENU);
   vibe_editor_control(P_GRIDLAY, VIBE_CTL_MENU); vibe_editor_control(P_PADGRID, VIBE_CTL_MENU);
+  vibe_editor_control(P_MIDIOUT, VIBE_CTL_MENU);
+  vibe_param_help(P_MIDIOUT, "What sounds, sent as MPE (a channel a note, 2-16): loops too. All parts, all but drums, or the one selected.");
   vibe_param_help(P_MODE, "DUO: pad + keys play. PAINT: keys loop, punch. SHAPE: pad shapes the keys. SHAPE FX: pad punches. FIELD: notes paint in.");
   vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own.");
   vibe_param_help(P_MPE, "AUTO: MIDI channel 1 is the keyboard, channels 2-16 the surface (MPE). ALL: every channel is the surface. OFF: none.");
@@ -1232,11 +1239,11 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 {
   (void)in;
   if (frames <= 0) return;
-  if (out_r && out_r != out_l) { fpv_audio(out_l, out_r, frames); return; }
+  if (out_r && out_r != out_l) { fpv_audio(out_l, out_r, frames, 0); return; }
   float rr[256];                                     /* (one output: both sides into it) */
   for (int done = 0; done < frames; ) {
     int n = frames - done > 256 ? 256 : frames - done;
-    fpv_audio(out_l + done, rr, n);
+    fpv_audio(out_l + done, rr, n, done);
     for (int i = 0; i < n; i++) out_l[done + i] = 0.5f * (out_l[done + i] + rr[i]);
     done += n;
   }

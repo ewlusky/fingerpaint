@@ -20,6 +20,13 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
+**What is new in 1.3.1: MIDI OUT.** SETUP, SHIFT, encoder 2. What sounds goes out as MPE, the way a Lightpad sends
+it: each note on a channel of its own (2 to 16), its glide as pitch bend (48 semitones), its slide as controller 74,
+its press as channel pressure, its lift as the note-off's velocity. The loops' notes and the demo's too, so a DAW track
+records a whole performance and any MPE synth can play it (in the plugin it is the plugin's MIDI output). ALL PARTS,
+NO DRUMS, or THIS PART (the one selected: a part a track). A note lasts as long as its finger, also where
+FINGERPAINT's own sound has died away first. See [MIDI out](#midi-out).
+
 **What is new in 1.3 (the Lightpad overhaul, after a first real playtest on the pad):**
 
 - **It sets the pad up.** A Lightpad keeps whatever an app last gave it (Evan's was on one MIDI channel: no glide, no
@@ -271,6 +278,7 @@ Every value is on one knob of one page, and nowhere else. The part's values are 
 | **FX** | Depth | Echo | Reverb | Drive |
 | SHIFT: MASTER | Volume | After rec | Dice | |
 | **SETUP** | Way to play | Keys play | MPE | Tempo (before a loop) |
+| SHIFT | Pad feel | MIDI out | | |
 
 The sound is on **B**, the part on **A**, the effect F5 punches on **DATA**. On the FX page F1 to F5 are REPEAT 1/2,
 REPEAT 1/4, REVERSE, TAPE STOP and LOWPASS, F6 the picked one.
@@ -319,6 +327,23 @@ Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
 - The web player turns notes C2 to D#3 on MIDI channel 10 into its own sixteen pads. The pad's ninth finger plays on
   that channel; FINGERPAINT notices and plays it as the note it is.
 
+## MIDI out
+
+**MIDI out** (SETUP, SHIFT) sends what FINGERPAINT plays as MPE (the MIDI standard for one channel a finger):
+
+- **OFF** (as it starts), **ALL PARTS**, **NO DRUMS**, or **THIS PART**, the part selected (record a part a track,
+  selecting each in turn).
+- Switched on, it first sends the MPE Configuration Message (the lower zone, channels 2 to 16) and a bend range of
+  48 semitones on each of those channels, so an MPE synth sets itself up.
+- Each note: pitch bend, controller 74 and channel pressure on its own channel, then the note-on with its strike as the
+  velocity. While it sounds, bend, slide and press follow it (at most every 4 ms, only what moved). Its note-off
+  carries the lift. A mono sound's next note goes on the same channel, on before off, so a synth that glides glides.
+- The loops' notes go out as they play back, with every move they were recorded with; so do the demo's and a FIELD's.
+- More than 15 notes at once: the oldest gives its channel up. A note lasts as long as its finger (or its loop's),
+  also where FINGERPAINT's own sound has already died away; OFF, a mute or STOP ends what it covers at once.
+- In the plugin it is the plugin's MIDI output (a DAW track); in the web player the MIDI port chosen as output; on the
+  VIBE its USB MIDI and MIDI OUT. A Lightpad on the same port is still set up: the two take turns, neither waits.
+
 ## With an FM-1
 
 With **VIBE FM Link** an FM-1 is the VIBE's hands: its keys, pads, knobs and buttons play FINGERPAINT, and its screen
@@ -349,7 +374,8 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+stage's strike, lift and DEMO button), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 ## Good to know
