@@ -61,6 +61,24 @@ static inline float f_coef(float s, float rate) { return s <= 0 ? 0.0f : f_exp2(
 static inline float f_abs(float v) { return v < 0 ? -v : v; }
 static inline float f_clamp(float v, float a, float b) { return v < a ? a : (v > b ? b : v); }
 static inline float f_tanh(float x) { if (x > 3) return 1; if (x < -3) return -1; float x2 = x * x; return x * (27.0f + x2) / (27.0f + 9.0f * x2); }
+static float f_sqrt(float x)                         /* (no maths library: a guess from the bits, then Newton twice) */
+{
+  if (x <= 0) return 0;
+  union { float f; uint32_t u; } c = { x };
+  c.u = (c.u >> 1) + 0x1FC00000u;
+  float y = c.f;
+  y = 0.5f * (y + x / y); y = 0.5f * (y + x / y);
+  return y;
+}
+/* FEEL: a strike's level, -R (1 - sqrt strike) dB. The pad's light touches come at strikes of 10 to 40: at 20 of 127
+   SOFT is 7 dB under the hardest, MEDIUM 11, FIRM 17 (0.9's law, strike x (0.35 + 0.65 strike), put it 21 dB under) */
+static float strike_gain(float v)
+{
+  static const float R[3] = { 12.0f, 18.0f, 28.0f };
+  int f = fp_prm.feel; if (f < 0 || f > 2) f = 0;
+  v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+  return f_exp2(-R[f] * (1.0f - f_sqrt(v)) * (1.0f / 6.0206f));
+}
 static inline float snap0(float x) { return (x < 1e-9f && x > -1e-9f) ? 0.0f : x; }        /* nothing lingers near zero */
 static inline float noise(uint32_t *s) { uint32_t x = *s; x ^= x << 13; x ^= x >> 17; x ^= x << 5; *s = x; return (float)(int32_t)x * (1.0f / 2147483648.0f); }
 static inline float pblep(float t, float dt)
@@ -116,33 +134,33 @@ typedef struct {
               unrest; PRESS (pmod) makes it rougher, SLIDE (smod) wilder. Let go, it finds its way back to a sine. */
 static const fp_sound SOUNDS[FP_SOUNDS] = {
   /* name          kind    cat        mono  shape  pw    mix2  tune2 det   sub   noise  cut  res   ktrk  fenv fdec   atk    dec   sus   rel    pamp pcut pvib  pmod   scut smod   vcut  vibd vibdly porta  cho   dly   rev   gain */
-  { "GLASS KEYS", K_FM, CAT_KEYS, 0, 0.28f, 0.0f, 0.5f, 14.0f, 4, 0.0f, 0.0f, 110, 0.0f, 0.3f, 1.1f, 0.22f, 0.002f, 1.6f, 0.0f, 0.5f, 0.0f, 0, 0.25f, 0.6f, 0, 1.2f, 0, 0.0f, 0.0f, 0, 0.35f, 0.15f, 0.35f, 1.15f },
-  { "NYLON", K_STR, CAT_KEYS, 0, 0.55f, 0.35f, 0.0f, 0.0f, 0, 0.0f, 1.0f, 112, 0.0f, 0.5f, 0, 0.2f, 0.001f, 0.3f, 0.45f, 0.25f, 0.0f, 10, 0.2f, 0.0f, 0, 0.35f, 18, 0.0f, 0.0f, 0, 0.1f, 0.1f, 0.3f, 1.1f },
-  { "MALLETS", K_FM, CAT_KEYS, 0, 2.4f, 0.0f, 0.0f, 3.5f, 0, 0.25f, 0.0f, 120, 0.0f, 0.2f, 3.0f, 0.12f, 0.001f, 0.7f, 0.0f, 0.4f, 0.0f, 0, 0.0f, 0.5f, 0, 1.0f, 0, 0.0f, 0.0f, 0, 0.1f, 0.25f, 0.4f, 0.9f },
-  { "SQUEEZEBOX", K_VA, CAT_KEYS, 0, 0.5f, 0.5f, 0.5f, 12.0f, 3, 0.5f, 0.0f, 96, 0.1f, 0.4f, 0, 0.2f, 0.01f, 0.2f, 1.0f, 0.12f, 0.75f, 24, 0.0f, 0.0f, 18, 0.3f, 0, 0.0f, 0.0f, 0, 0.6f, 0.0f, 0.3f, 0.3f },
-  { "DRAWBARS", K_WT, CAT_KEYS, 0, 0.3f, FPW_BARS, 0.0f, 0.0f, 0, 0.0f, 0.0f, 124, 0.0f, 0.2f, 0.25f, 0.08f, 0.004f, 0.3f, 1.0f, 0.08f, 0.3f, 0, 0.15f, 0.6f, 0, 0.4f, 0, 0.0f, 0.0f, 0, 0.5f, 0.05f, 0.3f, 0.5f },
-  { "CHIP KEYS", K_WT, CAT_KEYS, 0, 0.143f, FPW_CHIP, 0.0f, 0.0f, 0, 0.0f, 0.0f, 130, 0.0f, 0.1f, 0.0f, 0.2f, 0.001f, 0.25f, 0.6f, 0.06f, 0.2f, 0, 0.3f, 0.3f, 0, 0.5f, 0, 0.25f, 0.25f, 0, 0.0f, 0.3f, 0.1f, 0.8f },
+  { "GLASS KEYS", K_FM, CAT_KEYS, 0, 0.28f, 0.0f, 0.5f, 14.0f, 4, 0.0f, 0.0f, 110, 0.0f, 0.3f, 1.1f, 0.22f, 0.002f, 1.6f, 0.0f, 0.5f, 0.0f, 0, 0.25f, 0.6f, 0, 2.0f, 0, 0.0f, 0.0f, 0, 0.35f, 0.15f, 0.35f, 1.15f },
+  { "NYLON", K_STR, CAT_KEYS, 0, 0.55f, 0.35f, 0.0f, 0.0f, 0, 0.0f, 1.0f, 112, 0.0f, 0.5f, 0, 0.2f, 0.001f, 0.3f, 0.45f, 0.25f, 0.0f, 10, 0.2f, 0.0f, 20, 0.6f, 18, 0.0f, 0.0f, 0, 0.1f, 0.1f, 0.3f, 1.1f },
+  { "MALLETS", K_FM, CAT_KEYS, 0, 2.4f, 0.0f, 0.0f, 3.5f, 0, 0.25f, 0.0f, 120, 0.0f, 0.2f, 3.0f, 0.12f, 0.001f, 0.7f, 0.0f, 0.4f, 0.0f, 0, 0.0f, 0.5f, 0, 2.1f, 0, 0.0f, 0.0f, 0, 0.1f, 0.25f, 0.4f, 0.9f },
+  { "SQUEEZEBOX", K_VA, CAT_KEYS, 0, 0.5f, 0.5f, 0.5f, 12.0f, 3, 0.5f, 0.0f, 96, 0.1f, 0.4f, 0, 0.2f, 0.01f, 0.2f, 1.0f, 0.12f, 0.75f, 24, 0.0f, 0.0f, 28, 0.3f, 0, 0.0f, 0.0f, 0, 0.6f, 0.0f, 0.3f, 0.3f },
+  { "DRAWBARS", K_WT, CAT_KEYS, 0, 0.3f, FPW_BARS, 0.0f, 0.0f, 0, 0.0f, 0.0f, 124, 0.0f, 0.2f, 0.25f, 0.08f, 0.004f, 0.3f, 1.0f, 0.08f, 0.3f, 0, 0.15f, 0.6f, 0, 0.8f, 0, 0.0f, 0.0f, 0, 0.5f, 0.05f, 0.3f, 0.5f },
+  { "CHIP KEYS", K_WT, CAT_KEYS, 0, 0.143f, FPW_CHIP, 0.0f, 0.0f, 0, 0.0f, 0.0f, 130, 0.0f, 0.1f, 0.0f, 0.2f, 0.001f, 0.25f, 0.6f, 0.06f, 0.2f, 0, 0.3f, 0.3f, 0, 0.8f, 0, 0.25f, 0.25f, 0, 0.0f, 0.3f, 0.1f, 0.8f },
   { "GLASS HARP", K_WT, CAT_KEYS, 0, 0.15f, FPW_GLASS, 0.4f, 0.0f, 6, 0.0f, 0.0f, 124, 0.0f, 0.2f, 0.5f, 0.5f, 0.01f, 2.5f, 0.25f, 1.2f, 0.4f, 0, 0.1f, 0.7f, 0, 0.5f, 0, 0.0f, 0.0f, 0, 0.4f, 0.3f, 0.6f, 0.8f },
   { "SUB PRESS", K_VA, CAT_BASS, 1, 0.0f, 0.5f, 0.0f, 0.0f, 0, 0.9f, 0.0f, 62, 0.25f, 0.3f, 14, 0.18f, 0.003f, 0.3f, 0.85f, 0.12f, 0.0f, 40, 0.0f, 0.0f, 24, 0.0f, 10, 0.0f, 0.0f, 0.05f, 0.0f, 0.0f, 0.05f, 0.5f },
   { "ACID SLIDE",  K_VA,   CAT_BASS,  1,    0.15f, 0.5f, 0.0f, 0.0f,  0,   0.0f, 0.0f,  70,  0.78f, 0.2f, 30,  0.16f, 0.002f, 0.25f, 0.6f, 0.08f, 0.0f, 20, 0.0f,  0.0f,  36,  0.3f,  14,   0.0f, 0.0f, 0.07f, 0.0f,  0.2f,  0.1f,  0.6f },
-  { "FM BASS", K_FM, CAT_BASS, 0, 2.2f, 0.25f, 0.0f, 1.0f, 0, 0.4f, 0.0f, 110, 0.0f, 0.2f, 3.5f, 0.1f, 0.002f, 0.35f, 0.55f, 0.1f, 0.0f, 0, 0.0f, 0.8f, 0, 1.5f, 0, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.05f, 0.65f },
-  { "RUBBER BASS", K_STR, CAT_BASS, 0, 0.35f, 0.6f, 0.0f, 0.0f, 0, 0.3f, 1.0f, 100, 0.1f, 0.4f, 0, 0.2f, 0.001f, 0.3f, 0.3f, 0.15f, 0.0f, 12, 0.15f, 0.0f, 0, 0.35f, 12, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.08f, 1.2f },
-  { "GROWL BASS", K_WT, CAT_BASS, 1, 0.1f, FPW_GROWL, 0.0f, 0.0f, 0, 0.6f, 0.0f, 96, 0.15f, 0.3f, 0.35f, 0.18f, 0.003f, 0.3f, 0.85f, 0.1f, 0.1f, 14, 0.0f, 0.8f, 0, 0.6f, 10, 0.0f, 0.0f, 0.06f, 0.0f, 0.0f, 0.05f, 0.6f },
-  { "SAW HERO",    K_VA,   CAT_LEAD,  0,    0.0f,  0.5f, 0.6f, 0.0f,  9,   0.0f, 0.0f,  92,  0.3f, 0.5f, 12,   0.3f, 0.004f, 0.4f, 0.8f, 0.2f,  0.2f, 18, 0.4f,  0.0f,  24,  0.0f,  10,   0.3f, 0.35f, 0,     0.3f,  0.3f,  0.3f,  0.5f },
-  { "PULSE HERO", K_VA, CAT_LEAD, 1, 0.6f, 0.5f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 104, 0.1f, 0.5f, 0, 0.2f, 0.002f, 0.2f, 0.9f, 0.08f, 0.0f, 8, 0.5f, 0.0f, 0, 0.4f, 0, 0.35f, 0.3f, 0.04f, 0.1f, 0.35f, 0.2f, 0.38f },
-  { "BREATH", K_VA, CAT_LEAD, 0, 0.5f, 0.5f, 0.0f, 0.0f, 0, 0.6f, 0.22f, 84, 0.05f, 0.8f, 0, 0.2f, 0.03f, 0.2f, 1.0f, 0.15f, 1.0f, 26, 0.25f, 0.0f, 14, 0.25f, 0, 0.12f, 0.5f, 0, 0.15f, 0.2f, 0.45f, 0.36f },
-  { "BOWED", K_STR, CAT_LEAD, 0, 0.14f, 0.3f, 0.5f, 0.0f, 0, 0.0f, 0.3f, 98, 0.15f, 0.5f, 0, 0.2f, 0.04f, 0.3f, 1.0f, 0.2f, 0.35f, 14, 0.3f, 1.0f, 0, 0.3f, 0, 0.1f, 0.6f, 0, 0.2f, 0.15f, 0.45f, 1.8f },
-  { "SYNC HERO", K_WT, CAT_LEAD, 0, 0.12f, FPW_SYNC, 0.35f, 0.0f, 7, 0.0f, 0.0f, 118, 0.1f, 0.3f, 0.3f, 0.25f, 0.003f, 0.4f, 0.85f, 0.18f, 0.2f, 6, 0.3f, 0.75f, 0, 0.5f, 0, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.25f, 0.63f },
-  { "SWARM", K_SWARM, CAT_LEAD, 0, 0.0f, 0.0f, 0.05f, 0.0f, 28, 0.2f, 0.0f, 100, 0.15f, 0.4f, 10, 0.3f, 0.004f, 0.4f, 0.9f, 0.25f, 0.25f, 14, 0.0f, 0.65f, 0, 0.8f, 0, 0.0f, 0.0f, 0, 0.2f, 0.25f, 0.3f, 0.6f },
-  { "CHAOS", K_GEN, CAT_LEAD, 0, 0.03f, 0.0f, 0.0f, 0.0f, 0, 0.15f, 0.0f, 104, 0.2f, 0.4f, 8, 0.25f, 0.004f, 0.4f, 0.9f, 0.2f, 0.3f, 16, 0.0f, 0.5f, 0, 0.8f, 0, 0.0f, 0.0f, 0, 0.15f, 0.3f, 0.3f, 0.6f },
+  { "FM BASS", K_FM, CAT_BASS, 0, 2.2f, 0.25f, 0.0f, 1.0f, 0, 0.4f, 0.0f, 110, 0.0f, 0.2f, 3.5f, 0.1f, 0.002f, 0.35f, 0.55f, 0.1f, 0.0f, 0, 0.0f, 0.8f, 0, 2.3f, 0, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.05f, 0.65f },
+  { "RUBBER BASS", K_STR, CAT_BASS, 0, 0.35f, 0.6f, 0.0f, 0.0f, 0, 0.3f, 1.0f, 100, 0.1f, 0.4f, 0, 0.2f, 0.001f, 0.3f, 0.3f, 0.15f, 0.0f, 12, 0.15f, 0.0f, 18, 0.55f, 12, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.08f, 1.2f },
+  { "GROWL BASS", K_WT, CAT_BASS, 1, 0.1f, FPW_GROWL, 0.0f, 0.0f, 0, 0.6f, 0.0f, 86, 0.15f, 0.3f, 0.35f, 0.18f, 0.003f, 0.3f, 0.85f, 0.1f, 0.1f, 14, 0.0f, 0.8f, 38, 0.6f, 10, 0.0f, 0.0f, 0.06f, 0.0f, 0.0f, 0.05f, 0.6f },
+  { "SAW HERO",    K_VA,   CAT_LEAD,  0,    0.0f,  0.5f, 0.6f, 0.0f,  9,   0.0f, 0.0f,  92,  0.3f, 0.5f, 12,   0.3f, 0.004f, 0.4f, 0.8f, 0.2f,  0.2f, 18, 0.4f,  0.0f,  30,  0.0f,  10,   0.3f, 0.35f, 0,     0.3f,  0.3f,  0.3f,  0.5f },
+  { "PULSE HERO", K_VA, CAT_LEAD, 1, 0.6f, 0.5f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 104, 0.1f, 0.5f, 0, 0.2f, 0.002f, 0.2f, 0.9f, 0.08f, 0.0f, 8, 0.5f, 0.0f, 28, 0.4f, 0, 0.35f, 0.3f, 0.04f, 0.1f, 0.35f, 0.2f, 0.38f },
+  { "BREATH", K_VA, CAT_LEAD, 0, 0.5f, 0.5f, 0.0f, 0.0f, 0, 0.6f, 0.22f, 84, 0.05f, 0.8f, 0, 0.2f, 0.03f, 0.2f, 1.0f, 0.15f, 1.0f, 26, 0.25f, 0.0f, 26, 0.25f, 0, 0.12f, 0.5f, 0, 0.15f, 0.2f, 0.45f, 0.36f },
+  { "BOWED", K_STR, CAT_LEAD, 0, 0.14f, 0.3f, 0.5f, 0.0f, 0, 0.0f, 0.3f, 98, 0.15f, 0.5f, 0, 0.2f, 0.04f, 0.3f, 1.0f, 0.2f, 0.35f, 14, 0.3f, 1.0f, 24, 0.6f, 0, 0.1f, 0.6f, 0, 0.2f, 0.15f, 0.45f, 1.8f },
+  { "SYNC HERO", K_WT, CAT_LEAD, 0, 0.12f, FPW_SYNC, 0.35f, 0.0f, 7, 0.0f, 0.0f, 118, 0.1f, 0.3f, 0.3f, 0.25f, 0.003f, 0.4f, 0.85f, 0.18f, 0.2f, 6, 0.3f, 0.75f, 0, 0.9f, 0, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.25f, 0.63f },
+  { "SWARM", K_SWARM, CAT_LEAD, 0, 0.0f, 0.0f, 0.05f, 0.0f, 28, 0.2f, 0.0f, 92, 0.15f, 0.4f, 10, 0.3f, 0.004f, 0.4f, 0.9f, 0.25f, 0.25f, 14, 0.0f, 0.65f, 40, 0.8f, 0, 0.0f, 0.0f, 0, 0.2f, 0.25f, 0.3f, 0.6f },
+  { "CHAOS", K_GEN, CAT_LEAD, 0, 0.03f, 0.0f, 0.0f, 0.0f, 0, 0.15f, 0.0f, 90, 0.2f, 0.4f, 8, 0.25f, 0.004f, 0.4f, 0.9f, 0.2f, 0.3f, 16, 0.0f, 0.5f, 44, 0.8f, 0, 0.0f, 0.0f, 0, 0.15f, 0.3f, 0.3f, 0.6f },
   { "SWELL PAD", K_VA, CAT_PAD, 0, 0.0f, 0.5f, 0.9f, 0.0f, 14, 0.2f, 0.0f, 78, 0.1f, 0.3f, 0, 0.5f, 0.35f, 0.6f, 0.9f, 1.2f, 0.5f, 30, 0.0f, 0.0f, 24, 0.0f, 0, 0.0f, 0.0f, 0, 0.7f, 0.25f, 0.6f, 0.44f },
-  { "TAPE STRINGS", K_VA, CAT_PAD, 0, 0.2f, 0.5f, 0.8f, 12.0f, 11, 0.0f, 0.02f, 90, 0.0f, 0.4f, 0, 0.5f, 0.18f, 0.5f, 0.85f, 0.7f, 0.3f, 18, 0.3f, 0.0f, 18, 0.2f, 0, 0.12f, 0.4f, 0, 0.8f, 0.1f, 0.5f, 0.38f },
-  { "CHOIR GLASS", K_FM, CAT_PAD, 0, 0.7f, 0.1f, 0.8f, 2.0f, 7, 0.0f, 0.0f, 108, 0.0f, 0.3f, 0.6f, 1.2f, 0.25f, 0.8f, 0.85f, 1.4f, 0.6f, 0, 0.2f, 1.4f, 0, 1.6f, 0, 0.0f, 0.0f, 0, 0.6f, 0.3f, 0.7f, 0.48f },
-  { "SHIMMER", K_FM, CAT_PAD, 0, 0.6f, 0.0f, 0.7f, 7.0f, 10, 0.0f, 0.0f, 124, 0.0f, 0.2f, 1.6f, 1.5f, 0.02f, 2.5f, 0.3f, 2.0f, 0.3f, 0, 0.15f, 1.0f, 0, 1.2f, 0, 0.0f, 0.0f, 0, 0.5f, 0.45f, 0.8f, 0.46f },
-  { "DRONE", K_STR, CAT_PAD, 0, 0.2f, 0.45f, 0.35f, 0.0f, 0, 0.3f, 0.2f, 96, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.5f, 1.0f, 1.5f, 0.25f, 20, 0.0f, 0.8f, 0, 0.4f, 0, 0.0f, 0.0f, 0, 0.4f, 0.2f, 0.7f, 1.8f },
+  { "TAPE STRINGS", K_VA, CAT_PAD, 0, 0.2f, 0.5f, 0.8f, 12.0f, 11, 0.0f, 0.02f, 90, 0.0f, 0.4f, 0, 0.5f, 0.18f, 0.5f, 0.85f, 0.7f, 0.3f, 18, 0.3f, 0.0f, 30, 0.2f, 0, 0.12f, 0.4f, 0, 0.8f, 0.1f, 0.5f, 0.38f },
+  { "CHOIR GLASS", K_FM, CAT_PAD, 0, 0.7f, 0.1f, 0.8f, 2.0f, 7, 0.0f, 0.0f, 108, 0.0f, 0.3f, 0.6f, 1.2f, 0.25f, 0.8f, 0.85f, 1.4f, 0.6f, 0, 0.2f, 1.4f, 0, 2.1f, 0, 0.0f, 0.0f, 0, 0.6f, 0.3f, 0.7f, 0.48f },
+  { "SHIMMER", K_FM, CAT_PAD, 0, 0.6f, 0.0f, 0.7f, 7.0f, 10, 0.0f, 0.0f, 124, 0.0f, 0.2f, 1.6f, 1.5f, 0.02f, 2.5f, 0.3f, 2.0f, 0.3f, 0, 0.15f, 1.0f, 0, 2.4f, 0, 0.0f, 0.0f, 0, 0.5f, 0.45f, 0.8f, 0.46f },
+  { "DRONE", K_STR, CAT_PAD, 0, 0.2f, 0.45f, 0.35f, 0.0f, 0, 0.3f, 0.2f, 96, 0.2f, 0.4f, 0, 0.2f, 0.3f, 0.5f, 1.0f, 1.5f, 0.25f, 20, 0.0f, 0.8f, 26, 0.4f, 0, 0.0f, 0.0f, 0, 0.4f, 0.2f, 0.7f, 1.8f },
   { "VOWELS", K_WT, CAT_PAD, 0, 0.25f, FPW_VOWELS, 0.7f, 0.0f, 9, 0.0f, 0.0f, 110, 0.0f, 0.3f, 0.0f, 0.3f, 0.25f, 0.6f, 0.9f, 0.9f, 0.5f, 8, 0.2f, 0.6f, 0, 0.6f, 0, 0.0f, 0.0f, 0, 0.6f, 0.2f, 0.6f, 0.52f },
-  { "HIVE", K_SWARM, CAT_PAD, 0, 0.0f, 0.0f, 0.0f, 0.0f, 45, 0.3f, 0.02f, 86, 0.1f, 0.3f, 0, 0.3f, 0.3f, 0.6f, 0.95f, 1.2f, 0.4f, 22, 0.0f, 0.6f, 0, 0.9f, 0, 0.0f, 0.0f, 0, 0.5f, 0.2f, 0.6f, 0.58f },
-  { "EMBERS", K_GEN, CAT_PAD, 0, 0.06f, 0.15f, 0.0f, 0.0f, 0, 0.35f, 0.0f, 92, 0.1f, 0.3f, 0, 0.3f, 0.4f, 0.8f, 0.95f, 1.5f, 0.4f, 20, 0.0f, 0.35f, 0, 0.6f, 0, 0.0f, 0.0f, 0, 0.5f, 0.3f, 0.7f, 0.44f },
+  { "HIVE", K_SWARM, CAT_PAD, 0, 0.0f, 0.0f, 0.0f, 0.0f, 45, 0.3f, 0.02f, 86, 0.1f, 0.3f, 0, 0.3f, 0.3f, 0.6f, 0.95f, 1.2f, 0.4f, 22, 0.0f, 0.6f, 26, 0.9f, 0, 0.0f, 0.0f, 0, 0.5f, 0.2f, 0.6f, 0.58f },
+  { "EMBERS", K_GEN, CAT_PAD, 0, 0.06f, 0.15f, 0.0f, 0.0f, 0, 0.35f, 0.0f, 86, 0.1f, 0.3f, 0, 0.3f, 0.4f, 0.8f, 0.95f, 1.5f, 0.4f, 20, 0.0f, 0.35f, 46, 0.6f, 0, 0.0f, 0.0f, 0, 0.5f, 0.3f, 0.7f, 0.44f },
   { "KIT 808", K_DRUM, CAT_DRUMS, 0, 0, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.05f, 0.12f, 0.8f },
   { "KIT TIGHT", K_DRUM, CAT_DRUMS, 0, 1, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0.18f, 0.8f },
   { "KIT GLITCH", K_DRUM, CAT_DRUMS, 0, 2, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.2f, 0.15f, 0.78f },
@@ -229,7 +247,7 @@ static onrec ONR[FP_ONR];
 static int n_onr;
 
 typedef struct {                                     /* what sounds: the voices' step alone reads and writes it */
-  uint8_t on, gate, part, kind, autop, drum, loop, est, fresh, g_on, d_clap, note;
+  uint8_t on, gate, part, kind, autop, drum, loop, est, fresh, g_on, d_clap, note, choke;
   const fp_sound *s;
   float vel, lift;
   float bend_t, press_t, slide_t, bend, press, slide;   /* what the finger says, and smoothed */
@@ -239,6 +257,7 @@ typedef struct {                                     /* what sounds: the voices'
   float mt;                                          /* time since the note began (a mono note: since it was taken over): MOTION's vibrato and tremolo come after DELAY */
   float ph1, ph2, ph3, phs, fbz, dt, g;
   float env, a_inc, d_coef, r_coef, sus;
+  float pbase;                                       /* the lightest the press has been since the note began (-1: not yet) */
   float fe;                                          /* the filter's envelope, 1 -> 0 */
   float vibph, t;
   svf f; uint32_t nz;
@@ -413,11 +432,11 @@ static void op_apply(vrender *v, int idx, const vop *op)
     v->nz = 0x9E3779B9u ^ (o->seed * 2654435761u); if (!v->nz) v->nz = 1;
     { int w = o->note * 37, q = (int)((float)w * (1.0f / 13.0f) + 0.01f);   /* w mod 13, without an integer divide (felucca-bsp docs/CPU.md) */
       v->pan = ((float)(w - 13 * q) - 6.0f) * (0.3f / 6.0f); }
-    v->fe = 1; v->est = 1;
+    v->fe = 1; v->est = 1; v->pbase = -1.0f;
     v->g_on = o->g_on; v->gb = o->gb; v->gp = o->gp; v->gs = o->gs;
     env_setup(v, s, &PR[o->part]);
-    if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.35f + 0.65f * o->vel; v->exc_n = -1; }
-    if (s->kind == K_DRUM) drum_start(v, drum_of(o->note), o->vel * o->vel * 0.6f + o->vel * 0.4f);
+    if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.75f + 0.25f * o->vel;   /* (the strike is in the level already) */ v->exc_n = -1; }
+    if (s->kind == K_DRUM) drum_start(v, drum_of(o->note), strike_gain(o->vel));
     if (s->kind == K_WT) v->wpos = -1.0f;
     if (s->kind == K_SWARM) for (int j = 0; j < SWN; j++) v->sw[j] = 0.5f + 0.5f * noise(&v->nz);   /* each starts somewhere of its own */
     if (s->kind == K_GEN) {
@@ -429,13 +448,15 @@ static void op_apply(vrender *v, int idx, const vop *op)
   case OP_RETRIG: {
     const onrec *o = &ONR[op->a];
     if (!v->on) break;
-    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0;
+    v->note = o->note; v->vel = o->vel; v->autop = o->autop; v->choke = 0; v->bend_t = 0; v->slide_t = 0; v->press_t = 0; v->fe = 1; v->mt = 0; v->pbase = -1.0f;
     v->gl = PR[o->part].porta > 0 ? f_abs((float)o->note - v->note_cur) / (v->s->porta + PR[o->part].porta) : 0.0f;
     break; }
   case OP_OFF:
     if (!v->on || !v->gate) break;
     v->gate = 0; v->lift = op->v;
-    if (v->kind == K_DRUM) break;                      /* a drum rings out */
+    /* a drum rings out; one that was held a while and is flicked off is choked, as a hand stops a cymbal (a tap, however
+       quick, rings) */
+    if (v->kind == K_DRUM) { v->choke = !v->autop && v->d_t > 0.15f && op->v > 0.6f; break; }
     {                                                  /* LIFT: a quick lift ends the note short, a slow one lets it ring */
       float r = v->s->rel * PR[v->part].rel * (1.6f - 1.3f * op->v);
       v->r_coef = f_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
@@ -485,18 +506,19 @@ static void voice_render(vrender *v, int idx, float *out)
   if (f_abs(v->bend - bt) < 1e-5f) v->bend = bt; if (f_abs(v->press - pt) < 1e-5f) v->press = pt; if (f_abs(v->slide - st) < 1e-5f) v->slide = st;
   v->fresh = 0;
   float press = v->press * p->press; if (press > 1.3f) press = 1.3f;
+  if (v->pbase < 0.0f || press < v->pbase) v->pbase = press;
   float slide = v->slide * p->slide;
   float dts = (float)n * ISR;
   v->t += dts;
 
   if (v->kind == K_DRUM) {
     const drumdef *d = &DRUMS[v->drum]; const kitdef *kt = &KITS[(int)s->shape];
-    float decm = kt->decay * f_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f);
+    float decm = kt->decay * f_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
     float pr = f_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) * (1.0f / 12.0f)) * kt->pitch;
     float tco = f_coef(d->tdec * decm * 0.45f, SR), nco = f_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
     float sw = d->sweep * kt->sweep, swc = f_coef(d->tsw * 0.6f, SR);
-    float f0 = d->f0 * pr * ISR;
-    svfc c; svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel), 0.9f);
+    float f0 = d->f0 * pr * f_exp2(v->slide * p->slide * 0.25f) * ISR;   /* (and the drum's body a little higher or lower) */
+    svfc c; svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel) * f_exp2(v->slide * p->slide), 0.9f);   /* SLIDE: the noise brighter or darker */
     float mf[4] = { 0, 0, 0, 0 };
     if (d->metal == 1) { mf[0] = 3160 * pr * ISR; mf[1] = 4273 * pr * ISR; mf[2] = 5391 * pr * ISR; mf[3] = 7101 * pr * ISR; }
     if (d->metal == 2) { mf[0] = 540 * pr * ISR; mf[1] = 800 * pr * ISR; }
@@ -556,14 +578,33 @@ static void voice_render(vrender *v, int idx, float *out)
   svfc c; svf_set(&c, f_mtof(cn), 0.6f + s->res * 9.0f);
   float fco = f_coef(s->fdec, SR / (float)n);
   /* level */
+  /* STRIKE sets where a note starts (strike_gain: FEEL's curve), PRESS where it goes: the louder of the two, so a soft
+     touch that is leant into swells to full and a hard one is not made quieter by a light hand after it (ROLI's
+     "bloom"; the press curve is weighted to the top). A sound that PRESS drives (pamp) takes its level from the press
+     more, the strike less. A plucked or struck sound blooms less than one that is held. */
   float pa = s->pamp, pe = press > 1 ? 1 : press;
-  float vg = v->vel * (0.35f + 0.65f * v->vel); vg += (1.0f - vg) * pa * 0.5f;   /* (a sound that PRESS drives listens less to the strike) */
-  float g1 = vg * (1.0f - pa + pa * pe * (0.3f + 0.7f * pe) * 1.25f) * s->gain;
+  float vg = strike_gain(v->vel), pc = pe * (0.3f + 0.7f * pe);
+  float vl = v->kind == K_STR ? f_sqrt(vg) : vg;         /* (a string: the strike is in how hard it is plucked and bowed too) */
+  float bl = pc * (s->cat == CAT_KEYS ? 0.9f : 1.15f);
+  float lv = vl > bl ? vl : bl;
+  float pd = pc * 1.25f, ps = 0.55f * vl;               /* (a PRESS sound still speaks when touched lightly) */
+  float g1 = (lv * (1.0f - pa) + pa * (pd > ps ? pd : ps)) * s->gain;
   if (mr > 0 && p->trem > 0) g1 *= 1.0f - p->trem * mr * (0.5f - 0.5f * fsin(v->vibph + 0.25f));   /* (in step with the vibrato) */
   float g0 = v->g, dg = (g1 - g0) * (1.0f / (float)n);
   v->g = g1;
   float mod = s->pmod * press + s->smod * slide;
-  float env = v->env, a_inc = v->a_inc, d_coef = v->d_coef, r_coef = v->r_coef, sus = v->sus; int est = v->est;
+  /* a held note that is leant on decays no further than the press holds it (a struck or plucked sound a little less):
+     a key that fades can be held up by pressing in, and comes back up when pressed again */
+  /* leaning in is pressing harder than the touch has rested: a key resting at its own press, a finger that landed and
+     settled, or a key that sends no press at all hold nothing up, and a struck sound under them fades as it should */
+  float sus = v->sus, lean = v->pbase < 1.0f ? (pe - v->pbase) / (1.0f - v->pbase) : 0.0f;
+  lean = lean < 0.0f ? 0.0f : lean > 1.0f ? 1.0f : lean;
+  float ph = lean * (0.3f + 0.7f * lean);
+  if (v->gate) {                                     /* (and one that is not leant on settles lower: the swell has room) */
+    sus *= 0.6f + 0.4f * pc;
+    float hold = ph * (s->cat == CAT_KEYS ? 0.8f : 0.95f); if (hold > sus) sus = hold;
+  }
+  float env = v->env, a_inc = v->a_inc, d_coef = v->d_coef, r_coef = v->r_coef; int est = v->est;
   float ic1 = v->f.ic1, ic2 = v->f.ic2, v1, v2;
 
   if (v->kind == K_VA) {
@@ -609,10 +650,11 @@ static void voice_render(vrender *v, int idx, float *out)
     float damp = f_clamp(1.0f - s->pw + slide * s->smod + tone * 0.3f + (v->vel - 0.5f) * 0.2f, 0.06f, 1.0f);
     float D1 = SR / freq - (1.0f - damp) / damp - 1.0f; if (D1 < 2) D1 = 2; if (D1 > STRN - 8) D1 = STRN - 8;
     float D0 = v->dlen > 0 ? v->dlen : D1, dD = (D1 - D0) * (1.0f / (float)n); v->dlen = D1;
-    float t60 = v->gate ? 0.25f + s->sus * 9.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);
+    float t60 = v->gate ? 0.25f + s->sus * 9.0f + ph * 8.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);   /* (leant on, it rings on) */
     float fbk = f_exp2(-9.97f / (freq * t60)); if (fbk > 0.9995f) fbk = 0.9995f;
-    float bright = f_clamp(0.15f + s->shape * 0.8f + v->vel * 0.25f + tone * 0.3f, 0.05f, 1.0f);
-    float bow = (s->mix2 * 0.4f + mod * 0.4f) * (v->gate ? 1.0f : 0.0f) * 0.09f; if (bow < 0) bow = 0;
+    float bright = f_clamp(0.21f + s->shape * 0.8f + v->vel * 0.13f + tone * 0.3f, 0.05f, 1.0f);   /* (the strike brightens a little: its level is the level law's) */
+    /* (a light touch draws the bow too; PRESS bows any string, as an e-bow does a plucked one) */
+    float bow = ((s->mix2 + 0.6f * vl) * 0.4f + mod * 0.3f + pc * 0.35f) * (v->gate ? 1.0f : 0.0f) * 0.09f; if (bow < 0) bow = 0;
     float sub = s->sub, dcc = 31.4f * ISR;         /* (the loop forgets what stands still: no DC builds up under the bow) */
     if (v->exc_n < 0) v->exc_n = (int)D1 + 1;
     int dw = v->dw, exc_n = v->exc_n; float dlp = v->dlp, exc_lp = v->exc_lp, dcx = v->dcx, phs = v->phs, exa = v->exc_amp * s->noise; uint32_t nz = v->nz;
@@ -1846,7 +1888,7 @@ void fp_block_end(float *out_l, float *out_r)
     if (b0->used[B_DLY] || b1->used[B_DLY] || echo_send > 1e-4f) ec_quiet = 0;
     if (ec_quiet < FP_ECHO_N) {
       const float *e0 = b0->x[B_DLY] + o, *e1 = b1->x[B_DLY] + o;
-      float fbk = 0.42f + 0.3f * echo_send, eg = echo_lvl * 1.2f + echo_send * 0.6f, rs = 0.15f * echo_lvl;
+      float fbk = 0.42f + 0.38f * echo_send, eg = echo_lvl * 1.2f + echo_send * 0.9f, rs = 0.15f * echo_lvl;
       float lp0 = ec_lp[0], lp1 = ec_lp[1], z = ec_z, pl = ec_prev[0], pr = ec_prev[1], tme = ec_time;
       int w = ec_w, quiet = ec_quiet;
       for (int j = 0; j < half; j++) {
@@ -1999,11 +2041,11 @@ void fp_block_end(float *out_l, float *out_r)
       uint32_t x = c % per;
       if (M > 0) x = (x * (uint32_t)fp_st.beats) % per;
       float iper = (M > 0 ? (float)fp_st.beats : 1.0f) / (float)per, ph = (float)x / (float)per;
-      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.5f + 0.5f * depth, gg = gate_g, pg = pump_g;
+      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.7f + 0.3f * depth, gg = gate_g, pg = pump_g;
       for (int k = 0; k < FP_SUB; k++) {
         float gt = 1, pt = 1;
         if (gate_on) { float p4 = ph * 4.0f; p4 -= (float)(int)p4; gt = p4 < 0.5f ? 1.0f : gdep; }
-        if (pump_on) { float e = 1.0f - ph; pt = 1.0f - pdep * e * e * e; }
+        if (pump_on) { float e = 1.0f - ph; pt = 1.0f - pdep * e * e; }   /* (ducked on the beat, back by the next) */
         gg += (gt - gg) * 0.01f; pg += (pt - pg) * 0.01f;
         ol[k] *= gg * pg; orr[k] *= gg * pg;
         ph += iper; if (ph >= 1) ph -= 1;

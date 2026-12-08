@@ -16,11 +16,15 @@
  *   tap NAME                a button down and up (two blocks apart)
  *   sel N                   the part 0..3
  *   midi ST D1 D2           a MIDI message as the pad or a keyboard sends it (numbers, 0x.. for hex)
+ *   pad ST D1 D2            the same from the pad FINGERPAINT linked to (the app's BLE or USB pad: every channel a finger)
+ *   side                    the pad's side button was pressed (the app sees it in fpm_pad.c)
+ *   sustain 0|1             ARP held down, let go
  *   wait X                  let time pass: 250 (milliseconds), 2.5s, 4b (beats at the tempo now), 10k (blocks)
  *   wav FILE | wavstop      what comes out from here on, 16 bits stereo
  *   mark TEXT               a line in the trace
  *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), fx (the effects on,
- *                           and those latched), time
+ *                           and those latched), time, grid N (part N's grid: pads a side, what the pad is asked to
+ *                           show, the notes from the bottom left)
  * The trace also has a line for every note that starts: "on FRAME PART NOTE VEL OWN" (OWN: 1.. a touch, L a loop's
  * note, F a field's). */
 #include <stdio.h>
@@ -71,7 +75,7 @@ static void wav_stop(void)
 }
 
 /* MIDI is read between the player's block and the engine's, as the app does */
-static uint8_t mq[256][3];
+static uint8_t mq[256][4];                   /* [3]: 1 = from the linked pad */
 static int mqn;
 static void run_block(void)
 {
@@ -79,7 +83,8 @@ static void run_block(void)
     blk0 = frames;
     fpp_block(block);
     for (int i = 0; i < mqn; i++)
-        fpp_midi(mq[i][0], mq[i][1], mq[i][2]);
+        if (mq[i][3]) fpp_midi_pad(mq[i][0], mq[i][1], mq[i][2]);
+        else fpp_midi(mq[i][0], mq[i][1], mq[i][2]);
     mqn = 0;
     fp_block_begin(block);
     fp_block_voices(0, FP_SPLIT, 0);
@@ -138,10 +143,11 @@ static void set(const char *n, double v)
 #define F(nm, var) if (!strcmp(n, nm)) { var = (float)v; return; }
 #define I(nm, var) if (!strcmp(n, nm)) { var = (int32_t)v; return; }
     F("fx_depth", fp_prm.fx_depth) F("drive", fp_prm.drive) F("echo", fp_prm.echo) F("reverb", fp_prm.reverb)
-    F("volume", fp_prm.volume) I("after", fp_prm.after) I("latency", fp_prm.latency) I("tempo", fp_prm.tempo)
+    F("volume", fp_prm.volume) I("after", fp_prm.after) I("latency", fp_prm.latency) I("tempo", fp_prm.tempo) I("feel", fp_prm.feel)
     I("mode", fpp_set.mode) I("keys_part", fpp_set.keys_part) I("key_press", fpp_set.key_press)
     I("octave", fpp_set.octave) I("mpe", fpp_set.mpe) I("bend", fpp_set.bend) I("slide_abs", fpp_set.slide_abs)
     I("grid", fpp_set.grid) I("key", fpp_set.key) I("scale", fpp_set.scale) I("grid_oct", fpp_set.grid_oct)
+    I("pad_link", fpp_set.pad_link) I("pad_notes", fpp_set.pad_notes) I("slide_rel", fpp_set.slide_rel)
     I("limit", fp_voice_limit)
 #undef F
 #undef I
@@ -187,6 +193,15 @@ static void print(const char *what, const char *arg)
         fprintf(trace, "field %u %d dice %d step %d n %d", frames, p, fp_st.f_dice[p], fp_st.f_step[p], fp_st.f_n[p]);
         for (int i = 0; i < fp_st.f_n[p]; i++)
             fprintf(trace, " | %d %.3f", fp_st.f_note[p][i], (double)fp_st.f_w[p][i]);
+        fprintf(trace, "\n");
+    } else if (!strcmp(what, "grid")) {          /* part N's grid as the picture lays it: its notes, row 0 first */
+        int p = arg ? atoi(arg) & 3 : 0, g = fpp_grid_n();
+        int32_t pg, ph, pk, po;
+        fpp_pad_wants(&pg, &ph, &pk, &po);
+        fprintf(trace, "grid %u %d %d pad %d %d %d %d |", frames, p, g, (int)pg, (int)ph, (int)pk, (int)po);
+        for (int r = 0; r < g; r++)
+            for (int c = 0; c < g; c++)
+                fprintf(trace, " %d", fpp_grid_note(p, c, r));
         fprintf(trace, "\n");
     } else {
         die("print what?", what);
@@ -245,8 +260,11 @@ int main(int argc, char **argv)
             fpp_post(PE_BTN, button(a[1]), 0);
         }
         else if (!strcmp(a[0], "sel") && n >= 2) fpp_post(PE_SELECT, atoi(a[1]), 0);
-        else if (!strcmp(a[0], "midi") && n >= 4) {
+        else if (!strcmp(a[0], "side")) fpp_post(PE_SIDE, 0, 0);
+        else if (!strcmp(a[0], "sustain") && n >= 2) fpp_post(PE_SUSTAIN, atoi(a[1]), 0);
+        else if ((!strcmp(a[0], "midi") || !strcmp(a[0], "pad")) && n >= 4) {
             if (mqn < 256) {
+                mq[mqn][3] = a[0][0] == 'p';
                 mq[mqn][0] = (uint8_t)strtol(a[1], 0, 0);
                 mq[mqn][1] = (uint8_t)strtol(a[2], 0, 0);
                 mq[mqn][2] = (uint8_t)strtol(a[3], 0, 0);

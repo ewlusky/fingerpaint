@@ -7,9 +7,10 @@
  *
  * Who does what: the audio interrupt reads MIDI and runs the player and the engine (app_render); the 1 kHz tick reads
  * the keys and the loop buttons and posts what they did to the player (app_tick, fpp_post); the main loop reads the
- * rest of the panel, owns the settings and draws. */
+ * rest of the panel, owns the settings, sets the pad up (fpm_pad.c, a unit of its own) and draws. */
 #include "fpm_engine.h"
 #include "fpm_play.h"
+#include "fpm_pad.h"
 
 /* ---------------------------------------------------------------- settings --- */
 #define FA_MAGIC 0x46504133u             /* the settings record; another magic loads the defaults */
@@ -28,12 +29,13 @@ typedef struct {
     fa_part_t part[FP_PARTS];
     char pad_name[21];                   /* the pad last linked by Bluetooth: looked for at power-on */
     uint8_t tempo;                       /* beats a minute while no loop has set the tempo: 75..148 */
-    uint8_t rsv[2];
+    uint8_t feel;                        /* 0 SOFT, 1 MEDIUM, 2 FIRM: the strike's curve, and the pad's sensitivities */
+    uint8_t pad_notes;                   /* the 5 x 5: 0 every note, the scale lit; 1 the scale's notes only */
 } fa_set_t;
 static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
 
-enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N };
+enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N, FA_PG_CHECK = FA_PG_N };   /* (PAD CHECK: HOME held) */
 enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
 static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE"};
 #define FA_TEMPO_LO 75
@@ -55,6 +57,9 @@ static struct {
     uint32_t hunt_until;                 /* the remembered pad is looked for until then (0: not) */
     uint32_t pad_t, sta_t, calm_t;       /* the picture's and the status lines' last draw; the last look at the load */
     uint32_t surf_n, surf_t;             /* MIDI messages from a pad, and when their count last moved */
+    uint32_t side_n;                     /* the pad's side button presses passed on to the player */
+    uint32_t home_t, arp_t;              /* when HOME, ARP went down (0: not held) */
+    uint8_t home_long, arp_long;         /* held long enough: PAD CHECK opened, SUSTAIN on */
     uint32_t h_head, h_pad, h_knob, h_sta, h_stb, h_tile[FP_PARTS], h_row[FA_ROWS];   /* what each strip shows */
 } fa_ui;
 
@@ -130,6 +135,46 @@ static void fa_job(uint32_t arg)         /* the second core's share: five voices
     fp_block_voices(FP_SPLIT, FP_VOICES, 1);
 }
 
+/* The pad's link, as the main loop sees it (fa_pad): where the pad is, and whether it is a ROLI pad that FINGERPAINT set
+ * up (then every channel of it is a finger: fpp_midi_pad). The render reads them. */
+static volatile uint32_t fa_pad_to;      /* TO_BLE_DEV (Bluetooth), TO_USB (the port a host), 0: no pad linked */
+static volatile int32_t fa_pad_set;
+/* What the pad says in SysEx (its settings, its side button) is put together here, a USB-MIDI packet at a time, and
+ * handed to the main loop whole (fpm_pad.c runs there): a ring the render writes and the main loop reads */
+#define FA_SX_N 4u
+#define FA_SX_LEN 96u                    /* (a settings reply is about 30 bytes; anything longer is not one of ours) */
+static uint8_t fa_sx[FA_SX_N][FA_SX_LEN], fa_sx_len[FA_SX_N], fa_sx_cur[FA_SX_LEN], fa_sx_bad;
+static uint32_t fa_sx_n;
+static volatile uint32_t fa_sx_w, fa_sx_r;
+static void fa_sx_in(uint32_t pkt, uint32_t cin)
+{
+    uint32_t k, nb = cin == 4u || cin == 7u ? 3u : cin == 6u ? 2u : 1u;
+    for (k = 0; k < nb; k++) {
+        uint8_t b = (uint8_t)(pkt >> (8u + 8u * k));
+        if (b == 0xF0u) {
+            fa_sx_n = 0;
+            fa_sx_bad = 0;
+        } else if (!fa_sx_n && b != 0xF7u) {
+            return;                                  /* (not inside one: a lone system common) */
+        }
+        if (fa_sx_n < FA_SX_LEN)
+            fa_sx_cur[fa_sx_n++] = b;
+        else
+            fa_sx_bad = 1;
+        if (b == 0xF7u) {
+            if (!fa_sx_bad && fa_sx_n > 2u && fa_sx_w - fa_sx_r < FA_SX_N) {
+                uint32_t i, w = fa_sx_w % FA_SX_N;
+                for (i = 0; i < fa_sx_n; i++)
+                    fa_sx[w][i] = fa_sx_cur[i];
+                fa_sx_len[w] = (uint8_t)fa_sx_n;
+                fa_sx_w = fa_sx_w + 1u;
+            }
+            fa_sx_n = 0;
+            return;
+        }
+    }
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t pkt, i;
@@ -139,9 +184,17 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         n = APP_BLOCK;
     fpp_block((int)n);                               /* the panel's events, the settings, the held buttons */
     while (plat_midi_in(&pkt, &port)) {              /* then the pad: every finger's notes and moves */
-        uint32_t st = (pkt >> 8) & 0xFFu;
-        if (st >= 0x80u && st < 0xF0u)
-            fpp_midi((int)st, (int)((pkt >> 16) & 0x7Fu), (int)((pkt >> 24) & 0x7Fu));
+        uint32_t st = (pkt >> 8) & 0xFFu, cin = pkt & 15u, to = fa_pad_to;
+        int pad = to && (plat_midi_in_from() & to);
+        if (cin >= 4u && cin <= 7u) {                /* SysEx: the pad's answers */
+            if (pad)
+                fa_sx_in(pkt, cin);
+        } else if (st >= 0x80u && st < 0xF0u) {
+            if (pad && fa_pad_set)
+                fpp_midi_pad((int)st, (int)((pkt >> 16) & 0x7Fu), (int)((pkt >> 24) & 0x7Fu));
+            else
+                fpp_midi((int)st, (int)((pkt >> 16) & 0x7Fu), (int)((pkt >> 24) & 0x7Fu));
+        }
     }
     fp_block_begin((int)n);
     on2 = fa_two && plat_cpu2_on() && plat_cpu2_run(fa_job, 0);
@@ -232,6 +285,8 @@ static void fa_load(void)                /* the saved settings, or the defaults 
     fa_set.echo = fa_lim(fa_set.echo, 100);
     fa_set.reverb = fa_lim(fa_set.reverb, 100);
     fa_set.tempo = (uint8_t)clamp((int32_t)fa_set.tempo, FA_TEMPO_LO, FA_TEMPO_HI);
+    fa_set.feel = fa_lim(fa_set.feel, 2);           /* (settings saved before 1.3 have 0 here: SOFT, every note) */
+    fa_set.pad_notes = fa_lim(fa_set.pad_notes, 1);
     for (i = 0; i < FP_PARTS; i++) {
         fa_part_t *p = &fa_set.part[i];
         p->sound = fa_lim(p->sound, FP_SOUNDS - 1);
@@ -272,6 +327,8 @@ static void fa_apply(void)
     fpp_set.key = fa_set.key;
     fpp_set.scale = fa_set.scale;
     fpp_set.grid_oct = fa_set.grid_oct;
+    fpp_set.pad_notes = fa_set.pad_notes;
+    fp_prm.feel = fa_set.feel;
     for (i = 0; i < FP_PARTS; i++) {
         const fa_part_t *s = &fa_set.part[i];
         fp_part_prm *p = &fp_prm.part[i];
@@ -374,7 +431,7 @@ static void fa_speak(uint32_t now)
         int sel = fp_sel & 3;
         fa_t0(&t);
         fa_ts(&t, APP_NAME ". ");
-        fa_ts(&t, fa_ui.page == FA_PG_LINK ? "PAD LINK. " : fa_ui.page == FA_PG_SETUP ? "SETUP. " : "");
+        fa_ts(&t, fa_ui.page == FA_PG_LINK ? "PAD LINK. " : fa_ui.page == FA_PG_SETUP ? "SETUP. " : fa_ui.page == FA_PG_CHECK ? "PAD CHECK. " : "");
         fa_ts(&t, "WAY TO PLAY ");
         fa_ts(&t, FPP_MODE_NAME[fa_set.mode]);
         fa_ts(&t, ". ");
@@ -487,6 +544,74 @@ static void fa_link(uint32_t now)
     }
 }
 
+/* The pad set up, every time it links (fpm_pad.c): FINGERPAINT's settings out as ROLI's SysEx, its answers in, the
+ * player told when the pad is set up (every channel a finger, the grid the part's own) and when its side button went */
+static void fa_sysex_send(const uint8_t *m, int n, uint32_t to)     /* F0 .. F7 as USB-MIDI packets */
+{
+    int i = 0;
+    while (i < n) {
+        int left = n - i, k = left > 3 ? 3 : left;
+        uint32_t cin = left > 3 ? 4u : left == 3 ? 7u : left == 2 ? 6u : 5u;
+        uint32_t pkt = cin | (uint32_t)m[i] << 8 | (k > 1 ? (uint32_t)m[i + 1] << 16 : 0u) | (k > 2 ? (uint32_t)m[i + 2] << 24 : 0u);
+        plat_midi_send(pkt, to);
+        i += k;
+    }
+}
+
+static void fa_pad(uint32_t now)
+{
+    static const int8_t BEND[6] = {48, 2, 12, 24, 48, 96};
+    uint32_t to = 0;
+    int32_t g, h, k, o;
+    int set;
+    if (FM1B_BLE_CENTRAL && btdev_ready())
+        to = TO_BLE_DEV;
+    else if (plat_usb_host_state() == USBH_CONNECTED)
+        to = TO_USB;
+    if (to != fa_pad_to) {               /* linked, gone, or moved from one way in to the other */
+        if (fa_pad_to)
+            fpad_link(0, now);
+        fa_pad_set = 0;
+        fa_pad_to = to;
+        if (to)
+            fpad_link(1, now);
+    }
+    while (fa_sx_r != fa_sx_w) {         /* what the pad said */
+        uint32_t r = fa_sx_r % FA_SX_N;
+        fpad_rx(fa_sx[r], fa_sx_len[r], now);
+        fa_sx_r = fa_sx_r + 1u;
+    }
+    if (!to) {
+        fpp_set.pad_link = 0;
+        fpp_set.slide_rel = 0;
+        return;
+    }
+    fpp_pad_wants(&g, &h, &k, &o);       /* what the pad shows: the part's grid, FINGERPAINT's key, scale, octave */
+    fpad_want(FPAD_GRID, g);
+    fpad_want(FPAD_HIDE, h);
+    fpad_want(FPAD_KEY, k);
+    fpad_want(FPAD_OCTAVE, o);
+    fpad_want(FPAD_SCALE, fpad_scale_id(fa_set.scale));
+    fpad_want(FPAD_BEND, BEND[fa_set.bend < 6u ? fa_set.bend : 0]);
+    fpad_want(FPAD_SLIDE_MODE, fa_set.slide_abs ? 0 : 2);   /* FROM THE MIDDLE: where the finger is; else from the touch */
+    fpad_want(FPAD_MPE, fa_set.mpe == 2u ? 2 : 1);          /* (MPE OFF: the pad in single-channel mode, as asked) */
+    fpad_feel(fa_set.feel);
+    if (plat_midi_out_room(to) >= 8u) {  /* (a setting is six packets: one at a time, when they all fit) */
+        uint8_t m[24];
+        int n = fpad_next(now, m);
+        if (n > 0)
+            fa_sysex_send(m, n, to);
+    }
+    set = fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API;
+    fa_pad_set = set && fa_set.mpe != 2u;            /* (MPE OFF: the pad is read as a keyboard, as asked) */
+    fpp_set.pad_link = set;
+    fpp_set.slide_rel = set && fpad.got[FPAD_SLIDE_MODE] == 2;
+    if (fpad.side_n != fa_ui.side_n) {   /* the side button: the next part (the player says which) */
+        fa_ui.side_n = fpad.side_n;
+        fa_post(PE_SIDE, 0, 0);
+    }
+}
+
 #define FA_SURF_MS 60000u                /* a pad that came in by MIDI (through a computer) is named this long after it played */
 static int fa_surf(uint32_t now) { return fa_ui.surf_t && now - fa_ui.surf_t < FA_SURF_MS; }
 
@@ -516,12 +641,14 @@ static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line
 }
 
 /* ------------------------------------------------------------------ setup --- */
+/* (with a ROLI pad linked, MPE, BEND RANGE, SLIDE, PAD GRID, KEY, SCALE, GRID OCTAVE, FEEL and PAD NOTES are sent to
+   the pad too: fa_pad) */
 enum { FA_S_MODE, FA_S_KEYS, FA_S_KPRESS, FA_S_AFTER, FA_S_TEMPO, FA_S_MPE, FA_S_BEND, FA_S_SLIDE, FA_S_GRID, FA_S_KEY, FA_S_SCALE,
-       FA_S_GOCT, FA_S_VEL, FA_S_SENS, FA_S_BLE, FA_S_AUTO, FA_S_USB, FA_S_ABOUT, FA_S_N };
+       FA_S_GOCT, FA_S_FEEL, FA_S_PNOTES, FA_S_VEL, FA_S_SENS, FA_S_BLE, FA_S_AUTO, FA_S_USB, FA_S_ABOUT, FA_S_N };
 static const char *const FA_S_NAME[FA_S_N] = {"WAY TO PLAY", "KEYS PLAY", "KEY PRESSURE", "AFTER THE FIRST PASS",
                                               "TEMPO BEFORE A LOOP", "MPE", "BEND RANGE", "SLIDE", "PAD GRID", "KEY",
-                                              "SCALE", "GRID OCTAVE", "KEY VELOCITY", "KEY PRESSURE FEEL", "BLUETOOTH",
-                                              "AUTO LINK", "USB PORT", "VERSION"};
+                                              "SCALE", "GRID OCTAVE", "PAD FEEL", "PAD NOTES", "KEY VELOCITY",
+                                              "KEY PRESSURE FEEL", "BLUETOOTH", "AUTO LINK", "USB PORT", "VERSION"};
 
 static int32_t fa_step(uint8_t *p, int32_t d, int32_t max)   /* a setting moved by d within 0..max */
 {
@@ -606,6 +733,14 @@ static void fa_item(int it, int32_t d, fa_txt *o)
         break;
     case FA_S_GOCT:
         fa_tsigned(o, fa_step8(&fa_set.grid_oct, d, -2, 2));
+        break;
+    case FA_S_FEEL: {                                /* how hard the pad has to be played: our curves and its own */
+        static const char *const FEEL[3] = {"SOFT", "MEDIUM", "FIRM"};
+        fa_ts(o, FEEL[fa_step(&fa_set.feel, d, 2)]);
+        break;
+    }
+    case FA_S_PNOTES:
+        fa_ts(o, fa_step(&fa_set.pad_notes, d, 1) ? "SCALE ONLY" : "ALL, SCALE LIT");
         break;
     case FA_S_VEL:
         v = fa_step8(&fa_set.curve, d, -5, 5);
@@ -812,18 +947,33 @@ static void fa_page(int page)
 {
     fa_ui.page = (uint8_t)page;
     fa_ui.all = 1;
-    app_say(page == FA_PG_LINK ? "PAD LINK" : page == FA_PG_SETUP ? "SETUP" : APP_NAME,
-            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB 1" : "");
+    app_say(page == FA_PG_LINK ? "PAD LINK" : page == FA_PG_SETUP ? "SETUP" : page == FA_PG_CHECK ? "PAD CHECK" : APP_NAME,
+            page == FA_PG_LINK ? "SAVE LINKS" : page == FA_PG_SETUP ? "SELECT + KNOB 1" : page == FA_PG_CHECK ? "PLAY THE PAD" : "");
 }
 
-static void fa_octave(int32_t d)
+/* OCT- / OCT+: the keys an octave down or up, and the pad's grid with them (its lights move). FX held: the key a
+   semitone down or up (the pad relights). Both at once: back to the middle */
+static void fa_octave(int32_t d, uint32_t btn)
 {
     fa_txt t;
-    int32_t was = fa_set.octave, v = fa_step8(&fa_set.octave, d, -2, 2);
-    if (v != was)
-        fa_apply();
     fa_t0(&t);
-    fa_tsigned(&t, v);
+    if (btn >> B_FX & 1u) {
+        fa_set.key = (uint8_t)((fa_set.key + 12u + (uint32_t)(d > 0 ? 1 : 11)) % 12u);
+        fa_dirty = 1;
+        fa_post(PE_FX_USED, 0, 0);                   /* (letting FX go is no tap now) */
+        fa_apply();
+        app_say("KEY", FPP_KEY_NAME[fa_set.key]);
+        return;
+    }
+    if (btn >> (d > 0 ? B_OCTDN : B_OCTUP) & 1u) {   /* the other one is held too */
+        fa_step8(&fa_set.octave, -fa_set.octave, -2, 2);
+        fa_step8(&fa_set.grid_oct, -fa_set.grid_oct, -2, 2);
+    } else {
+        fa_step8(&fa_set.octave, d, -2, 2);
+        fa_step8(&fa_set.grid_oct, d, -2, 2);
+    }
+    fa_apply();
+    fa_tsigned(&t, fa_set.octave);
     app_say("OCTAVE", t.t);
 }
 
@@ -940,18 +1090,34 @@ static void fa_input(uint32_t now)
         int down = (btn & bit) != 0u;
         if (down == ((fa_ui.btn & bit) != 0u))
             continue;
-        if (!down || (FA_TICK_BTNS & bit)) {         /* (the player's buttons: the tick's) */
+        if (FA_TICK_BTNS & bit) {                    /* (the player's buttons: the tick's) */
             continue;
-        } else if (k == B_ARP) {                     /* the way to play, round */
-            fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
-            fa_dirty = 1;
-            fa_apply();
-            app_say("WAY TO PLAY", FPP_MODE_NAME[fa_set.mode]);
-        } else if (k == B_HOME) {
-            if (fa_ui.page != FA_PG_MAIN)
-                fa_page(FA_PG_MAIN);
-            else
-                fa_kpage(1);
+        } else if (k == B_ARP) {                     /* tapped: the way to play, round. Held: SUSTAIN (below) */
+            if (down) {
+                fa_ui.arp_t = now | 1u;
+            } else if (fa_ui.arp_long) {
+                fa_post(PE_SUSTAIN, 0, 0);
+            } else if (fa_ui.arp_t) {
+                fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
+                fa_dirty = 1;
+                fa_apply();
+                app_say("WAY TO PLAY", FPP_MODE_NAME[fa_set.mode]);
+            }
+            if (!down)
+                fa_ui.arp_t = fa_ui.arp_long = 0;
+        } else if (k == B_HOME) {                    /* tapped: the knobs' next page, or back. Held: PAD CHECK */
+            if (down) {
+                fa_ui.home_t = now | 1u;
+            } else if (!fa_ui.home_long && fa_ui.home_t) {
+                if (fa_ui.page != FA_PG_MAIN)
+                    fa_page(FA_PG_MAIN);
+                else
+                    fa_kpage(1);
+            }
+            if (!down)
+                fa_ui.home_t = fa_ui.home_long = 0;
+        } else if (!down) {
+            continue;
         } else if (k == B_GLO) {
             fa_page((fa_ui.page + 1) % FA_PG_N);
         } else if (k == B_SAVE) {
@@ -962,10 +1128,18 @@ static void fa_input(uint32_t now)
             else
                 app_say("SAVE", "FAILED");
         } else if (k == B_OCTDN) {
-            fa_octave(-1);
+            fa_octave(-1, btn);
         } else if (k == B_OCTUP) {
-            fa_octave(1);
+            fa_octave(1, btn);
         }
+    }
+    if (fa_ui.arp_t && !fa_ui.arp_long && (int32_t)(now - fa_ui.arp_t) >= 250) {   /* ARP held: what lets go rings on (signed: the mark is now | 1) */
+        fa_ui.arp_long = 1;
+        fa_post(PE_SUSTAIN, 1, 0);
+    }
+    if (fa_ui.home_t && !fa_ui.home_long && (int32_t)(now - fa_ui.home_t) >= 600) {   /* HOME held: what the pad sends, as it sends it */
+        fa_ui.home_long = 1;
+        fa_page(FA_PG_CHECK);
     }
     for (k = 0; k < NE; k++)
         if ((e = plat_enc((int)k)) != 0)
@@ -1262,6 +1436,8 @@ static void fa_draw_status(uint32_t now, int all)
         fa_ts(&a, "SELECT: ROW, KNOB 1: VALUE");
     } else if (fa_ui.page == FA_PG_LINK) {
         fa_ts(&a, "GLO: SETUP");
+    } else if (fa_ui.page == FA_PG_CHECK) {
+        fa_ts(&a, "PLAY THE PAD: ITS VALUES COME IN");
     } else {
         fa_ts(&a, "KNOBS: ");
         fa_ts(&a, FA_KP_NAME[fa_set.kpage]);
@@ -1342,7 +1518,7 @@ static void fa_draw_head(uint32_t now, int all)
         int32_t x = cv_text(6, 5, &FONT_B, fa_ui.msg[0], C_WHITE);
         cv_text(x + 7, 5, &FONT_B, fa_ui.msg[1], C_HI);
     } else {
-        cv_text(6, 5, &FONT_B, fa_ui.page == FA_PG_LINK ? "PAD LINK" : fa_ui.page == FA_PG_SETUP ? "SETUP" : APP_NAME,
+        cv_text(6, 5, &FONT_B, fa_ui.page == FA_PG_LINK ? "PAD LINK" : fa_ui.page == FA_PG_SETUP ? "SETUP" : fa_ui.page == FA_PG_CHECK ? "PAD CHECK" : APP_NAME,
                 C_WHITE);
         if (fpp_st.fx_shift)
             m = "FX: KEYS = PEDAL";
@@ -1430,6 +1606,101 @@ static void fa_draw_link(int all)
     fa_row(6, "SELECT PICKS, SAVE LINKS", "HOME: BACK", 0, all);
 }
 
+/* PAD CHECK (HOME held): what the pad is and what FINGERPAINT made of it, and the last touch's five values as they came
+ * in. What to look at together in a playtest: if a value does not move, the pad does not send it */
+static void fa_tenths(fa_txt *o, int32_t v)       /* +1.5, -0.3 */
+{
+    fa_ts(o, v < 0 ? "-" : "+");
+    if (v < 0)
+        v = -v;
+    fa_ti(o, v / 10);
+    fa_ts(o, ".");
+    fa_ti(o, v % 10);
+}
+static void fa_check_text(int row, fa_txt *l, fa_txt *r)
+{
+    static const char *const ANS[4] = {"ASKING", "YES", "YES (API MODE)", "NO ANSWER"};
+    const volatile float *tm = fpp_st.tm;
+    int32_t v;
+    fa_t0(l);
+    fa_t0(r);
+    switch (row) {
+    case 0:
+        fa_ts(l, "PAD");
+        if (fa_pad_to == TO_BLE_DEV) {
+            fa_ts(r, "BT ");
+            fa_ts(r, btdev_name());
+        } else if (fa_pad_to == TO_USB) {
+            const char *nm = plat_usb_host_name();
+            fa_ts(r, "USB ");
+            fa_ts(r, nm && nm[0] ? nm : "PAD");
+        } else {
+            fa_ts(r, fa_surf(plat_ms()) ? "MIDI IN (NOT SET UP)" : "NONE LINKED");
+        }
+        break;
+    case 1:
+        fa_ts(l, "SET UP BY FINGERPAINT");
+        fa_ts(r, fa_pad_to ? ANS[clamp(fpad.answers, 0, 3)] : "-");
+        if (fa_pad_to && fpad.answers == FPAD_ASK_NOT_YET) {
+            fa_ts(r, " ");
+            fa_ti(r, (int32_t)fpad.sent_n);
+        }
+        break;
+    case 2:
+        fa_ts(l, "MODE");
+        v = fpad.got[FPAD_MPE];
+        fa_ts(r, v == 1 ? "MPE" : v == 2 ? "ONE CHANNEL" : "?");
+        if (fpad.got[FPAD_BEND] != FPAD_UNKNOWN) {
+            fa_ts(r, ", BEND ");
+            fa_ti(r, fpad.got[FPAD_BEND]);
+        }
+        break;
+    case 3:
+        fa_ts(l, "GRID, SLIDE");
+        v = fpad.got[FPAD_GRID];
+        if (v >= 1 && v <= 5) {
+            fa_ti(r, v);
+            fa_ts(r, "X");
+            fa_ti(r, v);
+        } else {
+            fa_ts(r, "?");
+        }
+        v = fpad.got[FPAD_SLIDE_MODE];
+        fa_ts(r, v == 2 || v == 1 ? ", FROM THE TOUCH" : v == 0 ? ", WHERE IT IS" : "");
+        break;
+    case 4:
+        fa_ts(l, "STRIKE, PRESS");
+        fa_ti(r, (int32_t)(tm[TM_STRIKE] * 127.0f + 0.5f));
+        fa_ts(r, "   ");
+        fa_ti(r, (int32_t)(tm[TM_PRESS] * 127.0f + 0.5f));
+        break;
+    case 5:
+        fa_ts(l, "GLIDE, SLIDE, LIFT");
+        fa_tenths(r, (int32_t)(tm[TM_GLIDE] * 10.0f + (tm[TM_GLIDE] < 0 ? -0.5f : 0.5f)));
+        fa_ts(r, "   ");
+        fa_tsigned(r, (int32_t)(tm[TM_SLIDE] * 100.0f));
+        fa_ts(r, "   ");
+        fa_ti(r, (int32_t)(tm[TM_LIFT] * 127.0f + 0.5f));
+        break;
+    default:
+        fa_ts(l, "FINGERS ");
+        fa_ti(l, fpp_st.fingers);
+        fa_ts(l, ", SIDE BUTTON ");
+        fa_ti(l, (int32_t)fpad.side_n);
+        fa_ts(r, "HOME: BACK");
+        break;
+    }
+}
+static void fa_draw_check(int all)
+{
+    int i;
+    for (i = 0; i < FA_ROWS; i++) {
+        fa_txt l, r;
+        fa_check_text(i, &l, &r);
+        fa_row(i, l.t, r.t, 0, all);
+    }
+}
+
 static void fa_draw(uint32_t now)
 {
     int all = fa_ui.all, i;
@@ -1447,6 +1718,8 @@ static void fa_draw(uint32_t now)
         fa_draw_knobs(now, all);
     } else if (fa_ui.page == FA_PG_LINK) {
         fa_draw_link(all);
+    } else if (fa_ui.page == FA_PG_CHECK) {
+        fa_draw_check(all);
     } else {
         fa_draw_setup(all);
     }
@@ -1475,6 +1748,7 @@ void app_frame(void)
     uint32_t now = plat_ms();
     fa_input(now);
     fa_link(now);
+    fa_pad(now);
     fa_player_says();
     fa_speak(now);
     if (now - fa_ui.calm_t >= 3000u) {   /* voices shed under load come back when there is room */
@@ -1624,6 +1898,32 @@ int app_expect(const char *what, int *got)
         *got = fp_st.ev_free;
     else if (!strcmp(what, "two"))
         *got = fa_two;
+    else if (!strcmp(what, "pad_to"))               /* the pad's way in: 8 Bluetooth, 1 USB, 0 none */
+        *got = (int)fa_pad_to;
+    else if (!strcmp(what, "pad_set"))              /* set up by FINGERPAINT: its channels all fingers */
+        *got = (int)fa_pad_set;
+    else if (!strcmp(what, "pad_answers"))
+        *got = fpad.answers;
+    else if (!strcmp(what, "pad_sent"))             /* SysEx messages sent to the pad */
+        *got = (int)fpad.sent_n;
+    else if (!strcmp(what, "pad_heard"))
+        *got = (int)fpad.heard_n;
+    else if (!strcmp(what, "pad_side"))
+        *got = (int)fpad.side_n;
+    else if (!strcmp(what, "pad_done"))             /* every setting sent once since the link */
+        *got = fpad.set_done;
+    else if (!strcmp(what, "pad_mpe"))
+        *got = fpad.got[FPAD_MPE];
+    else if (!strcmp(what, "pad_link"))
+        *got = fpp_set.pad_link;
+    else if (!strcmp(what, "feel"))
+        *got = fa_set.feel;
+    else if (!strcmp(what, "pad_notes"))
+        *got = fa_set.pad_notes;
+    else if (!strcmp(what, "grid_oct"))
+        *got = fa_set.grid_oct;
+    else if (!strcmp(what, "key"))
+        *got = fa_set.key;
     else if (!strcmp(what, "cuts"))                  /* canvases asked taller than the canvas is (gfx.c): none */
         *got = (int)cv_cuts;
     else

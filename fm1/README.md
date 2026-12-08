@@ -6,15 +6,15 @@ too, and the two can share the work in five ways. It is a separate build from th
 the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since
 1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
 since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
-play in.
+play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
 **Status: 1.2, installed and played on a real FM-1** (7 December 2026, from a PC with the install page, 14 minutes on
 Windows: it starts, a loop records and plays, an effect punches in, PLAY stops and starts it again; nothing crashed,
 the sound timer was never more than 0.1 ms late, and the USB output was clean, no clipping and no dropouts). Its
-sound engine and player are also tested on a bench (`fm1/test/check.py`: 142 checks listen to what they play, and
-hold everything 0.9 could do to how it sounded there), the whole firmware in fm1-base's host simulator (six scripts
+sound engine and player are also tested on a bench (`fm1/test/check.py`: 178 checks listen to what they play, and
+hold everything 0.9 could do to how 1.3 plays it), the whole firmware in fm1-base's host simulator (ten scripts
 press the buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is
 built on GitHub. Three things are still to try with a pad on the hardware: how much of the chip's time eight voices
 and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on the USB port behind a powered
@@ -23,6 +23,35 @@ hub. Installing any firmware on an FM-1 is at your own risk; the way back is und
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
+
+## New in 1.3: the Lightpad overhaul
+
+After the first playtest with a real Lightpad (8 December 2026), FINGERPAINT stops hoping the pad is set right and
+sets it up itself:
+
+- **Every time the pad links** (Bluetooth or the USB port), FINGERPAINT sends it its settings in ROLI's own SysEx: MPE
+  on channels 2 to 16, a bend range of 48, slide measured from where the finger lands, its sensitivities (SETUP: PAD
+  FEEL), and FINGERPAINT's key, scale, octave and grid. It reads back what the pad has. The pad's own lights then show
+  FINGERPAINT's key and scale, and change when you change them on the FM-1. A pad left in single-channel mode by
+  another app still glides, presses and slides.
+- **Light touches are heard**: the lightest strike is at most 12 dB under the hardest (it was 23). **Leaning in
+  swells** a note by 9 dB or more on every melodic sound, and a held note you do not lean on settles lower so the
+  swell has room. Pressure bows every string sound, like an e-bow. **Slide over one pad** brightens a sound by an
+  octave or moves its wave. **Glide** is a semitone a pad. A slow **lift** rings, a fast one is short; a drum held and
+  flicked off is choked.
+- **The grid is the part's own**: the kit part is the pad's 4 x 4 with the kick in the bottom left, the others the 5 x
+  5 from the key's C3 (SETUP: PAD NOTES lays out the scale's notes only). The picture and the pad always agree.
+- **The pad's side button** goes to the next part, as in NOISE: the pad changes grid and the screen follows.
+- **HOME held** opens PAD CHECK: the pad, whether FINGERPAINT set it up, its mode, grid and slide, and the last touch's
+  strike, press, glide, slide and lift as they came in. If a value does not move, the pad does not send it.
+- **ARP held** is a sustain pedal: what you let go of rings on until ARP comes up (a tap still changes the way to
+  play). **OCT- / OCT+** move the pad's grid with the keys; **FX + OCT** moves the key a semitone (the pad relights);
+  both OCT at once go back to the middle.
+- **Effects are heard at once**: each starts at the FX page's DEPTH, and pressing harder on its key takes it deeper.
+  PUMP and ECHO go deeper than before.
+
+Still to come (1.4): the pad lit in each part's colour by a small program of FINGERPAINT's own on the pad, the side
+button's double tap and held control page, and knobs that change only the notes your fingers hold.
 
 ## Linking the pad
 
@@ -39,8 +68,10 @@ Three ways, the first one with no cable at all:
 3. **Through a computer.** Plug both into a computer and route the pad's MIDI output to the FM-1's USB MIDI input
    ("FINGERPAINT FM-1"), all sixteen channels, in any MIDI router or DAW.
 
-Nothing has to be set for a Lightpad Block M as it comes: MPE, a finger a channel on channels 2 to 16, a pitch bend
-range of 48. MIDI channel 1 is taken for a keyboard. SETUP changes that (MPE: AUTO, EVERY CHANNEL, OFF; BEND RANGE).
+Nothing has to be set on a ROLI Lightpad: FINGERPAINT sets it up when it links (MPE on channels 2 to 16, a bend range of
+48, slide from the touch, its key, scale and grid) and checks what the pad has (HOME held: PAD CHECK). For another pad
+or a keyboard, MIDI channel 1 is taken for a keyboard and 2 to 16 are fingers. SETUP changes that (MPE: AUTO, EVERY
+CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the pad too.
 
 ## The first minute
 
@@ -144,16 +175,19 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 
 | | |
 | --- | --- |
-| Keys | Play the selected part (a kit: the lowest key is its first drum). They feel velocity and pressure: leaning on a held key presses harder. **OCT-** and **OCT+** move them by octaves. |
+| Keys | Play the selected part (a kit: the lowest key is its first drum). They feel velocity and pressure: leaning on a held key presses harder. |
+| OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
 | PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
-| FX held | The keys are the loop pedal and the effects, as in PAINT (below). Tapped alone: the latched effects let go. |
-| ARP | The way to play: DUO, PAINT, SHAPE, SHAPE FX, FIELD. |
+| FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go. |
+| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD. Held: sustain, what you let go of rings on until ARP comes up. |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
+| HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
+| The pad's side button | The next part (a Lightpad set up by FINGERPAINT). |
 | GLO | PAD LINK, then SETUP, then back. **HOME** goes back at once. |
 | SAVE | Keeps the settings (it is lit while something has changed). On PAD LINK: links the picked pad, or lets the linked one go. |
 | MASTER | The volume. |
@@ -215,8 +249,10 @@ GLO twice. SELECT picks a row, KNOB 1 changes it, SAVE keeps it.
 | MPE | AUTO (channel 1 a keyboard, 2 to 16 the pad), EVERY CHANNEL (channel 1 a finger too), OFF (all a keyboard) |
 | BEND RANGE | AUTO (48, or what the pad says), 2, 12, 24, 48, 96 semitones |
 | SLIDE | FROM THE TOUCH (where the finger landed), or FROM THE MIDDLE of the pad |
-| PAD GRID | AS THE PAD (the picture follows what the pad plays), or one of the five grids set by hand |
-| KEY, SCALE, GRID OCTAVE | the scale the 5 x 5 grid is laid out in: set them as on the pad |
+| PAD GRID | AS THE PAD (a Lightpad set up by FINGERPAINT: the part's own grid, the kit 4 x 4 and the rest 5 x 5; another pad: the picture follows what it plays), or one of the five grids set by hand (a Lightpad is set to it) |
+| KEY, SCALE, GRID OCTAVE | the scale the 5 x 5 grid is laid out in; a linked Lightpad is set to them and lights them |
+| PAD FEEL | SOFT, MEDIUM, FIRM: how hard the pad has to be played (FINGERPAINT's strike curve and the pad's own sensitivities) |
+| PAD NOTES | ALL, SCALE LIT (every note, the scale's lit, as the pad comes), or SCALE ONLY (the pad's hide mode) |
 | KEY VELOCITY, KEY PRESSURE FEEL | how the FM-1's own keys answer, -5 to +5 |
 | BLUETOOTH | OFF switches the radio off |
 | AUTO LINK | the pad linked last is looked for at power-on |
