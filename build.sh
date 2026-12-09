@@ -17,5 +17,4 @@ if [ "$D" != "$HERE" ]; then
   cp "$HERE"/test/*.mjs "$D/test/"
 fi
 (cd "$SDK" && sh tools/build.sh fingerpaint)
-[ "$2" = "check" ] && (cd "$SDK" && node tools/vibe-check.mjs build/fingerpaint.wasm)
-exit 0
+if [ "$2" = "check" ]; then (cd "$SDK" && node tools/vibe-check.mjs build/fingerpaint.wasm); fi   # (its verdict is this script's)

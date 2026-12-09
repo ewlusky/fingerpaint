@@ -12,6 +12,30 @@
 
 VIBE_JOBS(1)
 
+/* ================================================================ init ========================================== */
+/* The engine's long lines are sized for 192 kHz (fp_shared.h). All but the room's wrap inside their own memory; the
+   room lays its eight lines one after the other, and where they do not fit (a host above about 209 kHz) the engine
+   gives the last ones what is left, but never less than 8 samples: at 352.8 and 384 kHz nothing is left, and those 8
+   lie past the buffer's end, so the room wrote over whatever comes after it. 1.3.2: where the eight do not fit they
+   are laid out again here, all shorter by the same factor: still a room (a smaller one), inside its memory at any
+   rate. Up to 192 kHz nothing is touched. */
+void fpv_engine_init(float sr)
+{
+  static const int RL[RVN] = { 1423, 1637, 1811, 1999, 2203, 2399, 2617, 2803 };   /* (fp_engine_init's own, at 48 kHz) */
+  fp_engine_init(sr);
+  float want = 0.0f;
+  for (int i = 0; i < RVN; i++) want += (float)RL[i] * sr * (0.5f / 48000.0f);
+  if (want + (float)RVN <= (float)FP_ROOM_N) return;   /* (each comes out odd: one longer at most) */
+  float f = (float)(FP_ROOM_N - 2 * RVN) / want;
+  int off = 0;
+  for (int i = 0; i < RVN; i++) {
+    int l = (int)((float)RL[i] * sr * (0.5f / 48000.0f) * f) | 1;
+    if (l < 9) l = 9;
+    if (off + l > FP_ROOM_N - 9 * (RVN - 1 - i)) l = FP_ROOM_N - 9 * (RVN - 1 - i) - off;   /* (never past the end, whatever the rate) */
+    rv_off[i] = off; rv_len[i] = l; rv_pos[i] = 0; off += l;
+  }
+}
+
 /* ================================================================ commands: control -> audio ===================== */
 #define CQN 1024
 static fp_cmd cq[CQN];
