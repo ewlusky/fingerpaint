@@ -1550,7 +1550,7 @@ static int cur_tm = -1;
    the middle the effect is blended with what plays (30% of it at the left); right of the middle it is pushed: a REPEAT
    and REVERSE and HALF go lower (an octave at the right), DOUBLE higher (an octave more), FREEZE sinks what plays
    under the frozen room. In the middle each is as it was. Set once a block. */
-static float fx_wet = 1, fx_dn = 1, fx_up = 1, fx_push;
+static float fx_wet = 1, fx_dn = 1, fx_up = 1, fx_push, fx_pitch; static int fx_firm;
 static inline void fx_blend(float *l, float *r, float ll, float lr) { if (fx_wet < 1.0f) { *l = ll + (*l - ll) * fx_wet; *r = lr + (*r - lr) * fx_wet; } }
 #ifndef FP_WOB_N
 #define FP_WOB_N 2048                               /* (a power of two, longer than 33 ms) */
@@ -1908,7 +1908,19 @@ void fp_block_end(float *out_l, float *out_r)
   float depth = fp_fx_live >= 0 ? fp_fx_live : fp_prm.fx_depth;
   depth = f_clamp(depth, 0, 1);
   fx_push = depth > 0.5f ? (depth - 0.5f) * 2.0f : 0.0f;
-  fx_dn = fx_push > 0.0f ? f_exp2(-fx_push) : 1.0f; fx_up = fx_push > 0.0f ? f_exp2(fx_push) : 1.0f;
+  /* How far the effects that move the pitch (REPEAT, REVERSE, HALF lower, DOUBLE higher) go: DEPTH's own push, as
+     the knob is set. A finger's pressure on the effect does not bend them: a press as one plays leaves a repeat in
+     tune, and only a firm press (past 0.72, let go below 0.6) takes it the whole octave, with a quick glide. */
+  {
+    float d = f_clamp(fp_prm.fx_depth, 0, 1), want = d > 0.5f ? (d - 0.5f) * 2.0f : 0.0f;
+    float pr = (fp_fx_live >= 0 && d < 0.999f) ? (fp_fx_live - d) / (1.0f - d) : 0.0f;
+    fx_firm = pr > (fx_firm ? 0.6f : 0.72f);
+    if (fx_firm) want = 1.0f;
+    float k = (float)blk_frames * ISR * (1.0f / 0.015f); if (k > 1.0f) k = 1.0f;   /* (15 ms) */
+    fx_pitch += (want - fx_pitch) * k;
+    if (f_abs(want - fx_pitch) < 1e-4f) fx_pitch = want;
+  }
+  fx_dn = fx_pitch > 0.0f ? f_exp2(-fx_pitch) : 1.0f; fx_up = fx_pitch > 0.0f ? f_exp2(fx_pitch) : 1.0f;
   fx_wet = depth < 0.5f ? 0.3f + 1.4f * depth : 1.0f;
   uint32_t mask = fp_fx_mask;
   int tm = -1;

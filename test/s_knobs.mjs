@@ -2,7 +2,8 @@
 // ATTACK on a kit (left: a harder hit, right: it fades in), SPACE on a dry bass (past the middle: a room of its own),
 // DEPTH past the middle in REPEAT and REVERSE (an octave lower at the right). 1.3.3 also: PUMP's DEPTH (left: a light
 // dip, right: the full pump) and the master REVERB as the room's size (right: a bigger room with a longer tail).
-export const seconds = 27;
+// And a finger's pressure on a pitch effect: a press as one plays leaves REPEAT in tune, a firm one drops an octave.
+export const seconds = 36;
 export default (S) => {
   const { VB } = S;
   // a kit's hit at ATTACK 0, 0.5 and 1
@@ -30,6 +31,12 @@ export default (S) => {
   S.param(20.0, 'reverb', 0.5); S.touch(20.5, 1, 72, 0.2, { vel: 0.9, press: 0.3 });
   S.param(23.0, 'reverb', 1.0); S.touch(23.5, 1, 72, 0.2, { vel: 0.9, press: 0.3 });
   S.param(26.5, 'reverb', 0.5);
+  // SHAPE FX: SAW HERO held on the keys, a finger on REPEAT 1/4 (the surface's third pad) at a playing press, then firm
+  S.param(27.0, 'mode', 3); S.param(27.0, 'keys_part', 3); S.param(27.0, 'fx_depth', 0.5);
+  S.key(27.3, 12, 8.0);
+  S.touch(28.6, 2, 48 + 2, 1.5, { press: 0.05 });
+  S.touch(30.6, 3, 48 + 2, 1.5, { press: 0.45 });
+  S.touch(32.6, 4, 48 + 2, 1.5, { press: 0.95 });
 };
 export function check({ L, R, sr }) {
   const at = (t) => Math.floor(t * sr);
@@ -45,6 +52,14 @@ export function check({ L, R, sr }) {
   const swing = (t0, t1) => { let lo = 1e9, hi = 0; for (let t = t0; t < t1 - 0.01; t += 0.01) { const v = rms(t, t + 0.01); lo = Math.min(lo, v); hi = Math.max(hi, v); } return db(hi, lo); };
   const pumpLight = swing(15.6, 16.8), pumpFull = swing(17.6, 18.8);
   const roomMid = rms(21.7, 22.7), roomBig = rms(24.7, 25.7);
+  // the pitch (autocorrelation, 80 ms windows, the median of ten): a repeat's zero crossings follow its slice's tone
+  const f0 = (t0) => { const fs = [], lo = Math.floor(sr / 1000), hi = Math.floor(sr / 50), w = at(0.08);
+    for (let t = t0; t < t0 + 0.95; t += 0.1) { const o = at(t); let best = -1e9, bk = lo;
+      for (let k = lo; k < hi; k++) { let c = 0; for (let i = 0; i < w - k; i++) c += (L[o + i] + R[o + i]) * (L[o + i + k] + R[o + i + k]); if (c > best) { best = c; bk = k; } }
+      fs.push(sr / bk); }
+    fs.sort((a, b) => a - b); return fs[5]; };
+  const st = (a, b) => +(12 * Math.log2(a / b)).toFixed(1);
+  const held = f0(27.4), plain = f0(28.9), pressed = f0(30.9), firm = f0(32.9);
   const rptMid = zcr(9.3, 9.9), rptPush = zcr(11.3, 11.9), revMid = zcr(12.75, 13.15), revPush = zcr(13.75, 14.15);
   return {
     kit_onset_db_hard_mid_soft: [hard, mid, soft].join(' / '),
@@ -61,5 +76,8 @@ export function check({ L, R, sr }) {
     pump_depth_heard: pumpFull > pumpLight + 6 && db(rms(15.6, 16.8), rms(17.6, 18.8)) > 4,
     room_late_db_reverb_1_vs_half: db(roomBig, roomMid),
     reverb_right_bigger_room: db(roomBig, roomMid) > 9,
+    press_semitones_light_pressed_firm: `${st(plain, held)} / ${st(pressed, held)} / ${st(firm, held)}`,
+    press_leaves_repeat_in_tune: Math.abs(st(pressed, held)) < 1 && Math.abs(st(plain, held)) < 1,
+    firm_press_drops_octave: st(firm, held) < -10.5 && st(firm, held) > -13.5,
   };
 }
