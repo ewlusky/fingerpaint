@@ -24,6 +24,20 @@ hub. Installing any firmware on an FM-1 is at your own risk; the way back is und
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
+## Coming in 1.4 (in development: 1.3 is the release, and the one on the install page)
+
+Every knob does something on every sound now. A knob audit (each knob at 0 against 1) found some that did next to
+nothing. In the middle, where they start, nothing sounds different.
+
+- **SPACE** past the middle also gives the dry basses and the kits an echo and a room of their own.
+- **ATTACK** on a kit: left of the middle a harder hit (a click, a deeper pitch drop), right of it a softer one (it
+  fades in, up to 40 ms). On every other sound ATTACK's right half now reaches at least 150 ms.
+- **DEPTH** (and pressing on an effect) in REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE and FREEZE: left of the middle
+  the effect is blended with what plays. Right of the middle the effect is pushed: repeats, REVERSE and HALF go lower,
+  DOUBLE higher, and FREEZE sinks what plays under the frozen room.
+
+What Evan's playtest of 1.3 on the Lightpad turns up goes into 1.4 too, before it is installed and released.
+
 ## New in 1.3: the Lightpad overhaul
 
 After the first playtest with a real Lightpad (8 December 2026), FINGERPAINT stops hoping the pad is set right and

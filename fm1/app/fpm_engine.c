@@ -291,6 +291,7 @@ static int cur_sub;                                  /* the step of the block th
 /* a block's copy of what the knobs say, a part each */
 typedef struct {
   int sound; float tone, atk, rel, space, press, slide, glide; int oct; float level, pan; int mute;
+  float dat;                                         /* ATTACK as a kit reads it: -0.5 (harder) .. 0.5 (softer), 0 in the middle */
   uint32_t dens, dp, seed; float drift; int hold, rate, stay;   /* DENSITY and DRIFT of 65536, the dice, a variation's stay, the field's step and paint */
   float porta, vib, vdly, trem;                      /* MOTION: glide added (s), vibrato (semitones), its delay (s), tremolo's depth */
 } partprm;
@@ -421,11 +422,20 @@ static void group_move(int part, int group, int k, float val)       /* k = 3: th
 static void env_setup(vrender *v, const fp_sound *s, const partprm *p)
 {
   float a = s->atk * p->atk, r = s->rel * p->rel;
+  if (p->atk > 1.0f && a < (p->atk - 1.0f) * 0.01f) a = (p->atk - 1.0f) * 0.01f;   /* (ATTACK past the middle reaches 150 ms on
+                                                        every sound, also one whose own attack is a click) */
   if (a < 0.0005f) a = 0.0005f;
   v->a_inc = 1.0f / (a * SR);
   v->d_coef = f_coef(s->dec * 0.4f, SR);
   v->r_coef = f_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
   v->sus = s->sus;
+}
+static inline float drum_atk(float t, float a)      /* ATTACK on a kit, t s into the hit: right of the middle the hit fades in
+                                                        (up to 40 ms: brushed), left of it its first 6 ms are pushed (up to
+                                                        twice as loud at the start: a click). (In the middle: untouched.) */
+{
+  if (a > 0) { float T = a * 0.08f; return t < T ? t / T : 1.0f; }
+  return t < 0.006f ? 1.0f - 2.0f * a * (1.0f - t * (1.0f / 0.006f)) : 1.0f;
 }
 static void drum_start(vrender *v, int d, float vel)
 {
@@ -530,7 +540,8 @@ static void voice_render(vrender *v, int idx, float *out)
     float decm = kt->decay * f_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
     float pr = f_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) * (1.0f / 12.0f)) * kt->pitch;
     float tco = f_coef(d->tdec * decm * 0.45f, SR), nco = f_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
-    float sw = d->sweep * kt->sweep, swc = f_coef(d->tsw * 0.6f, SR);
+    float sw = d->sweep * kt->sweep * (1.0f - 2.0f * p->dat), swc = f_coef(d->tsw * 0.6f, SR);   /* ATTACK: the body's pitch drop
+                                                        twice as deep at the left, none at the right */
     float f0 = d->f0 * pr * f_exp2(v->slide * p->slide * 0.25f) * ISR;   /* (and the drum's body a little higher or lower) */
     svfc c; svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel) * f_exp2(v->slide * p->slide), 0.9f);   /* SLIDE: the noise brighter or darker */
     float mf[4] = { 0, 0, 0, 0 };
@@ -557,6 +568,7 @@ static void voice_render(vrender *v, int idx, float *out)
         if (v->d_clap) { v->d_cnt++; if (v->d_cnt > clapn) { v->d_cnt = 0; v->d_clap--; d_na = v->vel * 0.9f; } }
       }
       if (kt->crush > 0) { v->d_hold += 0.16f; if (v->d_hold >= 1) { v->d_hold -= 1; v->fbz = (float)(int)(o * 12.0f) * (1.0f / 12.0f); } o = v->fbz; }
+      if (p->dat != 0.0f) o *= drum_atk(v->d_t + (float)i * ISR, p->dat);
       out[i] = o * s->gain;
     }
     v->f.ic1 = snap0(ic1); v->f.ic2 = snap0(ic2); v->d_ta = d_ta; v->d_na = d_na; v->d_ph = d_ph; v->nz = nz;
@@ -1534,6 +1546,12 @@ typedef struct { int mode; uint32_t p0; int32_t L, j; float pos, rate; } reader;
 static reader rd_cur, rd_old;
 static float xf = 1;
 static int cur_tm = -1;
+/* DEPTH (and the pressure on an effect, which takes it from DEPTH upward) in the effects that had no use for it: left of
+   the middle the effect is blended with what plays (30% of it at the left); right of the middle it is pushed: a REPEAT
+   and REVERSE and HALF go lower (an octave at the right), DOUBLE higher (an octave more), FREEZE sinks what plays
+   under the frozen room. In the middle each is as it was. Set once a block. */
+static float fx_wet = 1, fx_dn = 1, fx_up = 1, fx_push;
+static inline void fx_blend(float *l, float *r, float ll, float lr) { if (fx_wet < 1.0f) { *l = ll + (*l - ll) * fx_wet; *r = lr + (*r - lr) * fx_wet; } }
 #ifndef FP_WOB_N
 #define FP_WOB_N 2048                               /* (a power of two, longer than 33 ms) */
 #endif
@@ -1580,15 +1598,29 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     int ip = (int)r->pos;
     hread(r->p0 + (uint32_t)ip, r->pos - (float)ip, l, rr);
     float e = (float)r->L - r->pos, g = e < 64 ? e * (1.0f / 64.0f) : 1; if (r->pos < 32) g *= r->pos * (1.0f / 32.0f);
+    if (r->mode == RM_RPT) {                         /* (the pass stays as long, on the beat; the slice is read slower or faster) */
+      float rk = r->rate > 1.5f ? fx_up : fx_dn;
+      if (rk != 1.0f) g *= seam(r->j, r->L);
+      *l *= g; *rr *= g;
+      r->pos += r->rate * rk; while (r->pos >= (float)r->L) r->pos -= (float)r->L;
+      if (++r->j >= r->L) { r->j = 0; r->pos = 0; }
+      fx_blend(l, rr, live_l, live_r);
+      return;
+    }
     *l *= g; *rr *= g;
     r->pos += r->rate; if (r->pos >= (float)r->L) r->pos -= (float)r->L;
     if (r->mode == RM_RISE) { r->rate *= 1.0f + (0.35f + depth) / (beat_len * 2.0f); if (r->rate > 4) r->rate = 4; }
     return; }
   case RM_REV: {
     if (r->j >= r->L) { r->j = 0; r->p0 = hw - HEAD_BACK; }
-    hread(r->p0 - (uint32_t)r->j, 0, l, rr);
+    if (fx_dn == 1.0f) hread(r->p0 - (uint32_t)r->j, 0, l, rr);
+    else {
+      float x = (float)r->j * fx_dn; int xi = (int)x; float fr = x - (float)xi;
+      if (fr > 0.0f) hread(r->p0 - (uint32_t)xi - 1u, 1.0f - fr, l, rr); else hread(r->p0 - (uint32_t)xi, 0, l, rr);
+    }
     float g = seam(r->j, r->L); *l *= g; *rr *= g;
     r->j++;
+    fx_blend(l, rr, live_l, live_r);
     return; }
   case RM_STOP: {
     hread(r->p0, r->pos, l, rr); *l *= r->rate; *rr *= r->rate;
@@ -1599,9 +1631,11 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     return; }
   case RM_HALF: {
     if (r->j >= r->L) { r->j = 0; r->pos = 0; r->p0 = hw - HEAD_BACK; }
-    hread(r->p0 + (uint32_t)(r->j >> 1), (r->j & 1) ? 0.5f : 0.0f, l, rr);
+    if (fx_dn == 1.0f) hread(r->p0 + (uint32_t)(r->j >> 1), (r->j & 1) ? 0.5f : 0.0f, l, rr);
+    else { float x = (float)r->j * 0.5f * fx_dn; int xi = (int)x; hread(r->p0 + (uint32_t)xi, x - (float)xi, l, rr); }
     float g = seam(r->j, r->L); *l *= g; *rr *= g;
     r->j++;
+    fx_blend(l, rr, live_l, live_r);
     return; }
   default: *l = live_l; *rr = live_r; return;
   }
@@ -1775,6 +1809,7 @@ void fp_block_begin(int frames)
     p->sound = snd(u->sound);
     p->tone = f_clamp(u->tone, 0, 1);
     p->atk = f_exp2((f_clamp(u->attack, 0, 1) - 0.5f) * 8.0f);
+    p->dat = f_clamp(u->attack, 0, 1) - 0.5f;
     p->rel = f_exp2((f_clamp(u->release, 0, 1) - 0.5f) * 6.0f);
     p->space = f_clamp(u->space, 0, 1) * 2.0f;
     p->press = f_clamp(u->press, 0, 1) * 2.0f;
@@ -1805,7 +1840,11 @@ void fp_block_begin(int frames)
     float a1 = l1 * 2.2f * (p1 > 0 ? 1.0f - p1 : 1.0f), b1 = l1 * 2.2f * (p1 < 0 ? 1.0f + p1 : 1.0f);
     m->l0 = a0; m->r0 = b0; m->dl = (a1 - a0) / (float)blk_sub; m->dr = (b1 - b0) / (float)blk_sub;
     const fp_sound *s = &SOUNDS[p->sound];
-    m->send[0] = s->cho; m->send[1] = s->dly * p->space; m->send[2] = s->rev * p->space;
+    float sx = p->space > 1.0f ? p->space - 1.0f : 0.0f;   /* SPACE past the middle also fills a dry sound's sends up toward an
+                                                        echo of 0.3 and a room of 0.45 (the basses, the kits had almost none
+                                                        to turn up); a sound that has that much already is as it was */
+    float fd = s->dly < 0.3f ? 0.3f - s->dly : 0.0f, fr = s->rev < 0.45f ? 0.45f - s->rev : 0.0f;
+    m->send[0] = s->cho; m->send[1] = s->dly * p->space + sx * fd; m->send[2] = s->rev * p->space + sx * fr;
     if (m->send[1] > 1) m->send[1] = 1; if (m->send[2] > 1) m->send[2] = 1;
   }
   lat = fp_prm.latency; if (lat < 0) lat = 0; if (lat > 8192) lat = 8192;
@@ -1858,6 +1897,9 @@ void fp_block_end(float *out_l, float *out_r)
   const bus_t *b0 = &BUS[0], *b1 = &BUS[1];
   float depth = fp_fx_live >= 0 ? fp_fx_live : fp_prm.fx_depth;
   depth = f_clamp(depth, 0, 1);
+  fx_push = depth > 0.5f ? (depth - 0.5f) * 2.0f : 0.0f;
+  fx_dn = fx_push > 0.0f ? f_exp2(-fx_push) : 1.0f; fx_up = fx_push > 0.0f ? f_exp2(fx_push) : 1.0f;
+  fx_wet = depth < 0.5f ? 0.3f + 1.4f * depth : 1.0f;
   uint32_t mask = fp_fx_mask;
   int tm = -1;
   static const int ORDER[8] = { FX_RISE, FX_RPT4, FX_RPT2, FX_RPT1, FX_DBL, FX_STOP, FX_REV, FX_HALF };
@@ -1942,7 +1984,8 @@ void fp_block_end(float *out_l, float *out_r)
     if (rv_quiet < FP_ROOM_N / 2) {
       float cap = (frz_on && frz < 0.7f) ? 0.25f : 0.0f, live = 1.0f - frz;
       float g = 0.86f + 0.14f * frz, dmf = 0.42f + 0.58f * frz, dmp = 1.0f - (1.0f - dmf) * (1.0f - dmf);
-      float rg = rev_lvl * 0.5f + frz * 0.35f, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+      float rg = rev_lvl * 0.5f + frz * 0.35f * fx_wet, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+      float dk = 1.0f - 0.75f * fx_push * frz;       /* (FREEZE pushed: what plays sinks under the frozen room) */
       int any = 0;
       for (int j = 0; j < half; j++) {
         int k = 2 * j;
@@ -1964,7 +2007,7 @@ void fp_block_end(float *out_l, float *out_r)
           if (a & 1) wr += rd[a] * (a & 2 ? 1.0f : -1.0f); else wl += rd[a] * (a & 2 ? 1.0f : -1.0f);
         }
         float ml = 0.5f * (pl + wl), mr = 0.5f * (pr + wr); pl = wl; pr = wr;
-        dl[k] += ml * rg; dr[k] += mr * rg; dl[k + 1] += wl * rg; dr[k + 1] += wr * rg;
+        dl[k] = dl[k] * dk + ml * rg; dr[k] = dr[k] * dk + mr * rg; dl[k + 1] = dl[k + 1] * dk + wl * rg; dr[k + 1] = dr[k + 1] * dk + wr * rg;
       }
       rv_z = z; rv_prev[0] = pl; rv_prev[1] = pr;
       for (int a = 0; a < RVN; a++) rv_lp[a] = snap0(rv_lp[a]);
