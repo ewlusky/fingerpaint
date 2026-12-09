@@ -35,6 +35,8 @@ nothing. In the middle, where they start, nothing sounds different.
 - **DEPTH** (and pressing on an effect) in REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE and FREEZE: left of the middle
   the effect is blended with what plays. Right of the middle the effect is pushed: repeats, REVERSE and HALF go lower,
   DOUBLE higher, and FREEZE sinks what plays under the frozen room.
+- The room's eight lines are laid out to fit their memory at any sample rate (the VIBE edition found a host rate
+  where they did not). At the FM-1's own 44.1 kHz nothing changes.
 
 What Evan's playtest of 1.3 on the Lightpad turns up goes into 1.4 too, before it is installed and released.
 

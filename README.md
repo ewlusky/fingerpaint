@@ -34,6 +34,9 @@ starts, nothing sounds different, the demo included:
   and HALF go lower (an octave at the far right), DOUBLE higher, and FREEZE sinks what plays under the frozen room.
   Since pressing on an effect takes it from DEPTH upward, pressing harder now pushes these effects too.
 
+The room's fit at very high host rates (1.3.2) now lives in the shared engine itself, so the FM-1 edition has it too.
+Up to 192 kHz, and on the FM-1, the room is laid out exactly as before.
+
 **1.3.2** (not yet released; 1.3.1 is the release) changes no sound: all the test scenarios give the same samples as
 1.3.1. It is what a code review and hours of random playing under memory checkers found. A host running at
 352.8 or 384 kHz made the room write past its memory (its eight lines are now laid out to fit at any rate), and one

@@ -48,7 +48,7 @@ enum {
 enum { MODE_DUO, MODE_PAINT, MODE_SHAPE, MODE_SHAPEFX, MODE_FIELD, MODE_COUNT };
 
 /* ---- control -> audio --------------------------------------------------------------------------------------- */
-void fpv_engine_init(float sr);                                  /* fp_engine_init, and the room inside its memory at any rate */
+void fpv_engine_init(float sr);                                  /* fp_engine_init */
 void fpv_send(int cmd, int a, int b, int c, float v, float w);   /* control flow only: a command for the engine */
 void fpv_audio(float *l, float *r, int frames, int at);          /* audio flow: any block size, any rate (at: where l[0] is
                                                                     in the host's block, for MIDI OUT's stamps) */

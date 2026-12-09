@@ -1655,11 +1655,17 @@ void fp_engine_init(float sr)
     SIN[i] = (qd & 2) ? -y : y;
   }
   static const int RL[RVN] = { 1423, 1637, 1811, 1999, 2203, 2399, 2617, 2803 };   /* at 48 kHz, full rate */
+  /* The eight lines lie one after the other in rv_buf. Where they do not fit (a VIBE host past about 209 kHz; the
+     FM-1 at 44.1 kHz and any host up to 192 kHz fit, and are laid out as before to the sample) all are made shorter
+     by one factor: a smaller room, but inside its memory. Each keeps at least 9 samples, and room for the rest. */
+  float want = 0.0f, fit = 1.0f;
+  for (int i = 0; i < RVN; i++) want += (float)RL[i] * sr * (0.5f / 48000.0f);
+  if (want + (float)RVN > (float)FP_ROOM_N) fit = (float)(FP_ROOM_N - 2 * RVN) / want;
   int off = 0;
   for (int i = 0; i < RVN; i++) {
-    int l = (int)((float)RL[i] * sr * (0.5f / 48000.0f)) | 1;
-    if (off + l > FP_ROOM_N) l = FP_ROOM_N - off;
-    if (l < 8) l = 8;
+    int l = (int)((float)RL[i] * sr * (0.5f / 48000.0f) * fit) | 1;
+    if (l < 9) l = 9;
+    if (off + l > FP_ROOM_N - 9 * (RVN - 1 - i)) l = FP_ROOM_N - 9 * (RVN - 1 - i) - off;
     rv_off[i] = off; rv_len[i] = l; rv_pos[i] = 0; off += l;
   }
   ap_len[0] = (int)(142 * sr * (0.5f / 48000.0f)); ap_len[1] = (int)(379 * sr * (0.5f / 48000.0f));
