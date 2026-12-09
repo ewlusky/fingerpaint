@@ -1068,7 +1068,7 @@ void vibe_on_init(float sample_rate)
   vibe_param_help(P_DRIVE, "Warmth on the whole mix, at the same loudness: 0 = clean.");
   vibe_notes(VIBE_NOTES);
   vf_mode(VF_ON_HOLD); vf_clicks(1);
-  fp_engine_init(SR);
+  fpv_engine_init(SR);
   fp_fx_live = -1.0f;
   view_init(SR);
   load_state();
@@ -1134,6 +1134,11 @@ void play_pressed(void)                              /* PLAY, SPACE, the stage's
 }
 void vibe_on_event(const vibe_event *e)
 {
+  vibe_event ev;
+  if (!finite_f(e->value)) { ev = *e; ev.value = 0.0f; e = &ev; }   /* 1.3.2: a host's NaN or infinity ends here. As a
+                                                        note's velocity it went into the voice's filter, and from
+                                                        there into every line that feeds itself: no sound until the
+                                                        firmware was loaded again */
   int id, r = vf_event(e, &id);
   if (r != VF_NO) return;
   switch (e->type) {
@@ -1184,7 +1189,7 @@ void vibe_on_event(const vibe_event *e)
     break;
   case VIBE_EV_SAVE: save_state(); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
-  case VIBE_EV_SYSEX: { const uint8_t *b = vibe_sysex_in(); int n = (int)e->value; if (b && n > 0) pad_sysex(b, n); break; }
+  case VIBE_EV_SYSEX: { const uint8_t *b = vibe_sysex_in(); int n = (int)e->value; if (b && n > 0 && n <= 4096) pad_sysex(b, n); break; }   /* (4096: the SDK's buffer) */
   case VIBE_EV_TOUCH: if (help && e->id == VIBE_TOUCH_DOWN) help_pg ^= 1;   /* (a tap on the controls: the other page) */
     if (!help || e->id == VIBE_TOUCH_UP) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;   /* (a finger's end always counts) */
   case VIBE_EV_BUTTON: {

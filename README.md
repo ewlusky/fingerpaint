@@ -20,6 +20,13 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
+**1.3.2** (not yet released; 1.3.1 is the release) changes no sound: all the test scenarios give the same samples as
+1.3.1. It is what a code review and hours of random playing under memory checkers found. A host running at
+352.8 or 384 kHz made the room write past its memory (its eight lines are now laid out to fit at any rate), and one
+note whose velocity arrived as "not a number" from a host silenced FINGERPAINT until it was loaded again (every value
+a host sends is now made a number on the way in). `test/host_test.sh` checks both, and GitHub builds and tests the
+VIBE edition on every push (the `vibe-build` workflow).
+
 **What is new in 1.3.1: MIDI OUT.** SETUP, SHIFT, encoder 2. What sounds goes out as MPE, the way a Lightpad sends
 it: each note on a channel of its own (2 to 16), its glide as pitch bend (48 semitones), its slide as controller 74,
 its press as channel pressure, its lift as the note-off's velocity. The loops' notes and the demo's too, so a DAW track
@@ -361,6 +368,7 @@ sh build.sh /path/to/vibe-fm-sdk check                # copies this folder and t
 cd /path/to/vibe-fm-sdk
 node fingerpaint/test/fptest.mjs build/fingerpaint.wasm fingerpaint/test/s_field.mjs out/   # [rate] [latency] [block]
 sh fm1/build.sh check                                 # (in this repository) the FM-1 edition's bench: the engine too
+sh test/host_test.sh /path/to/vibe-fm-sdk             # (in this repository) the native checks: a C compiler is enough
 ```
 
 Zig 0.13 does the compiling (`zig` on the PATH, or `ZIG=/path/to/zig`). The engine's own settings for the VIBE
@@ -378,6 +386,14 @@ stage's strike, lift and DEMO button), `s_midiout` (MIDI OUT: every message chec
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
+`test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
+stops nothing: it builds the firmware's C with the SDK's C for this computer, under the address and undefined-behaviour
+sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held notes at 8 kHz to 768 kHz in blocks of
+1 to 256 frames; a host's broken numbers (NaN and infinite velocities, encoder turns and pointer places); SysEx of
+every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
+host must hold exactly the notes FINGERPAINT believes it sent. GitHub runs it, the build, vibe-check and every
+scenario on each push (`.github/workflows/vibe-build.yml`).
+
 ## Good to know
 
 - The four parts share 204,800 moves. A normal loop uses a few hundred. When the memory is full the take closes by
@@ -386,9 +402,10 @@ requestConfig as the real one does (its replies were checked against Evan's pad 
 - Loops and fields are not saved with the project yet; the sounds, levels and settings are (by name, so a later
   version still finds them; a damaged file is not read at all).
 - Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
-  half the voices go to a second core where the host has one.
-- Nothing clips: past 0.97 a limiter takes the peak and gives the level back in 60 ms. DRIVE saturates at the same
-  loudness.
+  half the voices go to a second core where the host has one. Above 192 kHz it plays too: the room is smaller there
+  and long echo times halve (the engine's lines are 192 kHz long).
+- Nothing clips: a limiter keeps the true peak (the one between the samples too) under -1.5 dB and gives the level
+  back in 60 ms. DRIVE saturates at the same loudness.
 
 ## Licence
 
