@@ -1,0 +1,82 @@
+# FINGERPAINT for the VIBE FM (this folder's top level, with the FM-1 edition's engine and pad code from fm1/app):
+# builds the .wasm with the VIBE FM SDK's own build (Zig 0.13.0's clang) at a pinned SDK commit, runs the SDK's
+# vibe-check, the native checks (test/host_test.sh: the firmware's C under the address and undefined sanitizers, played
+# as a host plays it) and every scenario in test/ (fptest.mjs: scripted touches into the .wasm, each with its own
+# check). The .wasm and the .zip go into the log (base64 between @@FILE name bytes and @@END), as the FM-1 workflow
+# does. It releases nothing and writes nothing back to the repository.
+name: vibe-build
+
+on:
+  push:
+    branches: ['main', 'claude/**']
+    paths: ['.github/workflows/vibe-build.yml', '*.c', '*.h', 'firmware.json', 'icon.png', 'build.sh', 'test/**',
+            'fm1/app/fpm_engine.*', 'fm1/app/fpm_pad.*', 'fm1/app/db_*.h', 'fm1/app/fpm_wt.h']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SDK_COMMIT: 1c7b938cc89b9ac505b376161244a4d4249eefec
+  ZIG_URL: https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+  ZIG_SHA256: d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: The VIBE FM SDK (pinned) and Zig 0.13.0 (hash-checked)
+        run: |
+          git clone -q https://github.com/Vibe-FM-SDK/vibe-fm-sdk.git "$RUNNER_TEMP/sdk"
+          git -C "$RUNNER_TEMP/sdk" checkout -q "$SDK_COMMIT"
+          curl -fsSL "$ZIG_URL" -o "$RUNNER_TEMP/zig.tar.xz"
+          sha256sum "$RUNNER_TEMP/zig.tar.xz"
+          echo "$ZIG_SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-linux-x86_64-0.13.0/zig" >> "$GITHUB_ENV"
+
+      - name: Build and vibe-check
+        run: |
+          sh build.sh "$RUNNER_TEMP/sdk"
+          (cd "$RUNNER_TEMP/sdk" && node tools/vibe-check.mjs build/fingerpaint.wasm --manifest "$GITHUB_WORKSPACE/firmware.json" --seconds 30)
+          ls -l "$RUNNER_TEMP/sdk/build/fingerpaint.wasm" "$RUNNER_TEMP/sdk/build/fingerpaint.zip"
+          sha256sum "$RUNNER_TEMP/sdk/build/fingerpaint.wasm" "$RUNNER_TEMP/sdk/build/fingerpaint.zip"
+
+      - name: The native checks (8 kHz to 768 kHz, a host's broken numbers, SysEx, MIDI OUT's busiest blocks) under ASan and UBSan
+        run: sh test/host_test.sh "$RUNNER_TEMP/sdk"
+
+      - name: The scenarios (fptest)
+        run: |
+          fail=0
+          for f in test/s_*.mjs; do
+            s="$(basename "$f" .mjs)"
+            mkdir -p "$RUNNER_TEMP/out/$s"
+            if node test/fptest.mjs "$RUNNER_TEMP/sdk/build/fingerpaint.wasm" "$f" "$RUNNER_TEMP/out/$s" > "$RUNNER_TEMP/out/$s.json" 2> "$RUNNER_TEMP/out/$s.err"; then
+              echo "ok      $s  $(sha256sum < "$RUNNER_TEMP/out/$s/audio.wav" | cut -c1-16)"
+            else
+              echo "FAILED  $s"; cat "$RUNNER_TEMP/out/$s.json" "$RUNNER_TEMP/out/$s.err"; fail=1
+            fi
+          done
+          echo "=== the demo at 44.1, 96 and 192 kHz"
+          for r in 44100 96000 192000; do
+            mkdir -p "$RUNNER_TEMP/out/demo$r"
+            node test/fptest.mjs "$RUNNER_TEMP/sdk/build/fingerpaint.wasm" test/s_demo.mjs "$RUNNER_TEMP/out/demo$r" "$r" > "$RUNNER_TEMP/out/demo$r.json" 2>&1 \
+              && echo "ok      s_demo at $r" || { echo "FAILED  s_demo at $r"; cat "$RUNNER_TEMP/out/demo$r.json"; fail=1; }
+          done
+          exit $fail
+
+      - name: Into the log (base64)
+        if: always()
+        run: |
+          put() { [ -f "$1" ] || return 0; echo "@@FILE $2 $(wc -c < "$1")"; base64 -w 0 "$1"; echo; echo "@@END"; }
+          put "$RUNNER_TEMP/sdk/build/fingerpaint.wasm" fingerpaint.wasm
+          put "$RUNNER_TEMP/sdk/build/fingerpaint.zip" fingerpaint.zip
