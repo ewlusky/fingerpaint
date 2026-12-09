@@ -32,7 +32,8 @@ starts, nothing sounds different, the demo included:
 - **DEPTH** in the seven effects that ignored it (REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE, FREEZE): left of the
   middle the effect is blended with what plays. Right of the middle the effect is pushed further: a repeat, REVERSE
   and HALF go lower (an octave at the far right), DOUBLE higher, and FREEZE sinks what plays under the frozen room.
-  Since pressing on an effect takes it from DEPTH upward, pressing harder now pushes these effects too.
+  Pressing on an effect does not bend the pitch: a press as you play leaves a repeat, REVERSE and HALF in tune, and
+  only a firm press drops them (DOUBLE: lifts it) a whole octave, with a quick glide. FREEZE goes deeper with pressure.
 - **DEPTH in PUMP**: left of the middle a light, quick dip on the beat; right of it the full pump, all the way down on
   the beat and back only by the next one.
 - **REVERB** (FX page) is the room's size as well as its level: left of the middle a smaller room with a shorter tail,
@@ -235,7 +236,8 @@ Hold one to punch it in, let go and it is gone. Several at once work. A double t
 lets it go. **Depth** (FX page, or an expression pedal) says how deep; in SHAPE FX the finger's pressure does,
 and pressing on an effect's key or pad takes it deeper. In the effects that repeat or turn the sound around, and in
 FREEZE, the left half blends the effect with what plays, the middle is the effect itself, and the right half pushes it:
-repeats, REVERSE and HALF lower, DOUBLE higher, FREEZE over what plays.
+repeats, REVERSE and HALF lower, DOUBLE higher, FREEZE over what plays. Pressure never bends these four out of tune:
+a firm press takes them a whole octave, a lighter one leaves them where DEPTH has them.
 
 | | | | |
 |---|---|---|---|
@@ -406,7 +408,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune and a firm one an octave down), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
