@@ -34,7 +34,8 @@ nothing. In the middle, where they start, nothing sounds different.
   fades in, up to 40 ms). On every other sound ATTACK's right half now reaches at least 150 ms.
 - **DEPTH** (and pressing on an effect) in REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE and FREEZE: left of the middle
   the effect is blended with what plays. Right of the middle the effect is pushed: repeats, REVERSE and HALF go lower,
-  DOUBLE higher, and FREEZE sinks what plays under the frozen room.
+  DOUBLE higher, and FREEZE sinks what plays under the frozen room. PUMP: left a light, quick dip, right the full pump.
+- **REVERB** is the room's size as well as its level: left a smaller room, right a bigger one with a longer tail.
 - The room's eight lines are laid out to fit their memory at any sample rate (the VIBE edition found a host rate
   where they did not). At the FM-1's own 44.1 kHz nothing changes.
 
