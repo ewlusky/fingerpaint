@@ -406,7 +406,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 

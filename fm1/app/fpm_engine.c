@@ -1542,7 +1542,7 @@ static float frz;
 static int16_t hist_m[FP_HIST_N] FP_BIG, hist_s[FP_HIST_N / 4] FP_BIG;
 static uint32_t hw; static float hs_acc;
 enum { RM_LIVE, RM_RPT, RM_RISE, RM_REV, RM_STOP, RM_HALF };
-typedef struct { int mode; uint32_t p0; int32_t L, j; float pos, rate; } reader;
+typedef struct { int mode; uint32_t p0; int32_t L, j; float pos, rate; int bent; } reader;   /* bent: this pass was read at another speed than its own */
 static reader rd_cur, rd_old;
 static float xf = 1;
 static int cur_tm = -1;
@@ -1574,7 +1574,7 @@ static inline void hread(uint32_t ip, float fr, float *l, float *r)
 static void reader_init(reader *r, int m)
 {
   int bl = (int)beat_len;
-  r->mode = RM_LIVE; r->rate = 1; r->pos = 0; r->j = 0; r->p0 = hw - HEAD_BACK; r->L = 0;
+  r->mode = RM_LIVE; r->rate = 1; r->pos = 0; r->j = 0; r->p0 = hw - HEAD_BACK; r->L = 0; r->bent = 0;
   switch (m) {
   case FX_RPT1: r->mode = RM_RPT; r->L = bl; break;
   case FX_RPT2: r->mode = RM_RPT; r->L = bl / 2; break;
@@ -1600,10 +1600,12 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     float e = (float)r->L - r->pos, g = e < 64 ? e * (1.0f / 64.0f) : 1; if (r->pos < 32) g *= r->pos * (1.0f / 32.0f);
     if (r->mode == RM_RPT) {                         /* (the pass stays as long, on the beat; the slice is read slower or faster) */
       float rk = r->rate > 1.5f ? fx_up : fx_dn;
-      if (rk != 1.0f) g *= seam(r->j, r->L);
+      if (rk != 1.0f) r->bent = 1;                   /* (a pass that was bent ends away from the slice's own end: it keeps
+                                                        its seam to its last sample, also when DEPTH is back in the middle) */
+      if (r->bent) g *= seam(r->j, r->L);
       *l *= g; *rr *= g;
       r->pos += r->rate * rk; while (r->pos >= (float)r->L) r->pos -= (float)r->L;
-      if (++r->j >= r->L) { r->j = 0; r->pos = 0; }
+      if (++r->j >= r->L) { r->j = 0; r->pos = 0; r->bent = 0; }
       fx_blend(l, rr, live_l, live_r);
       return;
     }
@@ -1612,14 +1614,16 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     if (r->mode == RM_RISE) { r->rate *= 1.0f + (0.35f + depth) / (beat_len * 2.0f); if (r->rate > 4) r->rate = 4; }
     return; }
   case RM_REV: {
-    if (r->j >= r->L) { r->j = 0; r->p0 = hw - HEAD_BACK; }
-    if (fx_dn == 1.0f) hread(r->p0 - (uint32_t)r->j, 0, l, rr);
-    else {
-      float x = (float)r->j * fx_dn; int xi = (int)x; float fr = x - (float)xi;
+    if (r->j >= r->L) { r->j = 0; r->pos = 0; r->p0 = hw - HEAD_BACK; }
+    {                                                /* how far back the pass has read is kept in pos and grows by fx_dn a
+                                                        sample: a DEPTH that moves (a finger's pressure on the effect moves
+                                                        it all the time) bends the speed, and never jumps the place. In the
+                                                        middle pos is j, a whole number: the same samples as ever. */
+      int xi = (int)r->pos; float fr = r->pos - (float)xi;
       if (fr > 0.0f) hread(r->p0 - (uint32_t)xi - 1u, 1.0f - fr, l, rr); else hread(r->p0 - (uint32_t)xi, 0, l, rr);
     }
     float g = seam(r->j, r->L); *l *= g; *rr *= g;
-    r->j++;
+    r->j++; r->pos += fx_dn;
     fx_blend(l, rr, live_l, live_r);
     return; }
   case RM_STOP: {
@@ -1631,10 +1635,10 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     return; }
   case RM_HALF: {
     if (r->j >= r->L) { r->j = 0; r->pos = 0; r->p0 = hw - HEAD_BACK; }
-    if (fx_dn == 1.0f) hread(r->p0 + (uint32_t)(r->j >> 1), (r->j & 1) ? 0.5f : 0.0f, l, rr);
-    else { float x = (float)r->j * 0.5f * fx_dn; int xi = (int)x; hread(r->p0 + (uint32_t)xi, x - (float)xi, l, rr); }
+    { int xi = (int)r->pos; hread(r->p0 + (uint32_t)xi, r->pos - (float)xi, l, rr); }   /* (pos, as in REVERSE: half a
+                                                        sample a sample in the middle, less when DEPTH pushes) */
     float g = seam(r->j, r->L); *l *= g; *rr *= g;
-    r->j++;
+    r->j++; r->pos += 0.5f * fx_dn;
     fx_blend(l, rr, live_l, live_r);
     return; }
   default: *l = live_l; *rr = live_r; return;
