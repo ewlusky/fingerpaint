@@ -1993,8 +1993,12 @@ void fp_block_end(float *out_l, float *out_r)
     if (b0->used[B_REV] || b1->used[B_REV] || ec_quiet < FP_ECHO_N || frz > 1e-4f) rv_quiet = 0;
     if (rv_quiet < FP_ROOM_N / 2) {
       float cap = (frz_on && frz < 0.7f) ? 0.25f : 0.0f, live = 1.0f - frz;
-      float g = 0.86f + 0.14f * frz, dmf = 0.42f + 0.58f * frz, dmp = 1.0f - (1.0f - dmf) * (1.0f - dmf);
-      float rg = rev_lvl * 0.5f + frz * 0.35f * fx_wet, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+      /* REVERB is the room's size as well as its level: left of the middle a smaller, shorter room, right of it a
+         bigger one with a longer tail (SPACE is how much of a part goes in). In the middle, as before. */
+      float gs = rev_lvl > 0.5f ? 0.86f + 0.14f * (rev_lvl - 0.5f) : 0.86f - 0.2f * (0.5f - rev_lvl);
+      float g = gs + 0.14f * frz, dmf = 0.42f + 0.58f * frz, dmp = 1.0f - (1.0f - dmf) * (1.0f - dmf);
+      float rg = rev_lvl * 0.5f + (rev_lvl > 0.5f ? 0.25f * (rev_lvl - 0.5f) : 0.0f) + frz * 0.35f * fx_wet, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+      if (g > 1.0f) g = 1.0f;
       float dk = 1.0f - 0.75f * fx_push * frz;       /* (FREEZE pushed: what plays sinks under the frozen room) */
       int any = 0;
       for (int j = 0; j < half; j++) {
@@ -2116,11 +2120,19 @@ void fp_block_end(float *out_l, float *out_r)
       uint32_t x = c % per;
       if (M > 0) x = (x * (uint32_t)fp_st.beats) % per;
       float iper = (M > 0 ? (float)fp_st.beats : 1.0f) / (float)per, ph = (float)x / (float)per;
-      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.7f + 0.3f * depth, gg = gate_g, pg = pump_g;
+      /* PUMP's DEPTH: left of the middle a light, quick dip (40 %, back within a quarter of the beat), right of it
+         the full pump (all the way down on the beat, back only by the next). In the middle, as before. */
+      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.7f + 0.3f * depth - (depth < 0.5f ? 0.6f * (0.5f - depth) : 0.0f);
+      float pu = depth > 0.5f ? (depth - 0.5f) * 2.0f : 0.0f, pq = depth < 0.5f ? (0.5f - depth) * 2.0f : 0.0f, gg = gate_g, pg = pump_g;
       for (int k = 0; k < FP_SUB; k++) {
         float gt = 1, pt = 1;
         if (gate_on) { float p4 = ph * 4.0f; p4 -= (float)(int)p4; gt = p4 < 0.5f ? 1.0f : gdep; }
-        if (pump_on) { float e = 1.0f - ph; pt = 1.0f - pdep * e * e; }   /* (ducked on the beat, back by the next) */
+        if (pump_on) {                                  /* (ducked on the beat, back by the next) */
+          float e = 1.0f - ph, sh = e * e;
+          if (pu > 0.0f) { sh += (e - sh) * pu; pt = 1.0f - pdep * sh; }
+          else if (pq > 0.0f) { float e8 = sh * sh; e8 *= e8; sh += (e8 - sh) * pq; pt = 1.0f - pdep * sh; }
+          else pt = 1.0f - pdep * e * e;
+        }
         gg += (gt - gg) * 0.01f; pg += (pt - pg) * 0.01f;
         ol[k] *= gg * pg; orr[k] *= gg * pg;
         ph += iper; if (ph >= 1) ph -= 1;

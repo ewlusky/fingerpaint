@@ -1,7 +1,8 @@
 // 1.3.3: the knobs a knob audit found doing next to nothing have a job (in the middle each is as it was):
 // ATTACK on a kit (left: a harder hit, right: it fades in), SPACE on a dry bass (past the middle: a room of its own),
-// DEPTH past the middle in REPEAT and REVERSE (an octave lower at the right).
-export const seconds = 15;
+// DEPTH past the middle in REPEAT and REVERSE (an octave lower at the right). 1.3.3 also: PUMP's DEPTH (left: a light
+// dip, right: the full pump) and the master REVERB as the room's size (right: a bigger room with a longer tail).
+export const seconds = 27;
 export default (S) => {
   const { VB } = S;
   // a kit's hit at ATTACK 0, 0.5 and 1
@@ -18,6 +19,17 @@ export default (S) => {
   S.param(10.5, 'fx_depth', 1.0); S.down(11.0, VB.F2); S.up(12.0, VB.F2);
   S.param(12.2, 'fx_depth', 0.5); S.down(12.5, VB.F3); S.up(13.2, VB.F3);
   S.param(13.3, 'fx_depth', 1.0); S.down(13.5, VB.F3); S.up(14.2, VB.F3);
+  // SAW HERO held again; PUMP (F6 = the picked effect) at DEPTH 0, then 1
+  S.param(14.8, 'fx_pick', 13); S.param(14.8, 'fx_depth', 0.0);
+  S.touch(15.0, 1, 60, 4.2, { press: 0.5 });
+  S.down(15.4, VB.F6); S.up(16.9, VB.F6);
+  S.param(17.1, 'fx_depth', 1.0); S.down(17.4, VB.F6); S.up(18.9, VB.F6);
+  S.param(19.0, 'fx_depth', 0.5);
+  // GLASS KEYS, a short note at REVERB 0.5 and at 1: the room after it
+  S.param(20.0, 'mix_select', 1);
+  S.param(20.0, 'reverb', 0.5); S.touch(20.5, 1, 72, 0.2, { vel: 0.9, press: 0.3 });
+  S.param(23.0, 'reverb', 1.0); S.touch(23.5, 1, 72, 0.2, { vel: 0.9, press: 0.3 });
+  S.param(26.5, 'reverb', 0.5);
 };
 export function check({ L, R, sr }) {
   const at = (t) => Math.floor(t * sr);
@@ -29,6 +41,10 @@ export function check({ L, R, sr }) {
   const hit = (t) => { let o = at(t); while (o < at(t + 0.1) && Math.abs(L[o]) < 1e-3) o++; return db(peak(o, o + at(0.004)), peak(o + at(0.01), o + at(0.035))); };
   const hard = hit(0.6), mid = hit(1.5), soft = hit(2.5);
   const tailLo = rms(4.4, 5.4), tailHi = rms(6.9, 7.9);
+  // PUMP: how far the level swings within a beat (10 ms windows), and the room late after a note
+  const swing = (t0, t1) => { let lo = 1e9, hi = 0; for (let t = t0; t < t1 - 0.01; t += 0.01) { const v = rms(t, t + 0.01); lo = Math.min(lo, v); hi = Math.max(hi, v); } return db(hi, lo); };
+  const pumpLight = swing(15.6, 16.8), pumpFull = swing(17.6, 18.8);
+  const roomMid = rms(21.7, 22.7), roomBig = rms(24.7, 25.7);
   const rptMid = zcr(9.3, 9.9), rptPush = zcr(11.3, 11.9), revMid = zcr(12.75, 13.15), revPush = zcr(13.75, 14.15);
   return {
     kit_onset_db_hard_mid_soft: [hard, mid, soft].join(' / '),
@@ -40,5 +56,10 @@ export function check({ L, R, sr }) {
     repeat_push_goes_lower: rptPush < 0.8 * rptMid,
     reverse_zcr_mid_push: `${revMid.toFixed(0)} / ${revPush.toFixed(0)}`,
     reverse_push_goes_lower: revPush < 0.8 * revMid,
+    pump_swing_db_depth_0_1: `${pumpLight} / ${pumpFull}`,
+    pump_level_db_depth_0_vs_1: db(rms(15.6, 16.8), rms(17.6, 18.8)),
+    pump_depth_heard: pumpFull > pumpLight + 6 && db(rms(15.6, 16.8), rms(17.6, 18.8)) > 4,
+    room_late_db_reverb_1_vs_half: db(roomBig, roomMid),
+    reverb_right_bigger_room: db(roomBig, roomMid) > 9,
   };
 }
