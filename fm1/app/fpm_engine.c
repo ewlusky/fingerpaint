@@ -422,6 +422,8 @@ static void group_move(int part, int group, int k, float val)       /* k = 3: th
 static void env_setup(vrender *v, const fp_sound *s, const partprm *p)
 {
   float a = s->atk * p->atk, r = s->rel * p->rel;
+  if (p->atk > 1.0f && a < (p->atk - 1.0f) * 0.01f) a = (p->atk - 1.0f) * 0.01f;   /* (ATTACK past the middle reaches 150 ms on
+                                                        every sound, also one whose own attack is a click) */
   if (a < 0.0005f) a = 0.0005f;
   v->a_inc = 1.0f / (a * SR);
   v->d_coef = f_coef(s->dec * 0.4f, SR);
