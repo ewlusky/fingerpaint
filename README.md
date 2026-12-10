@@ -412,6 +412,9 @@ Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
   turns MPE off: the pitch wheel, the mod wheel and aftertouch then shape the keys' part.
 - **Key, Scale, Grid octave, Pad grid, Grid notes** (TOUCH page): only what the picture shows. The sound is always the
   pad's notes.
+- **An iPhone as the pad**: [iphone-pad/](iphone-pad/README.md) turns an iPhone into an MPE pad laid out like the
+  Lightpad (finger size, or a foam tilt stand and the phone's motion sensors, for pressure and strike), through a small
+  bridge on the PC that plays into the FM-1 on USB and into a virtual MIDI port for the web player.
 - The web player turns notes C2 to D#3 on MIDI channel 10 into its own sixteen pads. The pad's ninth finger plays on
   that channel; FINGERPAINT notices and plays it as the note it is.
 

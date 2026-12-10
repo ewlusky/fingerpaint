@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="iPhone Pad">
+<meta name="theme-color" content="#07070b">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>iPhone Pad</title>
+<!-- iPhone Pad: an MPE pad for the iPhone. Every finger gets its own MIDI channel (2 to 16) with pitch bend (glide),
+     CC74 (slide) and channel pressure, like a Lightpad in MPE mode. Pressure comes from the finger's contact size or,
+     on the foam stand, from how far the phone tilts; strike (velocity) from the bump the motion sensors feel.
+     SPDX-License-Identifier: MIT - Copyright (c) 2026 Evan (ewlusky). -->
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#07070b;color:#e9e9f2;font:15px/1.35 -apple-system,system-ui,"Segoe UI",sans-serif;overflow:hidden;overscroll-behavior:none}
+#cv{position:fixed;left:0;top:0;width:100%;height:100%;touch-action:none;display:block}
+#probe{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#bar{position:fixed;left:0;right:0;top:0;z-index:2;padding:calc(env(safe-area-inset-top) + 6px) calc(env(safe-area-inset-right) + 10px) 6px calc(env(safe-area-inset-left) + 10px);background:linear-gradient(#07070bf2,#07070bd8)}
+.r{display:flex;align-items:center;gap:8px;min-height:42px}
+.sp{flex:1}
+button{font:inherit;color:#e9e9f2;background:#1d1d29;border:0;border-radius:10px;min-height:40px;min-width:44px;padding:0 12px;touch-action:manipulation}
+button:active{background:#2c2c3d}
+button.on{background:#2b5cff}
+button.warn{background:#5a3a12}
+#dot{width:10px;height:10px;border-radius:50%;background:#555;flex:none}
+#conn{font-size:13px;color:#b9b9cc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1}
+#oct{min-width:38px;text-align:center;font-weight:600}
+#info{font-size:13px;color:#9b9bb0;white-space:nowrap}
+#meter{font:12px ui-monospace,Menlo,monospace;color:#9b9bb0;white-space:nowrap}
+.sheet{position:fixed;left:0;top:0;right:0;bottom:0;z-index:6;background:#07070bf5;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 14px) calc(env(safe-area-inset-bottom) + 30px) calc(env(safe-area-inset-left) + 14px)}
+.sheet h2{font-size:17px;margin:20px 0 6px}
+.opt{margin:12px 0}
+.lab{font-size:13px;color:#9b9bb0;margin-bottom:5px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{min-height:36px;padding:0 10px;font-size:14px}
+input[type=range]{width:100%;height:30px}
+.note{font-size:13px;color:#9b9bb0;margin:6px 0}
+#cal{position:fixed;left:10px;right:10px;z-index:5;top:calc(env(safe-area-inset-top) + 64px);background:#14141ef5;border-radius:14px;padding:14px;box-shadow:0 6px 30px #000a}
+#cal .pb{height:8px;background:#2a2a38;border-radius:4px;overflow:hidden;margin:10px 0}
+#cal .pb i{display:block;height:100%;width:0;background:#5be08a}
+#sens{position:fixed;left:0;right:0;z-index:3;padding:6px 10px;font:11px/1.4 ui-monospace,Menlo,monospace;color:#c9c9da;pointer-events:none;background:#07070bd0;white-space:pre}
+#sens canvas{width:100%;height:96px;display:block;margin-top:4px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="probe"></div>
+<div id="bar">
+  <div class="r">
+    <span id="dot"></span><span id="conn">Starting…</span>
+    <button id="octDn" aria-label="Octave down">−</button><span id="oct">C3</span><button id="octUp" aria-label="Octave up">+</button>
+    <button id="menuBtn" aria-label="Settings">☰</button>
+  </div>
+  <div class="r">
+    <span id="info"></span><span class="sp"></span><span id="meter"></span>
+    <button id="motionBtn" class="warn" hidden>Turn on motion</button>
+  </div>
+</div>
+<div id="sens" hidden><div id="sensTxt"></div><canvas id="sensCv"></canvas></div>
+<div id="cal" hidden><div id="calTxt"></div><div class="pb"><i id="calBar"></i></div><div class="r"><span class="sp"></span><button id="calSkip">Skip</button><button id="calStop">Cancel</button></div></div>
+<div id="menu" class="sheet" hidden></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+const NOTE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const SCALES = {
+  pentaMin: ['PENTA MIN', [0, 3, 5, 7, 10]], pentaMaj: ['PENTA MAJ', [0, 2, 4, 7, 9]], minor: ['MINOR', [0, 2, 3, 5, 7, 8, 10]],
+  major: ['MAJOR', [0, 2, 4, 5, 7, 9, 11]], dorian: ['DORIAN', [0, 2, 3, 5, 7, 9, 10]], mixo: ['MIXOLYDIAN', [0, 2, 4, 5, 7, 9, 10]],
+  harmMin: ['HARM MINOR', [0, 2, 3, 5, 7, 8, 11]], blues: ['BLUES', [0, 3, 5, 6, 7, 10]], chromatic: ['ALL NOTES', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]],
+};
+// The Lightpad's grids, so FINGERPAINT and any Lightpad patch read the notes the same way: 5 x 5 from C3 (48) up, five
+// semitones a row; 4 x 4 from C2 (36), four a row (a drum kit's first pad in the bottom left corner).
+const LAYOUTS = {
+  '5x5': { cols: 5, rows: 5, base: 48, row: 5, key: true, name: '5×5' },
+  '5x8': { cols: 5, rows: 8, base: 48, row: 5, key: true, name: '5×8' },
+  '4x4': { cols: 4, rows: 4, base: 36, row: 4, key: false, name: '4×4 drums' },
+};
+const PX_MM = 6.04;                    // CSS pixels a millimetre on an iPhone Pro Max (460 ppi at 3x)
+const DEF = {
+  layout: '5x5', key: 0, scale: 'pentaMin', octave: 0,
+  mpe: true, bendRange: 48, glide: true, glideDead: 0.12, slide: 'abs',
+  pressure: 'auto', strike: 'auto', stand: 'stand', fixedVel: 100,
+  velFloor: 20, velCurve: 0.8, pressCurve: 1.0, strikeWait: 20, pivotMm: 7, sound: 'auto',
+  cal: {
+    rLo: 0, rHi: 0,                    // finger radius (CSS px) of a light touch and a firm press; 0 = learn while playing
+    tiltFull: 0.035 / PX_MM, tiltSign: 1,   // tilt (degrees) a pixel of lever at a full press, and which way it goes
+    strikeLo: 0.0002, strikeHi: 0.003, // stand: strike size (degrees of swing a pixel of lever), soft and hard
+    accLo: 0.3, accHi: 4,              // table: the bump (m/s²), soft and hard
+    wn: 69,                            // the stand's ring (rad/s: about 11 Hz)
+    noiseRate: 0.6,                    // gyro noise at rest (deg/s)
+    when: 0,
+  },
+};
+const SKEY = 'iphonepad.settings.v1';
+let S = loadSettings();
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { s = {}; }
+  const out = Object.assign(JSON.parse(JSON.stringify(DEF)), s);
+  out.cal = Object.assign(JSON.parse(JSON.stringify(DEF.cal)), s.cal || {});
+  if (!LAYOUTS[out.layout]) out.layout = DEF.layout;
+  if (!SCALES[out.scale]) out.scale = DEF.scale;
+  return out;
+}
+function saveSettings() { try { localStorage.setItem(SKEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
+
+// ------------------------------------------------------------------------------------------- the key (token) ---
+function token() {
+  const m = location.hash.match(/k=([0-9a-f]{16,64})/);
+  if (m) { try { localStorage.setItem('iphonepad.token', m[1]); } catch (e) { /* */ } return m[1]; }
+  try { return localStorage.getItem('iphonepad.token') || ''; } catch (e) { return ''; }
+}
+
+// ---------------------------------------------------------------------------------------------- geometry ---
+const cv = $('cv'), g = cv.getContext('2d');
+let G = { x: 0, y: 0, w: 0, h: 0, cell: 60, cols: 5, rows: 5, W: 0, H: 0, dpr: 1, top: 0 };
+function insets() {
+  const s = getComputedStyle($('probe'));
+  return { t: parseFloat(s.paddingTop) || 0, r: parseFloat(s.paddingRight) || 0, b: parseFloat(s.paddingBottom) || 0, l: parseFloat(s.paddingLeft) || 0 };
+}
+function layout() {
+  const L = LAYOUTS[S.layout], dpr = Math.min(3, window.devicePixelRatio || 1), W = innerWidth, H = innerHeight, ins = insets();
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const top = $('bar').getBoundingClientRect().bottom + 8, bottom = H - Math.max(ins.b, 4) - 6;
+  const left = ins.l + 6, right = W - ins.r - 6;
+  const cell = Math.max(24, Math.min((right - left) / L.cols, (bottom - top) / L.rows));
+  G = { cols: L.cols, rows: L.rows, cell, w: cell * L.cols, h: cell * L.rows, W, H, dpr, top };
+  G.x = (left + right - G.w) / 2; G.y = bottom - G.h;
+}
+function noteAt(c, r) { const L = LAYOUTS[S.layout]; return L.base + (L.key ? S.key : 0) + 12 * S.octave + c + L.row * r; }
+function cellAt(x, y) {
+  const c = Math.floor((x - G.x) / G.cell), r = Math.floor((G.y + G.h - y) / G.cell);
+  return c >= 0 && c < G.cols && r >= 0 && r < G.rows ? { c, r } : null;
+}
+function kindOf(note) {                // 0 root, 1 in the scale, 2 not
+  if (S.layout === '4x4') return 1;
+  const d = ((note - S.key) % 12 + 12) % 12;
+  return d === 0 ? 0 : SCALES[S.scale][1].includes(d) ? 1 : 2;
+}
+// How far a touch is from the stand's pivot (the dowel under the top of the phone), in CSS px. Safari's own bar above
+// the page adds about 50 px; a Home Screen pad starts at the top of the screen.
+function lever(y) { return Math.max(60, y + (navigator.standalone ? 0 : 50) - S.pivotMm * PX_MM); }
+
+// --------------------------------------------------------------------------------------------- the network ---
+const net = { ws: null, ok: false, rtt: null, outs: [], virtual: null, dry: false, tries: 0, timer: null, pingId: 0 };
+function connect() {
+  clearTimeout(net.timer);
+  const tok = token();
+  if (!tok || !/^https?:$/.test(location.protocol)) { showConn(); return; }
+  let ws;
+  try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?k=' + tok); }
+  catch (e) { retry(); return; }
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { net.ws = ws; net.ok = true; net.tries = 0; sendSetup(); showConn(); };
+  ws.onmessage = ev => {
+    if (typeof ev.data !== 'string') return;
+    let j; try { j = JSON.parse(ev.data); } catch (e) { return; }
+    if (j.t === 'pong') net.rtt = performance.now() - j.ts;
+    else if (j.t === 'hello' || j.t === 'outs') { net.outs = j.outs || []; net.virtual = j.virtual; net.dry = !!j.dry; showConn(); }
+  };
+  ws.onclose = () => {
+    if (net.ws === ws) { net.ws = null; net.ok = false; for (const v of [...voices.values()]) { v.lost = true; endVoice(v); } showConn(); }
+    retry();
+  };
+  ws.onerror = () => { /* onclose follows */ };
+}
+function retry() { net.tries++; net.timer = setTimeout(connect, Math.min(4000, 400 * net.tries)); showConn(); }
+setInterval(() => {
+  if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify({ t: 'ping', id: ++net.pingId, ts: performance.now(), rtt: net.rtt }));
+}, 1000);
+
+// Every MIDI message goes to the PC (one WebSocket frame for all the messages of one event) and, when it plays, the
+// phone's own sound.
+const OUT = { q: [], sched: false, n: 0, perSec: 0, last: 0 };
+function emit(a, b, c) {
+  const m = c === undefined ? [a, b] : [a, b, c];
+  for (const x of m) OUT.q.push(x & 255);
+  OUT.n++;
+  if (synthOn()) synthMidi(m);
+  if (!OUT.sched) { OUT.sched = true; queueMicrotask(flush); }
+}
+function flush() {
+  OUT.sched = false;
+  if (OUT.q.length && net.ws && net.ws.readyState === 1 && net.ws.bufferedAmount < 65536) net.ws.send(new Uint8Array(OUT.q));
+  OUT.q.length = 0;
+}
+function rpn(ch, msb, lsb, val) {
+  emit(0xB0 | ch, 101, msb); emit(0xB0 | ch, 100, lsb); emit(0xB0 | ch, 6, val); emit(0xB0 | ch, 38, 0);
+  emit(0xB0 | ch, 101, 127); emit(0xB0 | ch, 100, 127);
+}
+function sendSetup() {                 // MPE lower zone: channel 1 manages, 2 to 16 are fingers; how far a bend reaches
+  if (S.mpe) {
+    rpn(0, 0, 6, 15);
+    for (let ch = 1; ch < 16; ch++) rpn(ch, 0, 0, S.bendRange);
+    rpn(0, 0, 0, 2);
+  } else rpn(0, 0, 0, S.bendRange);
+}
+function panic() {
+  for (const v of [...voices.values()]) endVoice(v);
+  if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify({ t: 'panic' }));
+  synth.allOff();
+}
+
+// --------------------------------------------------------------------------------------------- the sensors ---
+// Finger size: Safari gives each touch the contact's radius (UIKit's majorRadius), in a few coarse steps.
+const R = { lo: Infinity, hi: 0, seen: new Map(), last: 0, force: 0, any: false };
+function noteRadius(r) {
+  if (!(r > 0)) return;
+  R.any = true; R.last = r;
+  const k = Math.round(r * 10) / 10; R.seen.set(k, (R.seen.get(k) || 0) + 1);
+  if (r < R.lo) R.lo = r;
+  if (r > R.hi) R.hi = r;
+}
+function sizeMap(r) {
+  if (!(r > 0)) return 0.5;
+  if (!S.cal.rLo && R.hi - R.lo < 3) return 0.55;   // not enough fingers seen yet to know light from firm
+  const lo = S.cal.rLo || (isFinite(R.lo) ? R.lo : r), hi = S.cal.rHi || Math.max(R.hi, lo + 6);
+  return clamp((r - lo) / Math.max(2, hi - lo), 0, 1);
+}
+// Motion: Safari sends the gyro, the accelerometer and the phone's angle 60 times a second (secure page only).
+const M = { on: false, orient: false, ring: [], beta: null, base: null, rate: 0, acc: 0, n: 0, hz: 0, hzT: 0, lastRelease: 0, wanted: false };
+try { M.wanted = localStorage.getItem('iphonepad.motion') === '1'; } catch (e) { /* */ }
+function onOrient(e) { if (e.beta == null) return; M.beta = e.beta; M.orient = true; }
+function onMotion(e) {
+  const now = performance.now(), rr = e.rotationRate, a = e.acceleration;
+  if (!rr && !a) return;
+  M.on = true; M.n++;
+  if (now - M.hzT > 1000) { M.hz = M.n * 1000 / (now - M.hzT || 1000); M.n = 0; M.hzT = now; }
+  // the size of the turn, whatever the axes are called (iOS and the spec name them differently)
+  const rm = rr ? Math.hypot(rr.alpha || 0, rr.beta || 0, rr.gamma || 0) : 0;
+  const s = { t: now, rm, az: a ? a.z || 0 : 0, b: M.beta };
+  M.ring.push(s);
+  while (M.ring.length && now - M.ring[0].t > 800) M.ring.shift();
+  M.rate = rm; M.acc = s.az;
+  if (M.beta != null) {                // the angle at rest: followed while no finger is down (and the foam has settled)
+    if (M.base == null) M.base = M.beta;
+    else if (voices.size === 0 && !CAL.active && now - M.lastRelease > 350) M.base += (M.beta - M.base) * 0.1;
+  }
+  if (REC.on) REC.rows.push({ k: 'm', t: +now.toFixed(1), b: M.beta == null ? null : +M.beta.toFixed(3), rm: +rm.toFixed(2), az: +s.az.toFixed(3) });
+}
+let motionAttached = false;
+function attachMotion() {
+  if (motionAttached) return;
+  motionAttached = true;
+  addEventListener('devicemotion', onMotion);
+  addEventListener('deviceorientation', onOrient);
+}
+// iOS asks once ("allow motion and orientation"), and only from a tap.
+function enableMotion() {
+  if (!window.isSecureContext) { location.href = '/setup#k=' + token(); return; }
+  const DM = window.DeviceMotionEvent, DO = window.DeviceOrientationEvent;
+  if (DM && typeof DM.requestPermission === 'function') {
+    // both asked in the same tap: iOS shows one question for motion and orientation together
+    const asks = [DM.requestPermission(), DO && typeof DO.requestPermission === 'function' ? DO.requestPermission() : Promise.resolve('granted')];
+    Promise.all(asks.map(p => p.catch(() => 'denied'))).then(([a]) => {
+      if (a !== 'granted') { flash('Motion was not allowed. Settings › Apps › Safari › Motion & Orientation Access, then reload.'); return; }
+      motionGranted();
+    });
+  } else motionGranted();
+}
+function motionGranted() {
+  attachMotion();
+  M.wanted = true;
+  try { localStorage.setItem('iphonepad.motion', '1'); } catch (e) { /* */ }
+  showConn();
+}
+if (window.isSecureContext && !(window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function')) attachMotion();
+
+// Strike from the bump. On the foam stand a tap sets the phone swinging (about 11 times a second): the swing's size,
+// from the angle and the turn rate together (sqrt(angle² + (rate/ωn)²) does not care where in the swing the 60 Hz
+// samples fall), divided by how far from the pivot the finger hit. On a table: the accelerometer's bump.
+function strikeOf(v, until) {
+  const from = v.t0 - 45, wn = S.cal.wn || 69;
+  let ref = M.base;
+  for (const s of M.ring) if (s.t <= v.t0 - 30 && s.b != null) ref = s.b;   // the angle just before this finger came
+  let env = 0, rate = 0, ang = 0, acc = 0, n = 0;
+  for (const s of M.ring) {
+    if (s.t < from || (until && s.t > until)) continue;
+    n++;
+    const r = Math.max(0, s.rm - S.cal.noiseRate), a = s.b != null && ref != null ? Math.abs(s.b - ref) : 0;
+    env = Math.max(env, Math.hypot(a, r / wn));   // deg/s over rad/s: degrees of swing
+    rate = Math.max(rate, r); ang = Math.max(ang, a); acc = Math.max(acc, Math.abs(s.az));
+  }
+  const L = lever(v.y0);
+  const stand = S.stand === 'stand';
+  const x = stand ? env / L : acc;
+  const s01 = logMap(x, stand ? S.cal.strikeLo : S.cal.accLo, stand ? S.cal.strikeHi : S.cal.accHi);
+  return { s01, n, env, rate, ang, acc, L, x };
+}
+function logMap(x, lo, hi) { if (!(x > lo)) return 0; if (x >= hi) return 1; return Math.log(x / lo) / Math.log(hi / lo); }
+function strikeSrc() { const s = S.strike; return s !== 'auto' ? s : M.on ? 'motion' : R.any ? 'size' : 'fixed'; }
+function pressSrc() { const p = S.pressure; return p !== 'auto' ? p : M.on && M.orient && S.stand === 'stand' ? 'tilt' : 'size'; }
+function velocityOf(v) {
+  const src = strikeSrc();
+  let s01;
+  if (src === 'motion') { v.strike = strikeOf(v); s01 = v.strike.s01; }
+  else if (src === 'size') s01 = sizeMap(Math.max(v.r0, v.r));
+  else return clamp(S.fixedVel | 0, 1, 127);
+  return clamp(Math.round(S.velFloor + (127 - S.velFloor) * Math.pow(s01, S.velCurve)), 1, 127);
+}
+// Pressure from the tilt: the stand is a spring, so the tilt is the sum of every finger's force times its distance from
+// the pivot. Each finger gets its share by its contact size: F_i = w_i·Δθ / Σ(w_j·L_j), full scale from calibration.
+function tiltShares() {
+  if (!M.orient || M.beta == null || M.base == null) return false;
+  const d = Math.max(0, (M.beta - M.base) * (S.cal.tiltSign || 1) - 0.02);
+  let sum = 0;
+  for (const v of voices.values()) if (v.on) { v.w = 0.5 + v.pSize; sum += v.w * lever(v.y); }
+  if (sum <= 0) return false;
+  for (const v of voices.values()) if (v.on) v.pTilt = clamp(v.w * d / (sum * S.cal.tiltFull), 0, 1);
+  return true;
+}
+function pressureNow(v, src) {
+  const p = src === 'tilt' ? v.pTilt : src === 'size' ? v.pSize : src === 'both' ? Math.max(v.pTilt, v.pSize) : 0;
+  return src === 'off' ? 0 : clamp(Math.round(127 * Math.pow(clamp(p, 0, 1), S.pressCurve)), 0, 127);
+}
+
+// ------------------------------------------------------------------------------------- fingers and channels ---
+const voices = new Map();              // touch id -> finger
+const chans = [];
+for (let c = 1; c < 16; c++) chans.push({ ch: c, busy: null, freed: 0 });
+const ghosts = [];                     // fading trails of fingers that left
+let lastVel = 0;
+function allocCh() {                   // the free channel that has rested longest (its release tail is over)
+  let best = null;
+  for (const c of chans) if (!c.busy && (!best || c.freed < best.freed)) best = c;
+  if (!best) {                         // all 15 busy: the oldest finger gives its channel up
+    let old = null;
+    for (const v of voices.values()) if (v.sounding && (!old || v.t0 < old.t0)) old = v;
+    if (!old) return null;
+    endVoice(old);
+    best = chans.find(c => !c.busy);
+  }
+  return best;
+}
+function bendOf(v) {                   // glide: a pad across is a semitone; a small dead zone keeps a rolling finger in tune
+  if (!S.glide) return 8192;
+  const d = (v.x - v.x0) / G.cell, a = Math.abs(d), dz = S.glideDead;
+  const semis = a <= dz ? 0 : a < 1 ? Math.sign(d) * (a - dz) / (1 - dz) : d;
+  return clamp(Math.round(8192 + semis * 8192 / S.bendRange), 0, 16383);
+}
+function ccOf(v) {                     // slide: the whole pad bottom to top (as a Lightpad), or from where the finger landed
+  if (S.slide === 'rel') return clamp(Math.round(64 + (v.y0 - v.y) / G.cell * 63), 0, 127);
+  return clamp(Math.round((G.y + G.h - v.y) / G.h * 127), 0, 127);
+}
+function newest() { let n = null; for (const v of voices.values()) if (v.sounding && (!n || v.t0 > n.t0)) n = v; return n; }
+
+function touchStart(id, x, y, r, force) {
+  if (CAL.active) { CAL.down(id, x, y, r); return; }
+  const cell = cellAt(x, y);
+  if (!cell) return;
+  const note = noteAt(cell.c, cell.r);
+  if (note < 0 || note > 127) return;
+  noteRadius(r); R.force = force || 0;
+  const v = { id, cell, note, x0: x, y0: y, x, y, r0: r, r, t0: performance.now(), on: true, sounding: false, ch: 0, vel: 0,
+              bend: 8192, cc: -1, pr: 0, pSize: sizeMap(r), pTilt: 0, w: 1, trail: [], dirty: false, tMove: 0, timer: 0, strike: null };
+  voices.set(id, v);
+  if (strikeSrc() === 'motion' && S.strikeWait > 0) v.timer = setTimeout(() => sound(v), S.strikeWait);
+  else sound(v);
+}
+function sound(v) {
+  if (v.sounding || !v.on) return;
+  v.timer = 0;
+  if (S.mpe) { const c = allocCh(); if (!c) return; c.busy = v; v.ch = c.ch; } else v.ch = 0;
+  v.vel = lastVel = velocityOf(v);
+  v.bend = bendOf(v); v.cc = ccOf(v);
+  const src = pressSrc();
+  if (src === 'tilt' || src === 'both') tiltShares();
+  v.pr = pressureNow(v, src);
+  if (S.mpe) {
+    emit(0xE0 | v.ch, v.bend & 127, v.bend >> 7);
+    if (S.slide !== 'off') emit(0xB0 | v.ch, 74, v.cc);
+    emit(0xD0 | v.ch, v.pr);
+  } else {
+    emit(0xE0, v.bend & 127, v.bend >> 7);
+    if (S.slide !== 'off') emit(0xB0, 74, v.cc);
+  }
+  emit(0x90 | v.ch, v.note, v.vel);
+  v.sounding = true;
+  if (REC.on) {
+    const st = v.strike || {};
+    REC.rows.push({ k: 'on', t: +v.t0.toFixed(1), at: +performance.now().toFixed(1), ch: v.ch + 1, note: v.note, vel: v.vel, r0: v.r0,
+                    pr: v.pr, src: strikeSrc(), env: st.env, rate: st.rate, ang: st.ang, acc: st.acc, L: st.L, n: st.n });
+  }
+}
+function touchMove(id, x, y, r) {
+  if (CAL.active) { CAL.move(id, x, y, r); return; }
+  const v = voices.get(id);
+  if (!v || !v.on) return;
+  v.x = x; v.y = y;
+  if (r > 0) { v.r = r; noteRadius(r); }
+  if (v.sounding) { v.dirty = true; moves(v, performance.now()); }
+}
+function moves(v, now) {               // at most one bend and one slide a finger every 6 ms; the next frame sends the rest
+  if (now - v.tMove < 6) return;
+  v.dirty = false; v.tMove = now;
+  if (!S.mpe && newest() !== v) return;
+  const b = bendOf(v), c = ccOf(v);
+  if (b !== v.bend) { emit(0xE0 | v.ch, b & 127, b >> 7); v.bend = b; }
+  if (S.slide !== 'off' && c !== v.cc) { emit(0xB0 | v.ch, 74, c); v.cc = c; }
+}
+function touchEnd(id) {
+  if (CAL.active) { CAL.up(id); return; }
+  const v = voices.get(id);
+  if (!v) return;
+  if (v.timer) { clearTimeout(v.timer); sound(v); }   // a very quick tap still plays
+  endVoice(v);
+}
+function endVoice(v) {
+  if (v.timer) { clearTimeout(v.timer); v.timer = 0; }
+  if (v.sounding && !v.lost) {
+    if (S.mpe) emit(0xD0 | v.ch, 0); else emit(0xA0, v.note, 0);
+    emit(0x80 | v.ch, v.note, 64);
+  }
+  const c = chans.find(c => c.busy === v);
+  if (c) { c.busy = null; c.freed = performance.now(); }
+  v.on = false; v.sounding = false;
+  voices.delete(v.id);
+  if (v.trail.length) ghosts.push({ trail: v.trail, t: performance.now() });
+  M.lastRelease = performance.now();
+  if (REC.on) REC.rows.push({ k: 'off', t: +performance.now().toFixed(1), note: v.note, ch: v.ch + 1 });
+}
+
+// ------------------------------------------------------------------------------------------- touch input ---
+let touched = false;
+function onTouch(e) {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    const r = t.radiusX || t.webkitRadiusX || 0;
+    if (e.type === 'touchstart') touchStart(t.identifier, t.clientX, t.clientY, r, t.force);
+    else if (e.type === 'touchmove') touchMove(t.identifier, t.clientX, t.clientY, r);
+    else touchEnd(t.identifier);
+    if (REC.on) REC.rows.push({ k: 't', e: e.type.slice(5), t: +performance.now().toFixed(1), id: t.identifier, x: Math.round(t.clientX), y: Math.round(t.clientY), r, f: t.force });
+  }
+  if (e.type === 'touchend') firstTouchDone();
+  else synth.unlock();
+}
+for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) cv.addEventListener(ev, onTouch, { passive: false });
+// a mouse (testing on a computer): one finger at middle size
+let mouseDown = false;
+cv.addEventListener('mousedown', e => { mouseDown = true; synth.unlock(); touchStart('m', e.clientX, e.clientY, 0, 0); });
+addEventListener('mousemove', e => { if (mouseDown) touchMove('m', e.clientX, e.clientY, 0); });
+addEventListener('mouseup', () => { if (mouseDown) { mouseDown = false; touchEnd('m'); } });
+document.addEventListener('gesturestart', e => e.preventDefault());
+function firstTouchDone() {
+  synth.unlock();
+  keepAwake();
+  if (!touched) { touched = true; if (M.wanted && !M.on && window.isSecureContext) enableMotion(); }
+}
+
+// ------------------------------------------------------------------------------------------ phone sound ---
+// A small MPE synth so the phone plays on its own (and as a check): saw + square an octave down, a filter the slide
+// opens, a level from strike and pressure. By default it plays only while the PC is not connected.
+function synthOn() { return S.sound === 'on' || (S.sound === 'auto' && !net.ok); }
+const synth = {
+  ctx: null, out: null, v: new Map(), st: new Map(),
+  unlock() {
+    if (!synthOn()) return;
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older Safari */ }
+      this.ctx = new AC({ latencyHint: 'interactive' });
+      const comp = this.ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.ratio.value = 4;
+      this.out = this.ctx.createGain(); this.out.gain.value = 0.6;
+      this.out.connect(comp); comp.connect(this.ctx.destination);
+    }
+    if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  },
+  state(k) { let s = this.st.get(k); if (!s) { s = { bend: 0, press: 0, slide: 0.5 }; this.st.set(k, s); } return s; },
+  on(k, note, vel) {
+    if (!this.ctx) return;
+    this.off(k);
+    const c = this.ctx, t = c.currentTime, s = this.state(k);
+    const o1 = c.createOscillator(), o2 = c.createOscillator(), m2 = c.createGain(), lp = c.createBiquadFilter(), amp = c.createGain();
+    o1.type = 'sawtooth'; o2.type = 'square';
+    const f = 440 * Math.pow(2, (note - 69) / 12);
+    o1.frequency.value = f; o2.frequency.value = f / 2; m2.gain.value = 0.3;
+    lp.type = 'lowpass'; lp.Q.value = 5; amp.gain.value = 0;
+    o1.connect(lp); o2.connect(m2); m2.connect(lp); lp.connect(amp); amp.connect(this.out);
+    const v = { o1, o2, lp, amp, vel };
+    this.v.set(k, v);
+    this.bendTo(v, s.bend, t); this.slideTo(v, s.slide, t); this.level(v, s.press, t, 0.003);
+    o1.start(t); o2.start(t);
+  },
+  off(k) {
+    const v = this.v.get(k);
+    if (!v) return;
+    const t = this.ctx.currentTime;
+    v.amp.gain.cancelScheduledValues(t); v.amp.gain.setTargetAtTime(0, t, 0.07);
+    v.o1.stop(t + 0.6); v.o2.stop(t + 0.6);
+    this.v.delete(k);
+  },
+  allOff() { for (const k of [...this.v.keys()]) this.off(k); },
+  bendTo(v, semis, t) { v.o1.detune.setTargetAtTime(semis * 100, t, 0.008); v.o2.detune.setTargetAtTime(semis * 100, t, 0.008); },
+  slideTo(v, s, t) { v.lp.frequency.setTargetAtTime(180 * Math.pow(2, s * 6.2), t, 0.012); },
+  level(v, p, t, tc) { v.amp.gain.setTargetAtTime(0.06 + 0.22 * v.vel + 0.3 * p, t, tc || 0.02); },
+};
+function synthMidi(m) {
+  if (!synth.ctx) return;
+  const st = m[0] & 0xF0, ch = m[0] & 15, t = synth.ctx.currentTime;
+  const key = S.mpe ? ch : m[1];
+  if (st === 0x90 && m[2] > 0) synth.on(key, m[1], m[2] / 127);
+  else if (st === 0x80 || st === 0x90) synth.off(key);
+  else if (st === 0xE0) {
+    const semis = ((m[1] | (m[2] << 7)) - 8192) / 8192 * S.bendRange;
+    for (const [k, v] of synth.v) if (!S.mpe || k === ch) synth.bendTo(v, semis, t);
+    if (S.mpe) synth.state(ch).bend = semis;
+  } else if (st === 0xD0 || st === 0xA0) {
+    const k = st === 0xD0 ? ch : m[1], p = (st === 0xD0 ? m[1] : m[2]) / 127, v = synth.v.get(k);
+    synth.state(k).press = p;
+    if (v) synth.level(v, p, t);
+  } else if (st === 0xB0 && m[1] === 74) {
+    for (const [k, v] of synth.v) if (!S.mpe || k === ch) synth.slideTo(v, m[2] / 127, t);
+    if (S.mpe) synth.state(ch).slide = m[2] / 127;
+  }
+}
+
+// ------------------------------------------------------------------------------------------- the picture ---
+const COL = { root: [255, 79, 163], scale: [79, 140, 255], off: [30, 30, 42], drum: [255, 170, 60] };
+let lastFrame = performance.now(), meterT = 0;
+function frame(now) {
+  const dt = Math.min(100, now - lastFrame); lastFrame = now;
+  const k = 1 - Math.exp(-dt / 45);
+  for (const v of voices.values()) if (v.on) v.pSize += (sizeMap(v.r) - v.pSize) * k;
+  const src = pressSrc();
+  if (src === 'tilt' || src === 'both') tiltShares();
+  for (const v of voices.values()) {
+    if (!v.sounding) continue;
+    const p = pressureNow(v, src);
+    if (p !== v.pr) {
+      if (S.mpe) emit(0xD0 | v.ch, p); else emit(0xA0, v.note, p);
+      v.pr = p;
+    }
+    if (v.dirty) moves(v, now);
+    v.trail.push([v.x, v.y, v.pr / 127]);
+    if (v.trail.length > 16) v.trail.shift();
+  }
+  draw(now);
+  if (now - meterT > 120) { meterT = now; meter(src); }
+  if (CAL.active) CAL.tick(now);
+  if (!$('sens').hidden) sensors(now);
+  requestAnimationFrame(frame);
+}
+function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+function draw(now) {
+  const d = G.dpr;
+  g.setTransform(d, 0, 0, d, 0, 0);
+  g.clearRect(0, 0, G.W, G.H);
+  const glow = new Map();              // cell -> the strongest finger in it
+  for (const v of voices.values()) {
+    const key = v.cell.c + ',' + v.cell.r, p = v.sounding ? 0.35 + 0.65 * v.pr / 127 : 0.3;
+    glow.set(key, Math.max(glow.get(key) || 0, p));
+  }
+  const gap = Math.max(3, G.cell * 0.06), rad = G.cell * 0.14;
+  g.font = `600 ${Math.round(G.cell * 0.17)}px -apple-system,system-ui,sans-serif`;
+  g.textAlign = 'left'; g.textBaseline = 'top';
+  for (let r = 0; r < G.rows; r++) for (let c = 0; c < G.cols; c++) {
+    const note = noteAt(c, r), kind = kindOf(note), x = G.x + c * G.cell + gap / 2, y = G.y + (G.rows - 1 - r) * G.cell + gap / 2, s = G.cell - gap;
+    const col = S.layout === '4x4' ? COL.drum : kind === 0 ? COL.root : kind === 1 ? COL.scale : COL.off;
+    const lit = glow.get(c + ',' + r) || 0, base = kind === 2 ? 1 : 0.42;
+    g.fillStyle = rgba(col.map(x => Math.round(x * (base + (1 - base) * lit) + 255 * lit * 0.35)).map(x => Math.min(255, x)), 1);
+    roundRect(x, y, s, s, rad); g.fill();
+    if (kind !== 2 || lit) {
+      g.fillStyle = lit ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.55)';
+      if (S.layout !== '4x4' && kind === 0) g.fillText(NOTE[((note % 12) + 12) % 12] + (Math.floor(note / 12) - 1), x + 6, y + 5);
+    }
+  }
+  for (let i = ghosts.length - 1; i >= 0; i--) {   // trails, NOISE-style
+    const gh = ghosts[i], age = (now - gh.t) / 450;
+    if (age >= 1) { ghosts.splice(i, 1); continue; }
+    trail(gh.trail, 1 - age);
+  }
+  for (const v of voices.values()) {
+    trail(v.trail, 1);
+    const p = v.pr / 127, rr = G.cell * (0.22 + 0.32 * p);
+    g.beginPath(); g.arc(v.x, v.y, rr, 0, Math.PI * 2);
+    g.fillStyle = `rgba(255,255,255,${0.25 + 0.6 * p})`; g.fill();
+  }
+  if (G.y - G.top > 34) strip();
+}
+function trail(t, a) {
+  for (let i = 0; i < t.length; i++) {
+    const [x, y, p] = t[i], f = (i + 1) / t.length;
+    g.beginPath(); g.arc(x, y, G.cell * (0.08 + 0.22 * p) * f, 0, Math.PI * 2);
+    g.fillStyle = `rgba(150,220,255,${0.22 * f * a})`; g.fill();
+  }
+}
+function strip() {                     // each finger channel's pressure, the way the FM-1 gets it
+  const y0 = G.top + 4, h = Math.min(28, G.y - G.top - 14), w = G.w / 15;
+  for (const c of chans) {
+    const v = c.busy, x = G.x + (c.ch - 1) * w;
+    g.fillStyle = '#16161f'; g.fillRect(x + 1, y0, w - 2, h);
+    if (v) { const p = v.pr / 127; g.fillStyle = 'rgba(91,224,138,0.9)'; g.fillRect(x + 1, y0 + h * (1 - p), w - 2, h * p); }
+  }
+}
+function roundRect(x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+
+// ------------------------------------------------------------------------------------------------ the bar ---
+function showConn() {
+  const dot = $('dot'), c = $('conn');
+  if (!token() || !/^https?:$/.test(location.protocol)) { dot.style.background = '#888'; c.textContent = 'No PC: phone sound only'; }
+  else if (net.ok) {
+    const outs = [...net.outs, ...(net.virtual ? [net.virtual] : [])];
+    dot.style.background = outs.length || net.dry ? '#5be08a' : '#f0b54a';
+    c.textContent = (net.rtt != null ? Math.round(net.rtt) + ' ms › ' : 'PC › ') + (outs.length ? outs.join(' + ') : net.dry ? 'dry run' : 'no MIDI port on the PC yet');
+  } else { dot.style.background = '#ff6b6b'; c.textContent = 'Looking for the PC…' + (synthOn() ? ' (phone sound)' : ''); }
+  $('oct').textContent = S.layout === '4x4' ? (S.octave >= 0 ? '+' : '') + S.octave : NOTE[S.key] + (3 + S.octave);
+  $('info').textContent = LAYOUTS[S.layout].name + (S.layout === '4x4' ? '' : ' · ' + NOTE[S.key] + ' ' + SCALES[S.scale][0]) + (S.mpe ? ' · MPE' : ' · 1 ch');
+  const mb = $('motionBtn');
+  const needs = (S.strike === 'auto' || S.strike === 'motion' || S.pressure === 'auto' || S.pressure === 'tilt' || S.pressure === 'both') && !M.on;
+  mb.hidden = !needs;
+  mb.textContent = window.isSecureContext ? 'Turn on motion' : 'Motion: secure page';
+}
+setInterval(showConn, 1000);
+function meter(src) {
+  const parts = [];
+  if (M.orient && M.base != null) parts.push('tilt ' + ((M.beta - M.base) * (S.cal.tiltSign || 1)).toFixed(2) + '°');
+  if (lastVel) parts.push('vel ' + lastVel);
+  parts.push(src === 'tilt' ? 'P:tilt' : src === 'size' ? 'P:size' : src === 'both' ? 'P:both' : 'P:off');
+  $('meter').textContent = parts.join('  ');
+}
+let flashT = 0;
+function flash(msg) { $('info').textContent = msg; clearTimeout(flashT); flashT = setTimeout(showConn, 5000); }
+$('octDn').onclick = () => { S.octave = Math.max(-3, S.octave - 1); saveSettings(); showConn(); };
+$('octUp').onclick = () => { S.octave = Math.min(3, S.octave + 1); saveSettings(); showConn(); };
+$('motionBtn').onclick = enableMotion;
+$('menuBtn').onclick = openMenu;
+let wakeLock = null;
+function keepAwake() {
+  if (!('wakeLock' in navigator) || wakeLock || document.visibilityState !== 'visible') return;
+  navigator.wakeLock.request('screen').then(l => { wakeLock = l; l.addEventListener('release', () => { wakeLock = null; }); }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') keepAwake();
+  else for (const v of [...voices.values()]) endVoice(v);
+});
+
+// ----------------------------------------------------------------------------------------------- settings ---
+const MENU = [
+  ['Play', null],
+  ['Layout', 'layout', Object.entries(LAYOUTS).map(([k, l]) => [k, l.name])],
+  ['Key', 'key', NOTE.map((n, i) => [i, n])],
+  ['Scale (the lit pads)', 'scale', Object.entries(SCALES).map(([k, s]) => [k, s[0]])],
+  ['Phone sits on', 'stand', [['stand', 'Tilt stand'], ['table', 'Table or lap']]],
+  ['Pressure from', 'pressure', [['auto', 'Auto'], ['tilt', 'Tilt (stand)'], ['size', 'Finger size'], ['both', 'Both'], ['off', 'Off']]],
+  ['Strike (velocity) from', 'strike', [['auto', 'Auto'], ['motion', 'Motion'], ['size', 'Finger size'], ['fixed', 'Fixed']]],
+  ['Glide (pitch bend)', 'glide', [[true, 'On'], [false, 'Off']]],
+  ['Slide (CC74)', 'slide', [['abs', 'Whole pad'], ['rel', 'From the touch'], ['off', 'Off']]],
+  ['MIDI', null],
+  ['Channels', 'mpe', [[true, 'MPE: 2 to 16'], [false, 'One channel']]],
+  ['Bend range (semitones)', 'bendRange', [[48, '48'], [24, '24'], [12, '12'], [2, '2']]],
+  ['Phone sound', 'sound', [['auto', 'Only without the PC'], ['on', 'Always'], ['off', 'Never']]],
+  ['Feel', null],
+  ['Softest velocity', 'velFloor', [1, 60, 1]],
+  ['Velocity curve (lower = louder sooner)', 'velCurve', [0.3, 2, 0.05]],
+  ['Pressure curve (lower = more sensitive)', 'pressCurve', [0.3, 2, 0.05]],
+  ['Strike wait (ms): time to feel the bump before the note', 'strikeWait', [0, 45, 1]],
+  ['Fixed velocity', 'fixedVel', [1, 127, 1]],
+  ['Glide dead zone (part of a pad)', 'glideDead', [0, 0.4, 0.01]],
+  ['Stand pivot below the top of the screen (mm)', 'pivotMm', [-20, 40, 1]],
+];
+function openMenu() {
+  const m = $('menu');
+  let h = '<div class="r"><b style="font-size:18px">iPhone Pad</b><span class="sp"></span><button id="mClose" class="on">Done</button></div>';
+  MENU.forEach(([lab, key, opts], i) => {
+    if (!key) { h += `<h2>${lab}</h2>`; return; }
+    if (typeof opts[0] === 'number' && opts.length === 3 && !Array.isArray(opts[0])) {
+      h += `<div class="opt"><div class="lab">${lab}: <b id="v${i}">${S[key]}</b></div><input type="range" data-i="${i}" min="${opts[0]}" max="${opts[1]}" step="${opts[2]}" value="${S[key]}"></div>`;
+    } else {
+      h += `<div class="opt"><div class="lab">${lab}</div><div class="seg">` +
+        opts.map(([v, t], j) => `<button data-i="${i}" data-j="${j}" class="${S[key] === v ? 'on' : ''}">${t}</button>`).join('') + '</div></div>';
+    }
+  });
+  h += '<h2>Tools</h2><div class="seg">' +
+    '<button id="mCal">Calibrate the stand</button><button id="mSens">Sensors</button>' +
+    `<button id="mRec" class="${REC.on ? 'on' : ''}">${REC.on ? 'Recording to the PC' : 'Record sensors to the PC'}</button>` +
+    '<button id="mPanic">All notes off</button><button id="mReset">Reset settings</button></div>' +
+    `<p class="note">${calNote()}</p>` +
+    '<p class="note">Notes go out as MPE: channel 1 manages, each finger gets its own channel from 2 to 16 with pitch bend (glide), CC74 (slide) and channel pressure. ' +
+    'The 5×5 grid is laid out like a Lightpad (C3 up, five semitones a row), so FINGERPAINT reads it as its pad.</p>' +
+    '<p class="note">For a full-screen pad: Share, Add to Home Screen. To stop edge swipes while playing: Settings › Accessibility › Guided Access, then triple-click the side button.</p>';
+  m.innerHTML = h;
+  m.hidden = false;
+  m.onclick = e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.i !== undefined) {
+      const [, key, opts] = MENU[+b.dataset.i];
+      S[key] = opts[+b.dataset.j][0];
+      if (key === 'layout') { for (const v of [...voices.values()]) endVoice(v); layout(); }
+      if (key === 'mpe' || key === 'bendRange') { panic(); sendSetup(); }
+      saveSettings(); showConn(); openMenu();
+    }
+  };
+  m.oninput = e => {
+    const el = e.target;
+    if (el.dataset.i === undefined) return;
+    const key = MENU[+el.dataset.i][1];
+    S[key] = +el.value; $('v' + el.dataset.i).textContent = el.value; saveSettings();
+  };
+  $('mClose').onclick = () => { m.hidden = true; };
+  $('mCal').onclick = () => { m.hidden = true; CAL.start(); };
+  $('mSens').onclick = () => { m.hidden = true; $('sens').hidden = !$('sens').hidden; };
+  $('mRec').onclick = () => { REC.toggle(); openMenu(); };
+  $('mPanic').onclick = () => { panic(); m.hidden = true; };
+  $('mReset').onclick = () => { const cal = S.cal; S = loadSettingsDefault(); S.cal = cal; saveSettings(); layout(); showConn(); openMenu(); };
+}
+function loadSettingsDefault() { const d = JSON.parse(JSON.stringify(DEF)); return d; }
+function calNote() {
+  const c = S.cal;
+  if (!c.when) return 'The stand is not calibrated yet: the defaults are guesses. Calibrate it once on the stand (one minute).';
+  return `Calibrated ${new Date(c.when).toLocaleString()}: light touch ${c.rLo.toFixed(1)} px, firm ${c.rHi.toFixed(1)} px; full press ${(c.tiltFull * PX_MM * 100).toFixed(1)}° per 100 mm; ` +
+    `strike ${(c.strikeLo * 1000).toFixed(2)}–${(c.strikeHi * 1000).toFixed(2)} m°/px; ring ${(c.wn / 2 / Math.PI).toFixed(1)} Hz.`;
+}
+
+// ------------------------------------------------------------------------------------------ calibration ---
+// One minute on the stand: rest, four light taps, four hard taps, one firm press. Everything is measured on the pad
+// near the bottom middle (the longest lever).
+const CAL = {
+  active: false, step: 0, t: 0, taps: [], hold: null, rest: [], res: {}, target: null, touches: new Map(),
+  steps: [
+    { id: 'rest', text: 'Hands off the phone for two seconds: it measures the stand at rest.', ms: 2000 },
+    { id: 'light', text: 'Tap the white pad LIGHTLY, four times (your softest notes).', taps: 4 },
+    { id: 'hard', text: 'Now tap it HARD, four times (your loudest notes).', taps: 4 },
+    { id: 'press', text: 'Press it FIRMLY and hold until the bar is full (your strongest pressure).', hold: 2500 },
+  ],
+  start() {
+    for (const v of [...voices.values()]) endVoice(v);
+    this.active = true; this.step = 0; this.res = { light: [], hard: [] }; this.target = { c: Math.floor(G.cols / 2), r: 0 };
+    $('cal').hidden = false;
+    this.begin();
+  },
+  begin() {
+    const st = this.steps[this.step];
+    this.t = performance.now(); this.taps = []; this.hold = null; this.rest = [];
+    $('calTxt').innerHTML = `<b>Calibrate ${this.step + 1} of 4</b><br>${st.text}` + (!M.on && st.id !== 'light' ? '<br><span class="note">Motion is off: only finger size can be measured.</span>' : '');
+    $('calBar').style.width = '0';
+  },
+  next() { this.step++; if (this.step >= this.steps.length) this.finish(); else this.begin(); },
+  tick(now) {
+    const st = this.steps[this.step];
+    if (st.id === 'rest') {
+      $('calBar').style.width = Math.min(100, (now - this.t) / st.ms * 100) + '%';
+      if (now - this.t >= st.ms) {
+        const rs = M.ring.filter(s => s.t >= this.t);
+        if (rs.length > 10) {
+          const rates = rs.map(s => s.rm).sort((a, b) => a - b);
+          this.res.noise = Math.max(0.25, rates[Math.floor(rates.length * 0.95)] * 1.3);
+          const bs = rs.filter(s => s.b != null).map(s => s.b);
+          if (bs.length) M.base = bs.reduce((a, b) => a + b, 0) / bs.length;
+        }
+        this.next();
+      }
+    } else if (st.id === 'press' && this.hold) {
+      const h = this.hold, d = M.beta != null && M.base != null ? M.beta - M.base : 0;
+      if (Math.abs(d) > Math.abs(h.maxD)) h.maxD = d;
+      const f = (now - h.t0) / st.hold;
+      $('calBar').style.width = Math.min(100, f * 100) + '%';
+      if (f >= 1) { this.res.press = { maxD: h.maxD, rMax: h.rMax, L: lever(h.y) }; this.hold = null; this.next(); }
+    }
+    // the target pad glows white
+    const x = G.x + this.target.c * G.cell, y = G.y + (G.rows - 1 - this.target.r) * G.cell;
+    g.strokeStyle = '#fff'; g.lineWidth = 4; roundRect(x + 4, y + 4, G.cell - 8, G.cell - 8, G.cell * 0.14); g.stroke();
+  },
+  down(id, x, y, r) {
+    const st = this.steps[this.step], t0 = performance.now();
+    noteRadius(r);
+    this.touches.set(id, { t0, x, y, r0: r, rMax: r });
+    if (st.id === 'press') this.hold = { t0, y, maxD: 0, rMax: r, id };
+    if (st.id === 'light' || st.id === 'hard') {
+      setTimeout(() => {               // the swing has rung by then: keep the samples around the tap
+        const tc = this.touches.get(id) || { r0: r, rMax: r };
+        const samples = M.ring.filter(s => s.t >= t0 - 45 && s.t <= t0 + 130).map(s => ({ ...s }));
+        let ref = M.base;
+        for (const s of M.ring) if (s.t <= t0 - 30 && s.b != null) ref = s.b;
+        this.res[st.id].push({ t0, y, r0: r, rMax: tc.rMax, samples, ref, L: lever(y) });
+        this.taps.push(1);
+        $('calBar').style.width = (this.taps.length / st.taps * 100) + '%';
+        if (this.taps.length >= st.taps && this.steps[this.step] === st) setTimeout(() => this.next(), 300);
+      }, 140);
+    }
+  },
+  move(id, x, y, r) { const t = this.touches.get(id); if (t && r > 0) { t.rMax = Math.max(t.rMax, r); noteRadius(r); if (this.hold && this.hold.id === id) this.hold.rMax = Math.max(this.hold.rMax, r); } },
+  up(id) {
+    this.touches.delete(id);
+    if (this.hold && this.hold.id === id && this.steps[this.step].id === 'press') { this.hold = null; $('calBar').style.width = '0'; $('calTxt').innerHTML += '<br><b>Keep holding until the bar is full.</b>'; }
+  },
+  finish() {
+    const c = S.cal, res = this.res, peak = (tap, wn) => {
+      let env = 0, rate = 0, ang = 0, acc = 0;
+      for (const s of tap.samples) {
+        const r = Math.max(0, s.rm - (res.noise || c.noiseRate)), a = s.b != null && tap.ref != null ? Math.abs(s.b - tap.ref) : 0;
+        env = Math.max(env, Math.hypot(a, r / wn)); rate = Math.max(rate, r); ang = Math.max(ang, a); acc = Math.max(acc, Math.abs(s.az));
+      }
+      return { env, rate, ang, acc };
+    };
+    if (res.noise) c.noiseRate = res.noise;
+    const lightR = res.light.map(t => t.r0).filter(r => r > 0);
+    if (lightR.length) c.rLo = median(lightR);
+    const pressR = res.press ? res.press.rMax : 0;
+    if (c.rLo && pressR) c.rHi = Math.max(pressR, c.rLo + 3);
+    if (M.on && res.hard.length) {
+      const wnList = res.hard.map(t => peak(t, 1)).filter(p => p.ang > 0.05).map(p => p.rate / p.ang);
+      if (wnList.length) c.wn = clamp(median(wnList), 25, 160);       // (deg/s over deg: rad/s)
+      const hard = res.hard.map(t => peak(t, c.wn).env / t.L), light = res.light.map(t => peak(t, c.wn).env / t.L);
+      if (median(hard) > 0) {
+        c.strikeHi = median(hard) * 1.05;
+        c.strikeLo = Math.max(median(light) * 0.7, c.strikeHi / 40);
+      }
+      const ah = res.hard.map(t => peak(t, c.wn).acc), al = res.light.map(t => peak(t, c.wn).acc);
+      if (median(ah) > 0) { c.accHi = median(ah) * 1.05; c.accLo = Math.max(median(al) * 0.7, c.accHi / 40); }
+    }
+    if (M.on && res.press && Math.abs(res.press.maxD) > 0.08) {
+      c.tiltSign = res.press.maxD > 0 ? 1 : -1;
+      c.tiltFull = Math.abs(res.press.maxD) * 0.9 / res.press.L;
+    }
+    c.when = Date.now();
+    saveSettings();
+    $('calTxt').innerHTML = '<b>Done.</b><br>' + calNote();
+    $('calBar').style.width = '100%';
+    if (REC.on) REC.rows.push({ k: 'cal', t: +performance.now().toFixed(1), cal: { ...c }, light: res.light.map(t => ({ r0: t.r0, L: t.L, ...peak(t, c.wn) })), hard: res.hard.map(t => ({ r0: t.r0, L: t.L, ...peak(t, c.wn) })), press: res.press });
+    this.active = false;
+    setTimeout(() => { if (!this.active) $('cal').hidden = true; }, 6000);
+  },
+};
+$('calSkip').onclick = () => { if (CAL.active) CAL.next(); };
+$('calStop').onclick = () => { CAL.active = false; $('cal').hidden = true; };
+
+// -------------------------------------------------------------------------------------- sensors, recording ---
+const sensCv = $('sensCv'), sg = sensCv.getContext('2d');
+let sensT = 0;
+function sensors(now) {
+  const box = $('sens');
+  box.style.top = (G.top - 4) + 'px';
+  if (now - sensT < 100) return;
+  sensT = now;
+  const seen = [...R.seen.entries()].sort((a, b) => a[0] - b[0]).map(([r, n]) => `${r}×${n}`).slice(0, 14).join(' ');
+  const st = [...voices.values()].map(v => v.strike).filter(Boolean)[0];
+  $('sensTxt').textContent =
+    `touch radius ${R.last.toFixed(1)} px  force ${(+R.force || 0).toFixed(2)}  fingers ${voices.size}\n` +
+    `radii seen: ${seen || 'none yet'}\n` +
+    `motion ${M.on ? M.hz.toFixed(0) + ' Hz' : 'off'}  beta ${M.beta == null ? '-' : M.beta.toFixed(2)}°  rest ${M.base == null ? '-' : M.base.toFixed(2)}°  turn ${M.rate.toFixed(1)}°/s  bump ${M.acc.toFixed(2)} m/s²\n` +
+    `last vel ${lastVel}  ${st ? `strike env ${st.env.toFixed(3)}° L ${(st.L / PX_MM).toFixed(0)} mm (${st.n} samples)` : ''}\n` +
+    `MIDI ${OUT.n} msgs  ${net.ok ? 'PC ' + (net.rtt == null ? '…' : Math.round(net.rtt) + ' ms') : 'no PC'}`;
+  const w = sensCv.width = Math.round(sensCv.clientWidth * G.dpr), h = sensCv.height = Math.round(sensCv.clientHeight * G.dpr);
+  sg.clearRect(0, 0, w, h);
+  const span = 800, x = t => w - (now - t) / span * w;
+  const line = (f, col, scale) => {
+    sg.beginPath(); sg.strokeStyle = col; sg.lineWidth = 1.5 * G.dpr;
+    M.ring.forEach((s, i) => { const y = h / 2 - f(s) * scale * h / 2; i ? sg.lineTo(x(s.t), y) : sg.moveTo(x(s.t), y); });
+    sg.stroke();
+  };
+  line(s => s.rm, '#5be08a', 1 / 60);
+  line(s => s.b != null && M.base != null ? s.b - M.base : 0, '#4f8cff', 1 / 3);
+  line(s => s.az, '#ff4fa3', 1 / 4);
+  sg.fillStyle = '#9b9bb0'; sg.font = `${10 * G.dpr}px ui-monospace,monospace`;
+  sg.fillText('green: turn (60°/s full)  blue: tilt (3°)  pink: bump (4 m/s²)  last 0.8 s', 4, h - 4);
+}
+const REC = {
+  on: false, rows: [], timer: 0,
+  toggle() {
+    this.on = !this.on;
+    if (this.on) {
+      this.rows.push({ k: 'start', t: +performance.now().toFixed(1), ua: navigator.userAgent, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, settings: S, standalone: !!navigator.standalone });
+      this.timer = setInterval(() => this.send(), 500);
+    } else { this.send(); clearInterval(this.timer); }
+  },
+  send() {
+    if (!this.rows.length || !net.ws || net.ws.readyState !== 1) { if (this.rows.length > 20000) this.rows.length = 0; return; }
+    net.ws.send(JSON.stringify({ t: 'log', kind: 'pad', rows: this.rows.splice(0, 4000) }));
+  },
+};
+
+// ----------------------------------------------------------------------------------------------- start ---
+addEventListener('resize', () => setTimeout(layout, 50));
+addEventListener('orientationchange', () => setTimeout(layout, 300));
+layout();
+showConn();
+connect();
+requestAnimationFrame(frame);
+window.iphonePad = { get S() { return S; }, voices, M, R, net, CAL, OUT, layout, strikeOf, sizeMap, get G() { return G; } };   // for tests and curious minds
+</script>
+</body>
+</html>

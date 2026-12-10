@@ -1,0 +1,11 @@
+{
+  "name": "iPhone Pad",
+  "short_name": "iPhone Pad",
+  "description": "An MPE pad for the iPhone: every finger its own channel, glide, slide and pressure.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#07070b",
+  "theme_color": "#07070b",
+  "icons": [{ "src": "icon.png", "sizes": "192x192", "type": "image/png" }]
+}
