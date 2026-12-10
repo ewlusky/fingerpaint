@@ -71,6 +71,9 @@ typedef struct {
   int32_t tempo;                      /* beats a minute until a first loop sets the tempo: 75..148 */
   int32_t feel;                       /* FEEL, how a strike becomes a level: 0 SOFT (a light touch, strike 20 of 127, 7 dB
                                          under the hardest), 1 MEDIUM (11 dB), 2 FIRM (17 dB) */
+  int32_t slide_knob;                 /* 1 (the FM-1 with no pad linked): the keys do not slide, so a part's SLIDE knob is
+                                         the slide itself, from the middle (left darker, right brighter); 0: how much a
+                                         finger's slide does. In the middle the two are the same */
   /* a host that leads (the VIBE in a DAW; the FM-1 leaves these 0): its tempo is the tempo before a loop, a first loop
      begins on the bar REC was pressed in and is whole bars long, and PLAY from the host lands where the song is */
   int32_t host_on;                    /* 1 = a host plays and gives a tempo */

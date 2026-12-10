@@ -599,19 +599,19 @@ static void voice_render(vrender *v, int idx, float *out)
   v->fresh = 0;
   float press = v->press * p->press; if (press > 1.3f) press = 1.3f;
   if (v->pbase < 0.0f || press < v->pbase) v->pbase = press;
-  float slide = v->slide * p->slide;
+  float slide = fp_prm.slide_knob ? v->slide + (p->slide - 1.0f) : v->slide * p->slide;   /* (no pad: the knob is the slide) */
   float dts = (float)n * ISR;
   v->t += dts;
 
   if (v->kind == K_DRUM) {
     const drumdef *d = &DRUMS[v->drum]; const kitdef *kt = &KITS[(int)s->shape];
-    float decm = kt->decay * f_exp2(v->slide * p->slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
+    float decm = kt->decay * f_exp2(slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
     float pr = f_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) * (1.0f / 12.0f)) * kt->pitch;
     float tco = f_coef(d->tdec * decm * 0.45f, SR), nco = f_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
     float sw = d->sweep * kt->sweep * (1.0f - 2.0f * p->dat), swc = f_coef(d->tsw * 0.6f, SR);   /* ATTACK: the body's pitch drop
                                                         twice as deep at the left, none at the right */
-    float f0 = d->f0 * pr * f_exp2(v->slide * p->slide * 0.25f) * ISR;   /* (and the drum's body a little higher or lower) */
-    svfc c; svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel) * f_exp2(v->slide * p->slide), 0.9f);   /* SLIDE: the noise brighter or darker */
+    float f0 = d->f0 * pr * f_exp2(slide * 0.25f) * ISR;   /* (and the drum's body a little higher or lower) */
+    svfc c; svf_set(&c, d->nfreq * pr * (0.7f + 0.6f * v->vel) * f_exp2(slide), 0.9f);   /* SLIDE: the noise brighter or darker */
     float mf[4] = { 0, 0, 0, 0 };
     if (d->metal == 1) { mf[0] = 3160 * pr * ISR; mf[1] = 4273 * pr * ISR; mf[2] = 5391 * pr * ISR; mf[3] = 7101 * pr * ISR; }
     if (d->metal == 2) { mf[0] = 540 * pr * ISR; mf[1] = 800 * pr * ISR; }
@@ -2395,7 +2395,7 @@ void fp_block_end(float *out_l, float *out_r)
     fp_st.v_part[i] = v->on ? v->part : -1; fp_st.v_gen[i] = vgen[i]; fp_st.v_loop[i] = v->loop; fp_st.v_note[i] = v->note;
     int kitv = v->kind == K_DRUM || (v->kind == K_SMP && v->s && v->s->cat == CAT_DRUMS);
     fp_st.v_pitch[i] = (kitv ? (float)v->note : v->note_cur) + v->bend * PR[v->part].glide;
-    fp_st.v_press[i] = v->autop ? v->press : v->press_t; fp_st.v_slide[i] = v->slide; fp_st.v_amp[i] = v->env * (v->kind == K_DRUM ? 1.0f : v->g * 3.0f);
+    fp_st.v_press[i] = v->autop ? v->press : v->press_t; fp_st.v_slide[i] = fp_prm.slide_knob ? v->slide + (PR[v->part & 3].slide - 1.0f) : v->slide; fp_st.v_amp[i] = v->env * (v->kind == K_DRUM ? 1.0f : v->g * 3.0f);
   }
   fp_st.voices = nv;
   for (int i = 0; i < FP_PARTS; i++) {

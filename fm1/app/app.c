@@ -35,6 +35,10 @@ typedef struct {
 } fa_set_t;
 static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
+static uint8_t fa_here;                  /* a pad: linked (Bluetooth, USB) or heard on MIDI IN since the last link went */
+static uint8_t fa_mode;                  /* the way to play now: the saved one, or DUO while no pad is here and the saved
+                                            one needs the pad (PAINT, SHAPE, SHAPE FX) */
+static int fa_mode_for(int m) { return fa_here || m == FPM_DUO || m == FPM_FIELD ? m : FPM_DUO; }
 static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once the keys' readings are set up; not while the
                                             loops are written to the flash) */
 
@@ -321,7 +325,9 @@ static void fa_load(void)                /* the saved settings, or the defaults 
 static void fa_apply(void)
 {
     uint32_t i;
-    fpp_set.mode = fa_set.mode;
+    fa_mode = (uint8_t)fa_mode_for(fa_set.mode);
+    fpp_set.mode = fa_mode;
+    fp_prm.slide_knob = !fa_here;                    /* (no pad: the keys do not slide, SLIDE is the slide) */
     fpp_set.keys_part = fa_set.keys_part;
     fpp_set.key_press = fa_set.key_press;
     fpp_set.octave = fa_set.octave;
@@ -588,7 +594,7 @@ static void fa_speak(uint32_t now)
         fa_ts(&t, APP_NAME ". ");
         fa_ts(&t, fa_ui.page == FA_PG_LINK ? "PAD LINK. " : fa_ui.page == FA_PG_SETUP ? "SETUP. " : fa_ui.page == FA_PG_CHECK ? "PAD CHECK. " : "");
         fa_ts(&t, "WAY TO PLAY ");
-        fa_ts(&t, FPP_MODE_NAME[fa_set.mode]);
+        fa_ts(&t, FPP_MODE_NAME[fa_mode]);
         fa_ts(&t, ". ");
         fa_part_text(&t, sel);
         fa_ts(&t, " ");
@@ -932,7 +938,10 @@ static void fa_item(int it, int32_t d, fa_txt *o)
     fa_t0(o);
     switch (it) {
     case FA_S_MODE:
-        fa_ts(o, FPP_MODE_NAME[fa_step(&fa_set.mode, d, FPM_MODES - 1)]);
+        v = fa_step(&fa_set.mode, d, FPM_MODES - 1);
+        fa_ts(o, FPP_MODE_NAME[v]);
+        if (fa_mode_for(v) != v)                     /* (kept for when a pad links; DUO meanwhile) */
+            fa_ts(o, " (NEEDS A PAD)");
         break;
     case FA_S_KEYS:
         fa_ts(o, KEYS[fa_step(&fa_set.keys_part, d, FP_PARTS)]);
@@ -1066,6 +1075,14 @@ static int32_t fa_knob_max(int page, int i)          /* a knob runs 0..100, but 
 static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
 {
     fa_t0(o);
+    if (!fa_here && page == FA_KP_PLAY && i == 3) {  /* SLIDE with no pad: the slide itself, from the middle */
+        fa_tsigned(o, (int32_t)v - 50);
+        return;
+    }
+    if (!fa_here && page == FA_KP_SOUND && i == 2) { /* BEND: how far a finger's glide bends, so a pad's */
+        fa_ts(o, "PAD");
+        return;
+    }
     if (page == FA_KP_DICE && i == 2) {              /* RATE: 1/4 .. 1/32 */
         fa_ts(o, FP_RATE_NAME[v < FP_RATES ? v : 0u]);
     } else if (page == FA_KP_DICE && i == 3) {       /* STAY BARS: 1 2 4 8 16 ALWAYS */
@@ -1171,7 +1188,12 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         int i = enc - EN_K1;
         uint8_t *p = fa_knob(fa_set.kpage, i, sel, &name);
         int32_t max = fa_knob_max(fa_set.kpage, i);
-        int32_t v = clamp((int32_t)*p + (max < 100 ? e : e * (e > 2 || e < -2 ? 4 : 2)), 0, max);
+        int32_t v;
+        if (!fa_here && fa_set.kpage == FA_KP_SOUND && i == 2) {    /* (the keys do not glide) */
+            app_say("BEND", "NEEDS A PAD");
+            return;
+        }
+        v = clamp((int32_t)*p + (max < 100 ? e : e * (e > 2 || e < -2 ? 4 : 2)), 0, max);
         if (v != (int32_t)*p) {
             *p = (uint8_t)v;
             fa_dirty = 1;
@@ -1349,10 +1371,13 @@ static void fa_input(uint32_t now)
             } else if (fa_ui.arp_long) {
                 fa_post(PE_SUSTAIN, 0, 0);
             } else if (fa_ui.arp_t) {
-                fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
+                if (fa_here)
+                    fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
+                else                                 /* no pad: the two ways the keys play alone */
+                    fa_set.mode = fa_mode == FPM_DUO ? FPM_FIELD : FPM_DUO;
                 fa_dirty = 1;
                 fa_apply();
-                app_say("WAY TO PLAY", FPP_MODE_NAME[fa_set.mode]);
+                app_say("WAY TO PLAY", FPP_MODE_NAME[fa_mode]);
             }
             if (!down)
                 fa_ui.arp_t = fa_ui.arp_long = 0;
@@ -1482,7 +1507,7 @@ static int fa_paint_step(void)
  * for every sounding note – as big as it is pressed, moved by its glide, in its part's colour */
 static void fa_pad_scene(void)
 {
-    int g = fpp_grid_n(), cs = FA_PAD / g, sel = fp_sel & 3, mode = fa_set.mode, c, r, i;
+    int g = fpp_grid_n(), cs = FA_PAD / g, sel = fp_sel & 3, mode = fa_mode, c, r, i;
     int kit = fp_sound_is_drums(fa_set.part[sel].sound);
     uint32_t mask = fp_fx_mask;
     for (r = 0; r < g; r++)
@@ -1562,12 +1587,12 @@ static void fa_draw_pad(int all)
     h = fa_h(h, (uint32_t)fpp_grid_n());
     h = fa_h(h, (uint32_t)fpp_st.layout);
     h = fa_h(h, (uint32_t)(fp_sel & 3));
-    h = fa_h(h, fa_set.mode);
+    h = fa_h(h, fa_mode);
     h = fa_h(h, fa_set.key);
     h = fa_h(h, fa_set.scale);
     h = fa_h(h, (uint32_t)(fa_set.grid_oct + 8));
     h = fa_h(h, fa_set.part[fp_sel & 3].sound);
-    h = fa_h(h, fa_set.mode == FPM_SHAPEFX ? fp_fx_mask : 0u);
+    h = fa_h(h, fa_mode == FPM_SHAPEFX ? fp_fx_mask : 0u);
     if (!all && !alive && h == fa_ui.h_pad)
         return;
     fa_ui.h_pad = alive ? 0u : h;        /* (once more when it has all faded) */
@@ -1645,6 +1670,7 @@ static void fa_draw_knobs(uint32_t now, int all)
     uint32_t h = 2166136261u, lit[4];
     h = fa_h(h, fa_set.kpage);
     h = fa_h(h, (uint32_t)sel);
+    h = fa_h(h, fa_here);
     for (i = 0; i < 4; i++) {
         const char *name;
         lit[i] = fa_ui.knob_t[i] && now - fa_ui.knob_t[i] < 700u;
@@ -1660,9 +1686,10 @@ static void fa_draw_knobs(uint32_t now, int all)
         const char *name;
         uint8_t *p = fa_knob(fa_set.kpage, i, sel, &name);
         fa_txt t;
+        int off = !fa_here && fa_set.kpage == FA_KP_SOUND && i == 2;   /* BEND with no pad: greyed */
         fa_knob_text(&t, fa_set.kpage, i, *p);
-        cv_text(6 + i * 60, 3, &FONT_XS, name, fa_set.kpage == FA_KP_MIX ? fa_col(i, 13u) : C_GRAY);
-        cv_text(6 + i * 60, 15, &FONT_B, t.t, lit[i] ? C_WHITE : C_HI);
+        cv_text(6 + i * 60, 3, &FONT_XS, name, off ? C_DIM : fa_set.kpage == FA_KP_MIX ? fa_col(i, 13u) : C_GRAY);
+        cv_text(6 + i * 60, 15, &FONT_B, t.t, off ? C_DIM : lit[i] ? C_WHITE : C_HI);
     }
     cv_blit(0, 156);
 }
@@ -1764,13 +1791,13 @@ static void fa_draw_head(uint32_t now, int all)
 {
     int msg = fa_ui.msg_until && (int32_t)(now - fa_ui.msg_until) < 0;
     uint32_t h = 2166136261u;
-    const char *m = FPP_MODE_NAME[fa_set.mode];
+    const char *m = FPP_MODE_NAME[fa_mode];
     if (!msg)
         fa_ui.msg_until = 0;
     h = fa_h(h, (uint32_t)msg);
     if (msg)
         h = fa_hs(fa_hs(h, fa_ui.msg[0]), fa_ui.msg[1]);
-    h = fa_h(h, fa_set.mode);
+    h = fa_h(h, fa_mode);
     h = fa_h(h, fa_ui.page);
     h = fa_h(h, (uint32_t)fpp_st.fx_shift);
     if (!all && h == fa_ui.h_head)
@@ -2014,6 +2041,11 @@ void app_frame(void)
     fa_input(now);
     fa_link(now);
     fa_pad(now);
+    if ((uint8_t)(fa_pad_to != 0u || fa_ui.surf_t != 0u) != fa_here) {   /* a pad came or went: the way to play, SLIDE */
+        fa_here = (uint8_t)!fa_here;
+        fa_apply();
+        fa_ui.all = 1;
+    }
     fa_player_says();
     fa_keep_tick(now);
     fa_speak(now);
@@ -2030,6 +2062,7 @@ void app_frame(void)
 void app_host_reboot(void)               /* the script's "reboot": what the panel and the screen kept in RAM is forgotten */
 {
     memset(&fa_ui, 0, sizeof fa_ui);
+    fa_here = 0;
     fa_ui.say_n = fpp_st.say_n;          /* (the player's last word is not news after a power-on) */
     fa_tick_btn = 0;
     memset(fa_pi, 0, sizeof fa_pi);
@@ -2074,8 +2107,12 @@ int app_expect(const char *what, int *got)
         *got = fa_set.ble_off;
     else if (!strcmp(what, "sel"))
         *got = fp_sel;
-    else if (!strcmp(what, "mode"))
+    else if (!strcmp(what, "mode"))                 /* the way to play as set (SETUP, ARP) */
         *got = fa_set.mode;
+    else if (!strcmp(what, "playmode"))             /* the way to play now (no pad: DUO for one that needs it) */
+        *got = fa_mode;
+    else if (!strcmp(what, "here"))                 /* a pad is linked or has played */
+        *got = fa_here;
     else if (!strcmp(what, "page"))
         *got = fa_ui.page;
     else if (!strcmp(what, "kpage"))

@@ -30,7 +30,14 @@ layers, are kept on the FM-1 together with the settings, and at the next power-o
 plays them. The loops pause for the moment it takes and play on. Two copies are kept, so switching off in the middle
 of a save leaves the loops kept before. A tap of SAVE keeps the settings alone, as before; holding SAVE with nothing
 recorded forgets the kept loops. The fields are not kept (they are played again from the dice). FMLOOP's saved song
-lives elsewhere in the flash, so an FM-1 that has both keeps both.
+lives elsewhere in the flash, so an FM-1 that has both keeps both. PIKOVIBE's sounds fill that part of the flash:
+installing PIKOVIBE wipes the kept loops (as it does FMLOOP's song).
+
+**With no pad linked, the keys get what they can use.** ARP steps between the two ways to play the keys manage
+alone, DUO and FIELD. A way that needs the pad (PAINT, SHAPE, SHAPE FX) can still be picked in SETUP: it says
+NEEDS A PAD and DUO plays until a pad links or plays, then it is back. SLIDE (PLAY's knob 4) is the slide itself
+from the middle, left darker, right brighter, because the keys cannot slide; with a pad it is again how much a
+finger's slide does. BEND (SOUND's knob 3) is the reach of a finger's glide, so it is greyed until a pad is there.
 
 **The chip's load moved to SETUP** (the bottom line of the main page shows the pad's link only, and MAX 6 when the
 chip ran out of time and plays fewer voices).
@@ -218,7 +225,7 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go. |
-| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD. Held: sustain, what you let go of rings on until ARP comes up. |
+| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
