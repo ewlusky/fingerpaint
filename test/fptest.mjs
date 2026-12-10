@@ -96,11 +96,17 @@ const S = {
   log: {},
   // a ROLI Lightpad on the MIDI out and in (what fpm_pad.c talks to): S.lightpad({ cfg }) – it takes setConfig, answers
   // requestConfig a block later, and its side button steps its own grid (S.side(t)); S.lp.mute = true: it falls silent
+  // S.lightpad({ grid: true }): it also takes ROLI's API mode, pings and program uploads (a 7,200-byte memory), runs
+  // FINGERPAINT GRID once its checksum holds (PING -> PONG) and keeps the program events it gets (lp.events: { t, name,
+  // b, c }); S.lpButton(t, down): its side button in API mode
   lightpad: (o = {}) => {
     S.lp = { cfg: { 2: 1, 0: 1, 1: 1, 3: 48, 6: 74, 7: 2, 15: 0, 10: 50, 11: 100, 12: 127, 13: 64, 14: 127, 22: 0, 23: 0, 5: 0, 4: 0, 20: 4, ...(o.cfg || {}) },
-      sets: [], asks: 0, out: [], mute: false, t0: 0 };
+      sets: [], asks: 0, out: [], mute: false, t0: 0, grid: !!o.grid, mem: new Uint8Array(7200), api: 0, apiBegun: 0, lastPk: 0,
+      packets: 0, events: [], saved: 0, ran: false };
     return S.lp;
   },
+  lpButton: (t, down) => steps.push({ t, fn: () => { const w = bitsOut(); w.put(Math.round(t * 1000) >>> 0, 32); w.put(down ? 0x20 : 0x21, 7); w.put(0, 5); w.put(0, 12); w.put(0, 7); S.lp.out.push([0xF0, 0, 0x21, 0x10, 0x77, 0x41, ...w.b, cks(w.b), 0xF7]); } }),
+  lpHeapWord: (pad) => { const lp = S.lp, n = lp.mem[2] | lp.mem[3] << 8, a = n + 124 + pad * 4; return (lp.mem[a] | lp.mem[a + 1] << 8 | lp.mem[a + 2] << 16 | lp.mem[a + 3] << 24) >>> 0; },
   side: (t) => steps.push({ t, fn: () => { const G = [1, 2, 4, 5], g = S.lp.cfg[20], i = G.indexOf(g); S.lp.cfg[20] = G[(i + 1) % 4]; } }),
   sysex_out: [],
   midi_out: [],                                       // every other message the firmware sent: { t, st, d1, d2 } (t: its frame's time)
@@ -113,10 +119,45 @@ function lpHear(m, t) {                               // a SysEx FINGERPAINT sen
   S.sysex_out.push({ t, m });
   const lp = S.lp; if (!lp || m.length < 9 || m[1] !== 0 || m[2] !== 0x21 || m[3] !== 0x10 || m[4] !== 0x77 || (m[5] & 0x40)) return;
   const body = m.slice(6, m.length - 2); if (cks(body) !== m[m.length - 2]) { lp.bad = (lp.bad || 0) + 1; return; }
-  const r = bitsIn(body); if (r.get(7) !== 0x10) return;
+  const r = bitsIn(body), type = r.get(7);
+  if (type !== 0x10) { if (lp.grid && !lp.mute) lpGrid(lp, type, r, t); return; }
   const cmd = r.get(4);
   if (cmd === 0) { const id = r.get(8), v = r.get(32) | 0; lp.cfg[id] = v; lp.sets.push({ t, id, v }); }
   else if (cmd === 1) { r.get(32); const id = r.get(8); lp.asks++; if (!lp.mute) lp.out.push(lpReply(id, lp.cfg[id] ?? 0, t)); }
+}
+function lpSay(lp, t, parts) {                       // a device -> host packet: [[value, bits], ...]
+  const w = bitsOut(); w.put(Math.round(t * 1000) >>> 0, 32); for (const [v, n] of parts) w.put(v >>> 0, n); w.put(0, 7);
+  lp.out.push([0xF0, 0x00, 0x21, 0x10, 0x77, 0x41, ...w.b, cks(w.b), 0xF7]);
+}
+function lpProgramOK(lp) {
+  const m = lp.mem, size = m[2] | m[3] << 8; if (size < 8 || size > 7200) return false;
+  let c = size; for (let i = 2; i < size; i++) c = (c + c * 2 + m[i]) & 0xffff;
+  return c === (m[0] | m[1] << 8);
+}
+function lpGrid(lp, type, r, t) {                     // ROLI's API mode, uploads and program events (S.lightpad({ grid: true }))
+  const fc = (v) => String.fromCharCode((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255).replace(/\0/g, '');
+  if (type === 0x01) {
+    const c = r.get(9);
+    if (c === 0) { lp.api = 1; lp.apiBegun++; } else if (c === 2) { lp.api = 0; lp.ran = false; } else if (c === 5) lp.saved++;
+    else if (c === 3) lpSay(lp, t, [[0x02, 7], [lp.lastPk, 10]]);
+  } else if (type === 0x02) {
+    const pk = r.get(16); let cur = 0;
+    for (;;) {
+      const op = r.get(3);
+      if (op <= 1) break;
+      if (op === 2) cur += r.get(4); else if (op === 3) cur += r.get(8);
+      else if (op === 4) { for (;;) { if (cur < 7200) lp.mem[cur] = r.get(8); cur++; if (!r.get(1)) break; } }
+      else if (op === 5) { let k = r.get(4); const v = r.get(8); while (k--) { if (cur < 7200) lp.mem[cur] = v; cur++; } }
+      else if (op === 7) { let k = r.get(8); const v = r.get(8); while (k--) { if (cur < 7200) lp.mem[cur] = v; cur++; } }
+      else return;
+    }
+    lp.lastPk = pk; lp.packets++;
+    lpSay(lp, t, [[0x02, 7], [pk, 10]]);
+  } else if (type === 0x03) {
+    const a = r.get(32), b = r.get(32), c = r.get(32), name = fc(a);
+    lp.events.push({ t, name, b, c });
+    if (name === 'PING' && lp.api && lpProgramOK(lp)) { lp.ran = true; lpSay(lp, t, [[0x28, 7], [0x504F4E47, 32], [b, 32], [3, 32]]); }
+  }
 }
 function lpReply(id, v, t) {
   const w = bitsOut(); w.put(Math.round(t * 1000) >>> 0, 32); w.put(0x18, 7); w.put(4, 4); w.put(id, 8); w.put(v >>> 0, 32); w.put(0, 32); w.put(127, 32); w.put(0, 7);

@@ -111,7 +111,17 @@ class Host {
     log(a ? `API mode: the pad answers pings (last packet ${a.counter})` : 'API mode: no answer to ping yet');
     return a;
   }
+  async packet(make, what) {   // one sharedDataChange: the next packet index, resent until the pad ACKs it
+    const pk = this.pk = ((this.pk ?? (this.lastAck < 0 ? 0 : this.lastAck)) + 1) & 1023, bytes = make(pk);
+    for (let tries = 0; tries < 20; tries++) {
+      if (tries) this.resends = (this.resends || 0) + 1;
+      this.send(bytes);
+      if (await this.wait(x => x.t === 'ack' && x.counter === pk, 250)) return bytes.length;
+    }
+    throw new Error(`no ACK for packet ${pk} (${what}) after 20 tries`);
+  }
   async upload(prog) {
+    this.progSize = prog.length;
     const t0 = now(), first = ((this.lastAck < 0 ? 0 : this.lastAck) + 1) & 1023;
     const packets = P.uploadPackets(this.index, first, prog);
     let resends = 0, bytes = 0;
@@ -124,6 +134,7 @@ class Host {
       }
       if (!ok) throw new Error(`no ACK for packet ${p.packet} (${p.what}) after 20 tries`);
     }
+    this.pk = packets[packets.length - 1].packet;
     log(`uploaded ${prog.length} bytes in ${packets.length} packets (${bytes} bytes of SysEx, ${resends} resent) in ${now() - t0} ms`);
     for (let i = 0; i < 6; i++) {
       await this.event('PING', 4242 + i);
@@ -151,12 +162,13 @@ const SCREENS = [   // four made-up screens (real ones come from packs): drums, 
   { name: 'fx', grid: 4, cols: Array(16).fill(0).map((_, i) => [0xFF3030, 0xFF9020, 0xFFE040, 0x40FF80][i >> 2]), look: 2 },
   { name: 'loops', grid: 2, cols: [0x40C0FF, 0xFF4090, 0x80FF40, 0xFFC040], look: 3 },
 ];
-async function showScreen(h, sc, dir) {
-  await h.event('PADX');
+async function showScreen(h, sc, dir) {   // NOISE's way: the whole screen in one heap packet, then the sweep
   h.send(P.configSet(h.index, 20, sc.grid));
-  if (sc.cols) for (let i = 0; i < sc.cols.length; i++) { await h.event('PADC', i, 0xFF000000 | sc.cols[i]); await h.event('PADF', i, sc.look); }
+  h.gen = ((h.gen || 0) + 1) & 255;
+  const words = sc.cols ? sc.cols.map(c => P.padWord(c, sc.look)) : [];
+  const n = await h.packet(pk => P.screenPacket(h.index, pk, h.progSize, words, h.gen), 'screen ' + sc.name);
   await h.event('SCRN', dir);
-  log(`screen: ${sc.name} (${sc.grid}x${sc.grid})`);
+  log(`screen: ${sc.name} (${sc.grid}x${sc.grid}, ${n} bytes)`);
 }
 
 // ---- commands -------------------------------------------------------------------------------------------------
@@ -204,9 +216,7 @@ async function run(file, fake) {
     log('pad settings now:', back.join(' '));
     if (opt('colours', null)) {
       const cols = readColours(opt('colours')); const g = cols.length > 4 ? 4 : 2;
-      h.send(P.configSet(h.index, 20, g));
-      for (let i = 0; i < Math.min(cols.length, 25); i++) await h.event('PADC', i, cols[i] | 0xFF000000);
-      await h.event('SCRN', 1);
+      await showScreen(h, { name: 'colours', grid: g, cols: cols.slice(0, 25), look: 0 }, 1);
       log(`pads coloured from ${opt('colours')} (${cols.length} colours, ${g}x${g})`);
     } else await showScreen(h, SCREENS[0], 3);
     const secs = +opt('seconds', 120), t0 = now();
@@ -241,8 +251,11 @@ else if (c === 'run') await run(argv[1]);
 else if (c === 'selftest') {
   for (const mode of ['clean', 'lossy']) {
     const pad = await run(argv[1], mode), prog = fs.readFileSync(argv[1]);
-    const same = prog.every((b, i) => pad.mem[i] === b) && pad.mem.slice(prog.length).every(b => b === 0);
-    console.log(`selftest ${mode}: memory ${same ? 'matches the program, heap zero' : 'WRONG'}; checksum ${pad.programOK()}; api ${pad.api}; cfg`, JSON.stringify(pad.cfg));
+    const want = new Uint8Array(7200); want.set(prog);
+    SCREENS[0].cols.forEach((c, i) => { const w = P.padWord(c, SCREENS[0].look); for (let k = 0; k < 4; k++) want[prog.length + P.HEAP_PAD + i * 4 + k] = (w >>> (8 * k)) & 255; });
+    want[prog.length + P.HEAP_GEN] = 1;
+    const same = want.every((b, i) => pad.mem[i] === b);
+    console.log(`selftest ${mode}: memory ${same ? 'matches the program and the drums screen in the heap, the rest zero' : 'WRONG'}; checksum ${pad.programOK()}; api ${pad.api}; cfg`, JSON.stringify(pad.cfg));
     if (!same) process.exitCode = 1;
   }
 }

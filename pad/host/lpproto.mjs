@@ -61,6 +61,16 @@ export function uploadPackets(index, firstPacket, prog, area = 7200, chunk = 120
   return out;
 }
 
+// a whole screen into FINGERPAINT GRID's heap in one packet (heap 124: 25 x 0xTTRRGGBB, heap 224: redraw count)
+export const HEAP_PAD = 124, HEAP_GEN = 224;
+export function screenPacket(index, packetIndex, progSize, words, gen) {
+  const d = [];
+  for (let i = 0; i < 25; i++) { const w = (words[i] ?? 0) >>> 0; d.push(w & 255, (w >>> 8) & 255, (w >>> 16) & 255, w >>> 24); }
+  d.push(gen & 255);
+  return sharedWrite(index, packetIndex, progSize + HEAP_PAD, d, true);
+}
+export const padWord = (rgb, look = 0, own = true) => ((own ? 0x80000000 : 0) | ((look & 7) << 24) | (rgb & 0xffffff)) >>> 0;
+
 // ---- device -> host -------------------------------------------------------------------------------------------
 class R {
   constructor(d) { this.d = d; this.i = 0; this.b = 0; }

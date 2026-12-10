@@ -40,6 +40,15 @@ nothing. In the middle, where they start, nothing sounds different.
 - The room's eight lines are laid out to fit their memory at any sample rate (the VIBE edition found a host rate
   where they did not). At the FM-1's own 44.1 kHz nothing changes.
 
+- **The Lightpad runs FINGERPAINT's own program** (FINGERPAINT GRID, `pad/`), loaded into its memory every time it
+  links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
+  ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
+  by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
+  pad. The lightest tap plays (at about a quarter, as NOISE) and glows; light touches count for more. The side button
+  is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
+  harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
+  works as in 1.3.
+
 What Evan's playtest of 1.3 on the Lightpad turns up goes into 1.4 too, before it is installed and released.
 
 ## New in 1.3: the Lightpad overhaul

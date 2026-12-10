@@ -4,6 +4,7 @@
 #include "fpm_pad.h"
 
 fpad_state_t fpad;
+void (*fpad_hook)(int type, uint32_t a, uint32_t b, uint32_t c, uint32_t ms);
 
 /* ROLI's config item numbers (roli_BlockConfigId.h): MPE 2 (0 multi-channel, 1 MPE, 2 single channel), the fingers'
  * channels 0..1, bend range 3, the slide controller 6 and its mode 7 (0 absolute, 1 relative unipolar, 2 relative
@@ -103,6 +104,8 @@ void fpad_link(int on, uint32_t ms)
   t_link = ms; t_tx = ms; t_ping = ms; t_ask_grid = ms; t_heard = ms; t_first_ask = 0; t_btn = ms - 10000u;
 }
 
+void fpad_api(void) { api = 1; asks_unanswered = 0; }   /* ROLI's API mode was asked for (fpm_grid.c): keep pinging */
+
 /* ---- what goes out ---------------------------------------------------------------------------------------------- */
 #define GAP_MS 25u                                   /* (one message a connection event or two: the link's room is the fingers') */
 #define FIRST_MS 600u                                /* after the link: let the pad and the link settle */
@@ -178,10 +181,11 @@ void fpad_rx(const uint8_t *m, int n, uint32_t ms)
   while (left(&r) >= 7) {
     int t = (int)get(&r, 7);
     if (!t) break;
-    if (t == 0x02) get(&r, 10);                      /* a packet acknowledged */
+    if (t == 0x02) { uint32_t c = get(&r, 10); if (fpad_hook) fpad_hook(t, c, 0, 0, ms); }   /* a packet acknowledged */
     else if (t == 0x20 || t == 0x21) {               /* a button, in API mode: the side button down / up */
-      get(&r, 5); get(&r, 12);
+      get(&r, 5); uint32_t id = get(&r, 12);
       if (t == 0x20 && ms - t_btn > 150u) { fpad.side_n = fpad.side_n + 1u; t_btn = ms; }
+      if (fpad_hook) fpad_hook(t, id, 0, 0, ms);
     } else if (t == 0x18) {                          /* a setting: 4 = its value with its range, 0 = its value */
       int cmd = (int)get(&r, 4);
       if (cmd == 4) { int id = (int)get(&r, 8); int32_t v = (int32_t)get(&r, 32); get(&r, 32); get(&r, 32); config(id, v, ms); }
@@ -189,7 +193,10 @@ void fpad_rx(const uint8_t *m, int n, uint32_t ms)
       else if (cmd != 7 && cmd != 9) break;
       if (fpad.answers != FPAD_ASK_YES) fpad.answers = api ? FPAD_ASK_API : FPAD_ASK_YES;
       asks_unanswered = 0;
-    } else if (t == 0x28) { get(&r, 32); get(&r, 32); get(&r, 32); }   /* a program's event (FINGERPAINT GRID, later) */
+    } else if (t == 0x28) {                          /* a program's event (FINGERPAINT GRID: fpm_grid.c) */
+      uint32_t a = get(&r, 32), b = get(&r, 32), c = get(&r, 32);
+      if (fpad_hook) fpad_hook(t, a, b, c, ms);
+    }
     else break;                                      /* topology, version, name, touches: not ours */
   }
 }

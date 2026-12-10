@@ -10,6 +10,11 @@
 
     Built on ROLI's NoteGridBase.littlefoot (ISC licence, roli_blocks_basics) and our HostColourGrid.
 
+    Host -> program, the heap (BLOCKS sharedDataChange, as NOISE painted its pads): a whole screen in one packet
+         heap 124 + 4 * pad: int 0xTTRRGGBB, TT = 0x80 when RRGGBB is the pad's own colour (else the grid's colour),
+                             plus its look in the low 3 bits (0 gradient, 1 solid, 2 outline, 3 pulsing, 4 blinking, 5 dark)
+         heap 224:           the host adds 1 after writing the pads: the program redraws them
+
     Host -> program, program events (BLOCKS programEventMessage, three 32-bit ints, into handleMessage):
          'COLR' slot, 0xRRGGBB          slot 0 root, 1 in-scale, 2 out-of-scale (the 5x5 grid's default look)
          'PADC' pad, 0xAARRGGBB         a pad's own colour (pad 0 = top left, row by row); AA = 0 clears it
@@ -28,15 +33,15 @@
     sendMessageToHost ('BTN\0', index, 1 / 0).
 */
 
-#heapsize: 146
+#heapsize: 225
 
 #include "NoteGridBase.littlefoot"
 
-const int version = 2;
-const int Heap_look = 121;    // 1 byte x 25: each pad's look ('PADF')
+const int version = 3;
+const int Heap_pad = 124;     // int x 25: each pad's own colour and look (0xTTRRGGBB, see above)
+const int Heap_gen = 224;     // the host's redraw count
 
 int colRoot, colScale, colOut;
-int padOverride[25];
 bool buttonCyclesGrid;
 bool needsRebuild;
 int lastScale, lastMode, lastOctave, lastHide, lastTranspose;
@@ -46,6 +51,7 @@ float floorLevel;             // 0..0.6
 float trailGain, trailFloor;  // 'GLOW'
 int sweepDir, sweepLeft;      // a screen change: direction, frames to go
 int frame;
+int lastGen;
 
 //==============================================================================
 void initialise()
@@ -78,7 +84,7 @@ void initialise()
     trailFloor = 0.4;
 
     for (int i = 0; i < 25; ++i)
-        setHeapByte (Heap_look + i, 0);
+        setHeapInt (Heap_pad + i * 4, 0);
 
     lastMode = -1;
     needsRebuild = true;
@@ -113,8 +119,10 @@ void rebuild()
         else if (! Scale_isPartOfScale (rel, NoteGridBase_scaleBitmask))
             colour = colOut;
 
-        if (padOverride[pad] != 0)
-            colour = padOverride[pad];
+        int word = getHeapInt (Heap_pad + pad * 4);
+
+        if ((word & 0x80000000) != 0)
+            colour = word;
 
         NoteGridBase_padColour[pad] = colour | 0xff000000;
     }
@@ -124,6 +132,12 @@ void rebuild()
 
 void checkConfig()
 {
+    if (getHeapByte (Heap_gen) != lastGen)
+    {
+        lastGen = getHeapByte (Heap_gen);
+        needsRebuild = true;
+    }
+
     if (lastScale != getLocalConfig (22) || lastMode != getLocalConfig (20) || lastOctave != getLocalConfig (4)
          || lastHide != getLocalConfig (23) || lastTranspose != getLocalConfig (5))
     {
@@ -164,7 +178,7 @@ void trail (int touchIndex, float x, float y, float z)
 void touchStart (int index, float x, float y, float z, float vz)
 {
     float zz = bend (z, 0.0);
-    NoteGridBase_touchStart (index, x, y, zz, bend (vz, floorLevel * 0.5));
+    NoteGridBase_touchStart (index, x, y, zz, bend (vz, floorLevel));   // (NOISE: the lightest tap at about 25 %)
     trail (index, x, y, zz > vz ? zz : bend (vz, 0.0));
 }
 
@@ -201,7 +215,7 @@ void drawPads()
     {
         for (int padX = 0; padX < size; ++padX)
         {
-            int look = getHeapByte (Heap_look + padIndex);
+            int look = (getHeapInt (Heap_pad + padIndex * 4) >> 24) & 7;
             int over = NoteGridBase_Pad_isActive (padIndex) ? 0x99ffffff : dimColour;
             int colour = blendARGB (NoteGridBase_padColour[padIndex], over);
             int x0 = padX * NoteGridBase_padWidth, y0 = padY * NoteGridBase_padWidth;
@@ -324,22 +338,22 @@ void handleMessage (int p1, int p2, int p3)
     else if (p1 == 0x50414443)                   // 'PADC'
     {
         if (p2 >= 0 && p2 < 25)
-            padOverride[p2] = (p3 & 0xff000000) != 0 ? p3 : 0;
+        {
+            int look = (getHeapInt (Heap_pad + p2 * 4) >> 24) & 7;
+            setHeapInt (Heap_pad + p2 * 4, (p3 & 0xff000000) != 0 ? ((p3 & 0xffffff) | 0x80000000 | (look << 24)) : (look << 24));
+        }
 
         needsRebuild = true;
     }
     else if (p1 == 0x50414446)                   // 'PADF'
     {
         if (p2 >= 0 && p2 < 25)
-            setHeapByte (Heap_look + p2, p3);
+            setHeapInt (Heap_pad + p2 * 4, (getHeapInt (Heap_pad + p2 * 4) & 0x80ffffff) | ((p3 & 7) << 24));
     }
     else if (p1 == 0x50414458)                   // 'PADX'
     {
         for (int i = 0; i < 25; ++i)
-        {
-            padOverride[i] = 0;
-            setHeapByte (Heap_look + i, 0);
-        }
+            setHeapInt (Heap_pad + i * 4, 0);
 
         needsRebuild = true;
     }

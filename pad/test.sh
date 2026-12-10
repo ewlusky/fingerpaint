@@ -7,12 +7,12 @@ out=$($LFC sim "$bin" cfg:20=5 cfg:3=48 cfg:6=74 cfg:12=64 init repaint "touch:0
       "end:0,0.35,0.5,0,0.05" "msg:$((0x50494E47)),7,0" "msg:$((0x42544E4D)),0,0" btn:0 btnup:0)
 echo "$out" | grep -q "checksum ok 1" && ok "program checksum" || bad "program checksum"
 # a tap at 5 % of full strike and pressure plays at velocity 23 and pressure 23 (ROLI's straight line: 6), with bend + CC 74 first
-echo "$out" | grep -q "sendNoteOn(1, 68, 23)" && ok "light tap: strike 0.05 -> velocity 23" || bad "light tap velocity"
+echo "$out" | grep -q "sendNoteOn(1, 68, 31)" && ok "light tap: strike 0.05 -> velocity 31 (the floor, 25 %, as NOISE)" || bad "light tap velocity"
 echo "$out" | grep -q "sendChannelPressure(1, 23)" && ok "light tap: pressure 0.05 -> 23" || bad "light tap pressure"
 echo "$out" | grep -q "sendCC(1, 74," && ok "slide CC 74 at the touch" || bad "slide"
 echo "$out" | grep -q "sendPitchBend(1, 82" && ok "glide: pitch bend on a move" || bad "glide"
 echo "$out" | grep -q "sendNoteOff(1, 68, 23)" && ok "lift: release velocity bent like the strike" || bad "lift"
-echo "$out" | grep -q "sendMessageToHost(1347374663, 7, 2)" && ok "PING 7 -> PONG 7, version 2" || bad "PONG"
+echo "$out" | grep -q "sendMessageToHost(1347374663, 7, 3)" && ok "PING 7 -> PONG 7, version 3" || bad "PONG"
 echo "$out" | grep -q "sendCC(0, 102, 127)" && ok "side button down: CC 102 127 on the master channel" || bad "button CC"
 echo "$out" | grep -q "sendMessageToHost(1112821248, 0, 0)" && ok "side button up reported to the host" || bad "button event"
 echo "$out" | grep -q "setLocalConfig(20" && bad "BTNM 0: the button still changes the grid" || ok "BTNM 0: the button leaves the grid alone"
@@ -22,5 +22,9 @@ d=$($LFC sim "$bin" cfg:20=4 init "msg:$P,5,$((0xff00ff00))" "msg:$F,5,2" "msg:$
 row5=$(echo "$d" | sed -n 6p | awk '{print $5, $6, $7}'); row9=$(echo "$d" | sed -n 9p | awk '{print $9}')
 [ "$row5" = "00FF00 000000 00FF00" ] && ok "PADC + PADF outline" || bad "outline look ($row5)"
 [ "$row9" = "0D121F" ] && ok "PADF dark" || bad "dark look ($row9)"
-node "$pad/host/lpgrid.mjs" selftest "$bin" | grep "^selftest" | while read -r l; do echo "$l" | grep -q "matches" && ok "$l" || { bad "$l"; exit 1; }; done || fail=1
+# a screen written straight into the heap (NOISE's way): pad 0 red solid, pad 5 green outline, then the redraw count
+h=$($LFC sim "$bin" cfg:20=4 init repaint "heap:124=0000FF81" "heap:144=00FF0082" "heap:224=01" repaint dump | grep -E "^  [0-9A-F]{6} ")
+[ "$(echo "$h" | sed -n 1p | awk '{print $1}')" = "FF0000" ] && [ "$(echo "$h" | sed -n 6p | awk '{print $5, $6, $7}')" = "00FF00 000000 00FF00" ] \
+  && ok "heap screen: colours and looks from one write" || bad "heap screen"
+node "$pad/host/lpgrid.mjs" selftest "$bin" | grep "^selftest" | while read -r l; do echo "$l" | grep -q "matches the program" && ok "$l" || { bad "$l"; exit 1; }; done || fail=1
 exit $fail
