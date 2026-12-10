@@ -172,7 +172,8 @@ fp_pack_info fp_pk[FP_PACKS];
 const int16_t *fp_pk_pcm;
 volatile uint32_t fp_pk_gen[FP_PACKS], fp_pk_ack[FP_PACKS];
 static fp_sound PKS[FP_PACKS] = {
-  { "PACK 1", K_SMP, CAT_KEYS, 0 }, { "PACK 2", K_SMP, CAT_KEYS, 0 }, { "PACK 3", K_SMP, CAT_KEYS, 0 }, { "PACK 4", K_SMP, CAT_KEYS, 0 } };
+    /* (not the table of the thirty: the bench counts those) */ { "PACK 1", K_SMP, CAT_KEYS, 0 }, { "PACK 2", K_SMP, CAT_KEYS, 0 },
+    { "PACK 3", K_SMP, CAT_KEYS, 0 }, { "PACK 4", K_SMP, CAT_KEYS, 0 } };
 static inline const fp_sound *SND(int s) { return s >= FP_SOUNDS ? &PKS[s - FP_SOUNDS] : &SOUNDS[s]; }
 static inline int is_kit(const fp_sound *s) { return s->kind == K_DRUM || (s->kind == K_SMP && s->cat == CAT_DRUMS); }
 void fp_pack_ready(int k, uint32_t gen)
