@@ -1,0 +1,26 @@
+#!/bin/sh
+# FINGERPAINT GRID checks in ROLI's own VM (lfc sim) and the PC uploader against a pretend pad. Needs lfc (lfc/build.sh).
+set -e
+pad=$(cd "$(dirname "$0")" && pwd); LFC=${LFC:-${TMPDIR:-/tmp}/fp-lfc/lfc}; bin=$pad/fingerpaint-grid.bin
+fail=0; ok() { echo "ok   $1"; }; bad() { echo "FAIL $1"; fail=1; }
+out=$($LFC sim "$bin" cfg:20=5 cfg:3=48 cfg:6=74 cfg:12=64 init repaint "touch:0,0.3,0.3,0.05,0.05" "move:0,0.35,0.5,0.1,0.05" \
+      "end:0,0.35,0.5,0,0.05" "msg:$((0x50494E47)),7,0" "msg:$((0x42544E4D)),0,0" btn:0 btnup:0)
+echo "$out" | grep -q "checksum ok 1" && ok "program checksum" || bad "program checksum"
+# a tap at 5 % of full strike and pressure plays at velocity 23 and pressure 23 (ROLI's straight line: 6), with bend + CC 74 first
+echo "$out" | grep -q "sendNoteOn(1, 68, 23)" && ok "light tap: strike 0.05 -> velocity 23" || bad "light tap velocity"
+echo "$out" | grep -q "sendChannelPressure(1, 23)" && ok "light tap: pressure 0.05 -> 23" || bad "light tap pressure"
+echo "$out" | grep -q "sendCC(1, 74," && ok "slide CC 74 at the touch" || bad "slide"
+echo "$out" | grep -q "sendPitchBend(1, 82" && ok "glide: pitch bend on a move" || bad "glide"
+echo "$out" | grep -q "sendNoteOff(1, 68, 23)" && ok "lift: release velocity bent like the strike" || bad "lift"
+echo "$out" | grep -q "sendMessageToHost(1347374663, 7, 2)" && ok "PING 7 -> PONG 7, version 2" || bad "PONG"
+echo "$out" | grep -q "sendCC(0, 102, 127)" && ok "side button down: CC 102 127 on the master channel" || bad "button CC"
+echo "$out" | grep -q "sendMessageToHost(1112821248, 0, 0)" && ok "side button up reported to the host" || bad "button event"
+echo "$out" | grep -q "setLocalConfig(20" && bad "BTNM 0: the button still changes the grid" || ok "BTNM 0: the button leaves the grid alone"
+# pad looks: PADC on pad 5, PADF 2 (outline) leaves its middle dark; PADF 5 (dark) dims pad 10
+P=$((0x50414443)); F=$((0x50414446))
+d=$($LFC sim "$bin" cfg:20=4 init "msg:$P,5,$((0xff00ff00))" "msg:$F,5,2" "msg:$F,10,5" repaint dump | grep -E "^  [0-9A-F]{6} ")
+row5=$(echo "$d" | sed -n 6p | awk '{print $5, $6, $7}'); row9=$(echo "$d" | sed -n 9p | awk '{print $9}')
+[ "$row5" = "00FF00 000000 00FF00" ] && ok "PADC + PADF outline" || bad "outline look ($row5)"
+[ "$row9" = "0D121F" ] && ok "PADF dark" || bad "dark look ($row9)"
+node "$pad/host/lpgrid.mjs" selftest "$bin" | grep "^selftest" | while read -r l; do echo "$l" | grep -q "matches" && ok "$l" || { bad "$l"; exit 1; }; done || fail=1
+exit $fail

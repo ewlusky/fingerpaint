@@ -1,0 +1,249 @@
+// lpgrid.mjs - put FINGERPAINT GRID (our Lightpad program) into the Lightpad's memory and play with it from a PC.
+// RAM only: the pad goes back to its own program when this stops (endAPIMode) or is unplugged. Never saves a
+// program as the pad's default, never touches its firmware. Settings it changes are read first and put back.
+//
+//   node lpgrid.mjs ports
+//   node lpgrid.mjs probe                         read-only: topology, API answer, the settings FINGERPAINT uses
+//   node lpgrid.mjs run fpg.bin [options]         upload, set up, listen; stops after --seconds or when ./stop exists
+//      --seconds N        stop after N seconds (default 120)
+//      --index N          the block index to send to (default 0: the block on this cable)
+//      --colours FILE     a NOISE .colours file: its colours go on the pads (pad 0 top left)
+//      --screens          change screen every 4 s (sweep + a new set of colours), to see the LEDs follow screens
+//      --sens max|keep    max (default): strike, press, lift 127, glide 127, slide 40, brightness 100
+//      --glow G,F         trail gain 8..96 and floor percent (default 64,40)
+//      --curve C,F        touch curve 0..4 and strike floor percent (default 3,25)
+//      --forward NAME     also send the pad's notes / MPE to this MIDI output (e.g. the FM-1)
+//      --log FILE         JSON lines of everything heard
+//   node lpgrid.mjs selftest fpg.bin              against a pretend pad, no MIDI
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import * as P from './lpproto.mjs';
+
+const argv = process.argv.slice(2);
+const opt = (k, d) => { const i = argv.indexOf('--' + k); return i < 0 ? d : (argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : true); };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const now = () => Date.now();
+const hex = a => a.map(x => x.toString(16).padStart(2, '0')).join(' ');
+let logFile = null;
+const log = (...a) => { const s = `[${new Date().toISOString().slice(11, 23)}] ` + a.join(' '); console.log(s); };
+const jl = o => { if (logFile) fs.appendFileSync(logFile, JSON.stringify({ t: now(), ...o }) + '\n'); };
+
+// ---- transport ------------------------------------------------------------------------------------------------
+function loadMidi() {
+  const req = createRequire(import.meta.url);
+  for (const p of ['@julusian/midi', 'C:/Projekts/_claude/fm1install/node_modules/@julusian/midi']) { try { return req(p); } catch (e) { } }
+  throw new Error('@julusian/midi not found (npm install @julusian/midi@3.9.0)');
+}
+function findPort(io, re) { for (let i = 0; i < io.getPortCount(); i++) if (re.test(io.getPortName(i))) return i; return -1; }
+function openPad(midi) {
+  const inp = new midi.Input(), out = new midi.Output();
+  const re = /lightpad/i, ii = findPort(inp, re), oi = findPort(out, re);
+  if (ii < 0 || oi < 0) throw new Error('no Lightpad MIDI port (is it on USB?)');
+  inp.ignoreTypes(false, true, true);
+  inp.openPort(ii); out.openPort(oi);
+  log('pad ports:', inp.getPortName(ii), '/', out.getPortName(oi));
+  return { send: b => out.sendMessage(b), onMessage: f => inp.on('message', (dt, m) => f(m)), close: () => { try { inp.closePort(); } catch (e) { } try { out.closePort(); } catch (e) { } } };
+}
+function fakeTransport(pad) {
+  let h = () => { };
+  return { send: b => { for (const r of pad.hear(b)) setTimeout(() => h(r), 3); }, onMessage: f => { h = f; }, close: () => { } };
+}
+
+// ---- the host -------------------------------------------------------------------------------------------------
+class Host {
+  constructor(tx, index = 0) {
+    this.tx = tx; this.index = index; this.lastAck = -1; this.waiters = []; this.cfg = {}; this.apiAcks = 0;
+    this.stats = { notes: 0, offs: 0, vel: [], liftVel: [], pressMax: 0, pressN: 0, bendMin: 8192, bendMax: 8192, bendN: 0, slideMin: 127, slideMax: 0, slideN: 0, chans: new Set(), btn: 0, touches: 0, events: 0 };
+    tx.onMessage(m => this.hear(Array.from(m)));
+  }
+  send(b) { this.tx.send(b); }
+  cmd(c) { this.send(P.command(this.index, c)); }
+  wait(pred, ms) {
+    return new Promise(res => { const w = { pred, res }; this.waiters.push(w); setTimeout(() => { const i = this.waiters.indexOf(w); if (i >= 0) { this.waiters.splice(i, 1); res(null); } }, ms); });
+  }
+  hear(m) {
+    if (m[0] === 0xF0) {
+      const p = P.parse(m);
+      if (!p) { jl({ sysex: hex(m) }); return; }
+      for (const x of p.msgs) {
+        if (x.t === 'ack') { this.lastAck = x.counter; this.apiAcks++; }
+        else if (x.t === 'config') { this.cfg[x.item] = x; jl({ config: x }); }
+        else if (x.t === 'button') { this.stats.btn++; log(`side button ${x.down ? 'down' : 'up'} (SysEx)`); jl({ button: x }); }
+        else if (x.t === 'event') { this.stats.events++; jl({ event: x }); if (x.name !== 'PONG') log(`program says ${x.name} ${x.b} ${x.c}`); }
+        else if (x.t === 'touch') { this.stats.touches++; if (x.kind !== 'move') jl({ touch: x }); }
+        else jl({ msg: x });
+        for (const w of [...this.waiters]) if (w.pred(x)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.res(x); }
+      }
+      return;
+    }
+    this.midi(m);
+  }
+  midi(m) {
+    const s = this.stats, st = m[0] & 0xf0, ch = (m[0] & 15) + 1;
+    if (this.forward) try { this.forward(m); } catch (e) { }
+    if (st === 0x90 && m[2] > 0) { s.notes++; s.vel.push(m[2]); s.chans.add(ch); jl({ on: [ch, m[1], m[2]] }); }
+    else if (st === 0x80 || (st === 0x90 && m[2] === 0)) { s.offs++; s.liftVel.push(st === 0x80 ? m[2] : 0); jl({ off: [ch, m[1], m[2]] }); }
+    else if (st === 0xD0) { s.pressN++; s.pressMax = Math.max(s.pressMax, m[1]); }
+    else if (st === 0xE0) { const v = m[1] | (m[2] << 7); s.bendN++; s.bendMin = Math.min(s.bendMin, v); s.bendMax = Math.max(s.bendMax, v); }
+    else if (st === 0xB0 && m[1] === 74) { s.slideN++; s.slideMin = Math.min(s.slideMin, m[2]); s.slideMax = Math.max(s.slideMax, m[2]); }
+    else if (st === 0xB0 && m[1] === 102) { log(`side button CC102 = ${m[2]} on ch ${ch}`); jl({ cc102: [ch, m[2]] }); }
+    else jl({ midi: m });
+  }
+  summary() {
+    const s = this.stats, mm = a => a.length ? `${Math.min(...a)}..${Math.max(...a)}` : '-';
+    return `notes ${s.notes} (strike ${mm(s.vel)}), offs ${s.offs} (lift ${mm(s.liftVel)}), pressure ${s.pressN} msgs max ${s.pressMax}, ` +
+      `glide ${s.bendN} msgs ${s.bendMin}..${s.bendMax}, slide CC74 ${s.slideN} msgs ${s.slideMax ? s.slideMin + '..' + s.slideMax : '-'}, ` +
+      `channels ${[...s.chans].sort((a, b) => a - b).join(',') || '-'}, button ${s.btn}, touch SysEx ${s.touches}`;
+  }
+  async ask(item) {
+    this.send(P.configAsk(this.index, item));
+    return this.wait(x => x.t === 'config' && x.item === item, 600);
+  }
+  async event(name, b = 0, c = 0) { this.send(P.programEvent(this.index, P.cc4(name), b >>> 0, c >>> 0)); }
+
+  async startAPI() {
+    this.send(P.command(this.index, P.CMD.topology));
+    await sleep(100);
+    this.cmd(P.CMD.endAPI); await sleep(50); this.cmd(P.CMD.beginAPI); await sleep(50);
+    this.pinger = setInterval(() => this.cmd(P.CMD.ping), 400);
+    this.cmd(P.CMD.ping);
+    const a = await this.wait(x => x.t === 'ack', 1500);
+    log(a ? `API mode: the pad answers pings (last packet ${a.counter})` : 'API mode: no answer to ping yet');
+    return a;
+  }
+  async upload(prog) {
+    const t0 = now(), first = ((this.lastAck < 0 ? 0 : this.lastAck) + 1) & 1023;
+    const packets = P.uploadPackets(this.index, first, prog);
+    let resends = 0, bytes = 0;
+    for (const p of packets) {
+      let ok = null;
+      for (let tries = 0; tries < 20 && !ok; tries++) {
+        if (tries) resends++;
+        this.send(p.bytes); bytes += p.bytes.length;
+        ok = await this.wait(x => x.t === 'ack' && x.counter === p.packet, 250);
+      }
+      if (!ok) throw new Error(`no ACK for packet ${p.packet} (${p.what}) after 20 tries`);
+    }
+    log(`uploaded ${prog.length} bytes in ${packets.length} packets (${bytes} bytes of SysEx, ${resends} resent) in ${now() - t0} ms`);
+    for (let i = 0; i < 6; i++) {
+      await this.event('PING', 4242 + i);
+      const pong = await this.wait(x => x.t === 'event' && x.name === 'PONG', 500);
+      if (pong) { log(`FINGERPAINT GRID runs on the pad: PONG ${pong.b}, version ${pong.c}`); return pong; }
+    }
+    throw new Error('the program does not answer PING');
+  }
+  async stop() {
+    clearInterval(this.pinger);
+    this.cmd(P.CMD.endAPI);
+    await sleep(150);
+  }
+}
+
+// ---- looks ----------------------------------------------------------------------------------------------------
+function readColours(file) {
+  const s = fs.readFileSync(file, 'utf8'), out = [];
+  for (const m of s.matchAll(/argb\s*=\s*"([0-9a-fA-F]+)"/g)) out.push(parseInt(m[1], 16) >>> 0);
+  return out;
+}
+const SCREENS = [   // four made-up screens (real ones come from packs): drums, a melodic part, FX, a loop page
+  { name: 'drums', grid: 4, cols: [0xF8CA6C, 0x2FF886, 0xE557DA, 0xE557DA, 0xF8CA6C, 0x2FF886, 0xE557DA, 0xE557DA, 0xF8CA6C, 0x9850E6, 0xFB8A4D, 0xFB8A4D, 0x9850E6, 0x9850E6, 0x4EA6F3, 0x4EA6F3], look: 0 },
+  { name: 'melodic', grid: 5, cols: null, look: 0 },
+  { name: 'fx', grid: 4, cols: Array(16).fill(0).map((_, i) => [0xFF3030, 0xFF9020, 0xFFE040, 0x40FF80][i >> 2]), look: 2 },
+  { name: 'loops', grid: 2, cols: [0x40C0FF, 0xFF4090, 0x80FF40, 0xFFC040], look: 3 },
+];
+async function showScreen(h, sc, dir) {
+  await h.event('PADX');
+  h.send(P.configSet(h.index, 20, sc.grid));
+  if (sc.cols) for (let i = 0; i < sc.cols.length; i++) { await h.event('PADC', i, 0xFF000000 | sc.cols[i]); await h.event('PADF', i, sc.look); }
+  await h.event('SCRN', dir);
+  log(`screen: ${sc.name} (${sc.grid}x${sc.grid})`);
+}
+
+// ---- commands -------------------------------------------------------------------------------------------------
+const SET_ITEMS = [2, 0, 1, 3, 6, 7, 10, 11, 12, 13, 14, 36, 20, 22, 23, 4, 5];
+async function run(file, fake) {
+  const prog = fs.readFileSync(file);
+  logFile = opt('log', null) === true ? null : opt('log', null);
+  const pad = fake ? new P.FakePad(0) : null;
+  if (pad && fake === 'lossy') pad.dropEvery = 7;
+  const tx = fake ? fakeTransport(pad) : openPad(loadMidi());
+  const h = new Host(tx, +opt('index', 0));
+  let fwdOut = null;
+  if (!fake && opt('forward', null)) {
+    const midi = loadMidi(); fwdOut = new midi.Output(); const i = findPort(fwdOut, new RegExp(opt('forward'), 'i'));
+    if (i < 0) throw new Error('no output like ' + opt('forward')); fwdOut.openPort(i); h.forward = m => fwdOut.sendMessage(m);
+    log('forwarding the pad\'s notes to', fwdOut.getPortName(i));
+  }
+  const orig = {};
+  let finished = false;
+  const finish = async why => {
+    if (finished) return; finished = true;
+    log('stopping:', why);
+    log('heard:', h.summary());
+    for (const [it, v] of Object.entries(orig)) h.send(P.configSet(h.index, +it, v));
+    await sleep(100);
+    log(`settings put back: ${Object.entries(orig).map(([k, v]) => k + '=' + v).join(' ')}`);
+    await h.stop();
+    log('API mode ended: the pad runs its own program again');
+    tx.close(); if (fwdOut) fwdOut.closePort();
+    jl({ summary: h.summary() });
+  };
+  process.on('SIGINT', () => finish('Ctrl-C').then(() => process.exit(0)));
+  try {
+    for (const it of SET_ITEMS) { const r = await h.ask(it); if (r) orig[it] = r.value; }
+    log('pad settings before:', Object.entries(orig).map(([k, v]) => k + '=' + v).join(' ') || '(no answers)');
+    await h.startAPI();
+    await h.upload(prog);
+    // MPE as FINGERPAINT wants it (as fpm_pad.c), and the sensitivities
+    const want = { 2: 1, 0: 2, 1: 16, 3: 48, 6: 74, 7: 2 };
+    if (opt('sens', 'max') === 'max') Object.assign(want, { 10: 127, 11: 127, 12: 40, 13: 127, 14: 127, 36: 100 });
+    for (const [it, v] of Object.entries(want)) { h.send(P.configSet(h.index, +it, v)); await sleep(15); }
+    const [cu, cf] = String(opt('curve', '3,25')).split(',').map(Number), [gg, gf] = String(opt('glow', '64,40')).split(',').map(Number);
+    await h.event('BTNM', 0); await h.event('SENS', cu, cf); await h.event('GLOW', gg, gf);
+    const back = []; for (const it of Object.keys(want)) { const r = await h.ask(+it); back.push(it + '=' + (r ? r.value : '?')); }
+    log('pad settings now:', back.join(' '));
+    if (opt('colours', null)) {
+      const cols = readColours(opt('colours')); const g = cols.length > 4 ? 4 : 2;
+      h.send(P.configSet(h.index, 20, g));
+      for (let i = 0; i < Math.min(cols.length, 25); i++) await h.event('PADC', i, cols[i] | 0xFF000000);
+      await h.event('SCRN', 1);
+      log(`pads coloured from ${opt('colours')} (${cols.length} colours, ${g}x${g})`);
+    } else await showScreen(h, SCREENS[0], 3);
+    const secs = +opt('seconds', 120), t0 = now();
+    let lastSum = '', sc = 0, tScreen = now();
+    while (now() - t0 < secs * 1000) {
+      await sleep(250);
+      if (fs.existsSync('stop')) { fs.unlinkSync('stop'); await finish('stop file'); return; }
+      if (opt('screens', false) && now() - tScreen > 4000) { sc = (sc + 1) % SCREENS.length; tScreen = now(); await showScreen(h, SCREENS[sc], sc % 4); }
+      const s = h.summary(); if (s !== lastSum && now() % 2000 < 260) { log(s); lastSum = s; }
+      if (fake) break;
+    }
+    await finish(fake ? 'selftest' : `${secs} s up`);
+  } catch (e) { log('ERROR', e.message); await finish('error'); process.exitCode = 1; }
+  return pad;
+}
+
+async function probe() {
+  const tx = openPad(loadMidi()), h = new Host(tx, +opt('index', 0));
+  const got = [];
+  for (const it of [...SET_ITEMS, 15, 33]) { const r = await h.ask(it); got.push(`${it}=${r ? r.value + (r.min !== undefined ? ` (${r.min}..${r.max})` : '') : '?'}`); }
+  log('settings:', got.join('  '));
+  h.cmd(P.CMD.ping); const a = await h.wait(x => x.t === 'ack', 800);
+  log(a ? `answers a ping outside API mode (counter ${a.counter})` : 'no answer to a ping outside API mode');
+  await sleep(1500); log(`ACKs heard in 1.5 s without our pings: ${h.apiAcks - (a ? 1 : 0)} (another app holding API mode?)`);
+  tx.close();
+}
+
+const c = argv[0];
+if (c === 'ports') { const m = loadMidi(), i = new m.Input(), o = new m.Output(); for (let k = 0; k < i.getPortCount(); k++) console.log('in ', k, i.getPortName(k)); for (let k = 0; k < o.getPortCount(); k++) console.log('out', k, o.getPortName(k)); }
+else if (c === 'probe') await probe();
+else if (c === 'run') await run(argv[1]);
+else if (c === 'selftest') {
+  for (const mode of ['clean', 'lossy']) {
+    const pad = await run(argv[1], mode), prog = fs.readFileSync(argv[1]);
+    const same = prog.every((b, i) => pad.mem[i] === b) && pad.mem.slice(prog.length).every(b => b === 0);
+    console.log(`selftest ${mode}: memory ${same ? 'matches the program, heap zero' : 'WRONG'}; checksum ${pad.programOK()}; api ${pad.api}; cfg`, JSON.stringify(pad.cfg));
+    if (!same) process.exitCode = 1;
+  }
+}
+else console.log(fs.readFileSync(new URL(import.meta.url)).toString().split('\n').slice(4, 21).join('\n'));
