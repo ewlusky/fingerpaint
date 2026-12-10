@@ -10,7 +10,7 @@ on:
   push:
     branches: ['main', 'claude/**']
     paths: ['.github/workflows/vibe-build.yml', '*.c', '*.h', 'firmware.json', 'icon.png', 'build.sh', 'test/**',
-            'fm1/app/fpm_engine.*', 'fm1/app/fpm_pad.*', 'fm1/app/db_*.h', 'fm1/app/fpm_wt.h']
+            'fm1/app/fpm_engine.*', 'fm1/app/fpm_pad.*', 'fm1/app/fpm_grid*', 'fm1/app/db_*.h', 'fm1/app/fpm_wt.h']
   workflow_dispatch:
 
 permissions:

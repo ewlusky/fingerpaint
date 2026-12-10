@@ -8,6 +8,7 @@
  * FM-1 edition's engine (fm1/app/fpm_engine.c), which fp_host.c runs on the VIBE. */
 #include "fp_ui.h"
 #include "fm1/app/fpm_pad.h"
+#include "fm1/app/fpm_grid.h"
 
 VIBE_PARALLEL_AUDIO
 
@@ -165,8 +166,9 @@ char toast[48]; int toast_t;
 void say(const char *s) { toast[0] = 0; cat(toast, s, 48); toast_t = 110; }
 void open_page(int p) { page = p; help = 0; }
 int sound_of(int part) { int s = pint(PT(part, TK_SOUND)); return s < 0 ? 0 : s >= FP_SOUNDS ? FP_SOUNDS - 1 : s; }
-int surface_fx(void) { return mode_now == MODE_SHAPEFX; }
-int is_shape(void) { return mode_now == MODE_SHAPE || mode_now == MODE_SHAPEFX; }
+static int fx_layer, grid_fx_used;                   /* the pad's side button held (FINGERPAINT GRID): its squares are the effects */
+int surface_fx(void) { return mode_now == MODE_SHAPEFX || fx_layer; }
+int is_shape(void) { return mode_now == MODE_SHAPE || surface_fx(); }
 int keys_part(void) { int k = pint(P_KEYSPART); return k >= 1 && k <= FP_PARTS ? k - 1 : sel; }
 const char *mode_name(void) { return MODES[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
 static uint64_t now_f(void) { return vibe_frames(); }
@@ -474,6 +476,7 @@ static void keyb_note(int ch, int note, int down, float vel, int src)
 typedef struct { float bend, press; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint64_t pt[8]; int pn; } mchan;
 static mchan MC[16];
 static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a held pad punches (+1) */
+static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_note[ch][n] && sfx_note[ch][n] != 255) return 1; return 0; }
 static int xp_ch = -1, xp_part;                      /* SHAPE EXPRESS: the channel whose finger shapes the keys' notes */
 static float bend_range(void) { int i = pint(P_BEND); return (float)BEND_ST[i < 0 ? 0 : i > 4 ? 4 : i]; }
 static int surf_pad(int note);
@@ -500,7 +503,7 @@ static void surf_note(int ch, int note, int down, float vel)
     if (is_shape()) {
       if (surface_fx()) {
         int i = surf_pad(note) % FP_FX;                  /* the pad's squares, from the bottom left: the effects in their order */
-        sfx_note[ch][note] = (uint8_t)(i + 1); fx_hold(FS_SURF, i, 1);
+        sfx_note[ch][note] = (uint8_t)(i + 1); fx_hold(FS_SURF, i, 1); grid_fx_used |= fx_layer;
         fp_fx_live = fx_live_of(m->fp ? m->press : 0.0f);
       } else {
         if (xp_ch >= 0 && xp_ch != ch) fpv_send(C_GLOBAL, xp_part, 3, 0, 0, 0);
@@ -539,7 +542,8 @@ static void surf_note(int ch, int note, int down, float vel)
 static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 1 press 0..1, 2 slide -1..1 */
 {
   if (MC[ch].nheld > 0) tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
-  if (is_shape()) {
+  if (is_shape() && !(fx_layer && mode_now != MODE_SHAPEFX && !sfx_held(ch))) {   /* (side button held: a note from before
+                                                                                       keeps its own expression) */
     if (surface_fx()) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = fx_live_of(v); }
     else if (ch == xp_ch) fpv_send(C_GLOBAL, xp_part, k, 0, v, 0);
     return;
@@ -657,7 +661,7 @@ static void midi_in(int st, int ch, int d1, int d2)
    the pad comes. 4 x 4, 2 x 2, 1 x 1: the pad's small grids, every note from C2 (36) – sixteen drum pads, four big
    ones, one. Gliding from pad to pad lands on the pads' notes. A kit starts at its first drum in the bottom left corner. */
 static int sc_id(void) { int sc = pint(P_SCALE); return sc < 0 || sc > 9 ? 9 : sc; }
-int grid_n(void) { static const int G[4] = { 5, 4, 2, 1 }; int i = pint(P_PADGRID); return G[i < 0 ? 0 : i > 3 ? 3 : i]; }
+int grid_n(void) { static const int G[4] = { 5, 4, 2, 1 }; int i = pint(P_PADGRID); return fx_layer ? 4 : G[i < 0 ? 0 : i > 3 ? 3 : i]; }
 static int lay_id(void) { return grid_n() < 5 || pget(P_GRIDLAY) > 0.5f ? 9 : sc_id(); }   /* the scale the pads are laid out in */
 static int big_base(void) { return 48 + 12 * pint(P_GRIDOCT) + pint(P_KEY); }
 static int key_base(void) { return grid_n() < 5 ? 36 : big_base(); }
@@ -786,10 +790,10 @@ static void grid_follow(int note, int cc)            /* cc: the slide value the 
    drawing and from every event (a plugin with its window closed does not draw). */
 static uint32_t pad_heard_t, pad_probe_t = 0u - 2000u, midi_in_t;   /* (the first question goes out at once) */
 static uint32_t pad_side_n;
-static uint8_t pad_q[24]; static int pad_qn;          /* (the host takes one SysEx a block: one that did not fit waits here) */
+static uint8_t pad_q[256]; static int pad_qn;         /* (the host takes one SysEx a block: one that did not fit waits here) */
 static int pad_send(const uint8_t *m, int n)           /* 1: nothing waits (the next may be made) */
 {
-  if (n > 0 && n <= 24 && !pad_qn) { for (int i = 0; i < n; i++) pad_q[i] = m[i]; pad_qn = n; }
+  if (n > 0 && n <= 256 && !pad_qn) { for (int i = 0; i < n; i++) pad_q[i] = m[i]; pad_qn = n; }
   if (!pad_qn) return 1;
   if (!fpv_midi_take()) return 0;                     /* (MIDI OUT's notes are going out this moment: next tick) */
   int ok = vibe_midi_send_sysex(pad_q, pad_qn) == 0;
@@ -803,14 +807,98 @@ static void pad_sysex(const uint8_t *b, int n)
 {
   if (n < 8 || b[0] != 0xF0 || b[1] != 0x00 || b[2] != 0x21 || b[3] != 0x10 || b[4] != 0x77 || !(b[5] & 0x40)) return;
   uint32_t ms = ms_now();
-  if (!pad_on) { pad_on = 1; fpad_link(1, ms); pad_side_n = fpad.side_n; say("LIGHTPAD FOUND: SETTING IT UP"); }
+  if (!pad_on) { pad_on = 1; fpad_hook = fgrid_hook; fpad_link(1, ms); fgrid_link(1, ms); pad_side_n = fpad.side_n; say("LIGHTPAD FOUND: SETTING IT UP"); }
   pad_heard_t = ms;
   fpad_rx(b, n, ms);
+}
+/* 1.4: FINGERPAINT GRID, our own program, in the pad's memory (fm1/app/fpm_grid.c), the way NOISE drove it: every part
+   its own screen (a kit's pads each their colour, a melodic part in the part's colour with its root lit), a sweep across
+   when the part changes, and the side button FINGERPAINT's: held, the pad is the sixteen effects (a square each, harder
+   = deeper), let go it plays again; a quick press (no effect touched) is the next part, as before. */
+static uint32_t grid_down_n, grid_up_n, grid_key = 0xffffffffu;
+static int grid_feel = -1;
+static uint32_t rgb_mix(uint32_t a, uint32_t b, float t)
+{
+  uint32_t o = 0;
+  for (int s = 0; s < 24; s += 8) { float x = (float)((a >> s) & 255) * (1 - t) + (float)((b >> s) & 255) * t; o |= (uint32_t)(x + 0.5f) << s; }
+  return o;
+}
+static int grid_pad_of(int sq, int g) { return (g - 1 - sq / g) * g + sq % g; }   /* a square (from the bottom left) -> the pad's own number (from the top left) */
+static void grid_looks(uint32_t ms)
+{
+  (void)ms;
+  if (fgrid.state != FGRID_ON) { grid_key = 0xffffffffu; return; }
+  int feel = pint(P_PADFEEL);
+  if (feel != grid_feel) {                           /* PAD FEEL: SOFT bends light touches up most and glows under the lightest */
+    static const int8_t CURVE[3] = { 3, 1, 0 }, FLOOR[3] = { 25, 10, 0 }, GLOWF[3] = { 40, 25, 15 };
+    grid_feel = feel; int f = feel < 0 ? 0 : feel > 2 ? 2 : feel;
+    fgrid_touch(CURVE[f], FLOOR[f], 64, GLOWF[f]);
+  }
+  int g = grid_n(), drums = fp_sound_is_drums(sound_of(sel));
+  uint32_t key = (uint32_t)fx_layer << 20 | (uint32_t)sel << 16 | (uint32_t)sound_of(sel) << 4 | (uint32_t)g;
+  if (key == grid_key) return;
+  int was_fx = (grid_key >> 20) & 1, was_sel = (int)((grid_key >> 16) & 15), first = grid_key == 0xffffffffu;
+  int sweep = first ? FGRID_DOWN : fx_layer && !was_fx ? FGRID_UP                     /* (the next part: to the right) */
+            : sel != was_sel ? (sel == (was_sel + 1) % FP_PARTS ? FGRID_RIGHT : FGRID_LEFT) : !fx_layer && was_fx ? FGRID_DOWN : FGRID_NONE;
+  grid_key = key;
+  uint32_t w[25] = { 0 }, pc = PCOL[sel] & 0xffffffu;
+  if (fx_layer) {                                    /* the effects, in their order from the bottom left, in their colours */
+    for (int i = 0; i < 16; i++) w[grid_pad_of(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | (FXCOL[i] & 0xffffffu);
+    fgrid_screen(w, 16, sweep);
+    return;
+  }
+  if (drums) {                                       /* a kit: NOISE's way, a colour a column (the part's own first), the top row lit */
+    static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
+    for (int sq = 0; sq < g * g; sq++) {
+      int col = sq % g, row = sq / g;
+      uint32_t c = col == 0 ? pc : KIT[col & 3];
+      if (row == g - 1 && g > 1) c = rgb_mix(c, 0xffffff, 0.35f);
+      w[grid_pad_of(sq, g)] = FGRID_OWN | c;
+    }
+    fgrid_screen(w, g * g, sweep);
+  } else {                                           /* melodic, as NOISE: a two-colour gradient by the note's place in the
+                                                        octave, the root white, the notes outside the scale a dim slate */
+    uint32_t c2 = PCOL[(sel + 1) % FP_PARTS] & 0xffffffu;
+    int root = pint(P_KEY);
+    for (int sq = 0; sq < g * g; sq++) {
+      int n = grid_note(sel, sq % g, sq / g), pcl = ((n - root) % 12 + 12) % 12;
+      uint32_t c = pcl == 0 ? 0xffffff : in_scale(n) ? rgb_mix(pc, c2, (float)pcl / 12.0f) : 0x373744;
+      w[grid_pad_of(sq, g)] = FGRID_OWN | c;
+    }
+    fgrid_colours(0xffffff, pc, 0x373744);
+    fgrid_screen(w, g * g, sweep);
+  }
+}
+static void surface_reset_fx(void)                   /* the effects the pad's squares held let go (not SHAPE FX's own) */
+{
+  if (mode_now == MODE_SHAPEFX) return;
+  for (int c = 0; c < 16; c++) for (int n = 0; n < 128; n++)
+    if (sfx_note[c][n] && sfx_note[c][n] != 255) { fx_hold(FS_SURF, sfx_note[c][n] - 1, 0); sfx_note[c][n] = 0; }
+  if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
+}
+static void grid_button(uint32_t ms)                 /* the side button, once FINGERPAINT GRID runs */
+{
+  if (fgrid.down_n != grid_down_n) {                 /* (notes still held ring on; new touches are effects) */
+    grid_down_n = fgrid.down_n;
+    if (!fx_layer) { fx_layer = 1; grid_fx_used = 0; say("SIDE BUTTON HELD: THE PAD IS THE EFFECTS"); }
+  }
+  if (fgrid.up_n != grid_up_n) {
+    grid_up_n = fgrid.up_n;
+    if (fx_layer) {
+      int quick = ms - fgrid.t_down < 300u && !grid_fx_used;
+      surface_reset_fx(); fx_layer = 0;
+      if (quick) {
+        select_part((sel + 1) % FP_PARTS);
+        static const char *const SIDE[FP_PARTS] = { "SIDE BUTTON: PART 1", "SIDE BUTTON: PART 2", "SIDE BUTTON: PART 3", "SIDE BUTTON: PART 4" };
+        say(SIDE[sel]);
+      }
+    }
+  }
 }
 static void pad_tick(void)
 {
   uint32_t ms = ms_now();
-  uint8_t m[24];
+  uint8_t m[256];
   if (!grid_user && (pad_ok() || !mpe_seen)) {       /* the part's own grid: a kit 4 x 4, the rest 5 x 5, as NOISE lays them out
                                                         (a pad we set up, or none at all: the stage alone; an MPE surface we
                                                         cannot set up is followed instead, grid_follow) */
@@ -826,7 +914,8 @@ static void pad_tick(void)
     return;
   }
   if (ms - pad_heard_t > 4000u) {                    /* (it answers four times a second while it is there) */
-    pad_on = 0; pad_slide_rel = 0; pad_qn = 0; fpad_link(0, ms); pad_probe_t = ms;
+    pad_on = 0; pad_slide_rel = 0; pad_qn = 0; fpad_link(0, ms); fgrid_link(0, ms); pad_probe_t = ms;
+    if (fx_layer) { surface_reset_fx(); fx_layer = 0; }
     say("LIGHTPAD GONE");
     return;
   }
@@ -840,9 +929,11 @@ static void pad_tick(void)
   fpad_want(FPAD_SLIDE_MODE, pget(P_SLIDEMODE) > 0.5f ? 0 : 2);   /* ABSOLUTE: where the finger is; RELATIVE: from the touch */
   fpad_want(FPAD_MPE, mpe_mode() == 2 ? 2 : 1);                   /* (MPE OFF: the pad in single-channel mode, as asked) */
   fpad_feel(pint(P_PADFEEL));
-  if (pad_send(m, 0)) pad_send(m, fpad_next(ms, m));   /* (one at a time: fpad_next counts it sent) */
+  if (pad_send(m, 0)) { int n = fpad_next(ms, m); if (!n) n = fgrid_next(ms, m, 200); pad_send(m, n); }   /* (one at a time) */
   pad_slide_rel = pad_ok() && fpad.got[FPAD_SLIDE_MODE] == 2;
-  if (fpad.side_n != pad_side_n) {                   /* the side button: the next part */
+  grid_looks(ms);
+  if (fgrid.state == FGRID_ON) { grid_button(ms); pad_side_n = fpad.side_n; }
+  else if (fpad.side_n != pad_side_n) {              /* the side button (ROLI's own program): the next part */
     pad_side_n = fpad.side_n;
     select_part((sel + 1) % FP_PARTS);
     static const char *const SIDE[FP_PARTS] = { "SIDE BUTTON: PART 1", "SIDE BUTTON: PART 2", "SIDE BUTTON: PART 3", "SIDE BUTTON: PART 4" };

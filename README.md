@@ -39,6 +39,14 @@ starts, nothing sounds different, the demo included:
   the beat and back only by the next one.
 - **REVERB** (FX page) is the room's size as well as its level: left of the middle a smaller room with a shorter tail,
   right of it a bigger one with a tail about twice as long. SPACE is how much of a part goes into it.
+- **The Lightpad runs FINGERPAINT's own program** (FINGERPAINT GRID, `pad/`), loaded into its memory every time it
+  links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
+  ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
+  by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
+  pad. The lightest tap plays (at about a quarter, as NOISE) and glows; light touches count for more. The side button
+  is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
+  harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
+  works as in 1.3.
 
 The room's fit at very high host rates (1.3.2) now lives in the shared engine itself, so the FM-1 edition has it too.
 Up to 192 kHz, and on the FM-1, the room is laid out exactly as before.
@@ -409,7 +417,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 

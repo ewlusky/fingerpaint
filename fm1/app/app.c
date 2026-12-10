@@ -11,6 +11,7 @@
 #include "fpm_engine.h"
 #include "fpm_play.h"
 #include "fpm_pad.h"
+#include "fpm_grid.h"
 
 /* ---------------------------------------------------------------- settings --- */
 #define FA_MAGIC 0x46504133u             /* the settings record; another magic loads the defaults */
@@ -558,6 +559,86 @@ static void fa_sysex_send(const uint8_t *m, int n, uint32_t to)     /* F0 .. F7 
     }
 }
 
+/* 1.4: FINGERPAINT GRID, our own program, in the pad's memory (fpm_grid.c), the way NOISE drove the pad: each part its
+ * own screen (a kit's pads each a colour, a melodic part in its colour with the root lit), a sweep across when the part
+ * changes, and the side button the player's (PE_SIDE_HOLD): held, the pad is the sixteen effects. As the VIBE edition. */
+static const uint32_t FA_PCOL[FP_PARTS] = { 0xFF4FA3, 0x35D0FF, 0xFFD23F, 0x5BE37A };
+static const uint32_t FA_FXCOL[4] = { 0x35D0FF, 0xFF9838, 0xFF4FA3, 0xA98BFF };   /* the effects, four to a colour */
+static uint32_t fa_grid_key = 0xFFFFFFFFu, fa_grid_down, fa_grid_up;
+static int fa_grid_feel = -1;
+static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
+{
+    uint32_t o = 0;
+    int s;
+    for (s = 0; s < 24; s += 8)
+        o |= ((((a >> s) & 255u) * (uint32_t)(256 - t256) + ((b >> s) & 255u) * (uint32_t)t256) >> 8) << s;
+    return o;
+}
+static int fa_grid_pad(int sq, int g) { return (g - 1 - sq / g) * g + sq % g; }   /* a square (bottom left 0) -> the pad's own number */
+static void fa_grid(uint32_t now)
+{
+    static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
+    static const int8_t CURVE[3] = { 3, 1, 0 }, FLOOR[3] = { 25, 10, 0 }, GLOWF[3] = { 40, 25, 15 };
+    uint32_t w[25], key, pc;
+    int i, g, sel, fx, drums, sweep, was_fx, was_sel, f;
+    if (fgrid.state != FGRID_ON) {
+        fa_grid_key = 0xFFFFFFFFu;
+        fa_grid_feel = -1;
+        return;
+    }
+    if (fgrid.down_n != fa_grid_down) {                  /* the side button: down, and up with how long it was held */
+        fa_grid_down = fgrid.down_n;
+        fa_post(PE_SIDE_HOLD, 1, 0);
+    }
+    if (fgrid.up_n != fa_grid_up) {
+        fa_grid_up = fgrid.up_n;
+        fa_post(PE_SIDE_HOLD, 0, (int)(now - fgrid.t_down));
+    }
+    f = fa_set.feel > 2u ? 2 : (int)fa_set.feel;         /* PAD FEEL: SOFT bends light touches up most, glows under the lightest */
+    if (f != fa_grid_feel) {
+        fa_grid_feel = f;
+        fgrid_touch(CURVE[f], FLOOR[f], 64, GLOWF[f]);
+    }
+    sel = (int)fpp_st.sel & (FP_PARTS - 1);
+    fx = fpp_st.fx_layer != 0;
+    drums = fp_sound_is_drums(fp_prm.part[sel].sound);
+    g = fpp_grid_n();
+    key = (uint32_t)fx << 20 | (uint32_t)sel << 16 | (uint32_t)(fp_prm.part[sel].sound & 0xFFF) << 4 | (uint32_t)g;
+    if (key == fa_grid_key)
+        return;
+    was_fx = (int)(fa_grid_key >> 20) & 1;
+    was_sel = (int)(fa_grid_key >> 16) & 15;
+    sweep = fa_grid_key == 0xFFFFFFFFu ? FGRID_DOWN : fx && !was_fx ? FGRID_UP
+          : sel != was_sel ? (sel == ((was_sel + 1) & (FP_PARTS - 1)) ? FGRID_RIGHT : FGRID_LEFT)
+          : !fx && was_fx ? FGRID_DOWN : FGRID_NONE;
+    fa_grid_key = key;
+    pc = FA_PCOL[sel];
+    for (i = 0; i < 25; i++)
+        w[i] = 0;
+    if (fx) {
+        for (i = 0; i < 16; i++)
+            w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | FA_FXCOL[i >> 2];
+        fgrid_screen(w, 16, sweep);
+    } else if (drums) {
+        for (i = 0; i < g * g; i++) {
+            uint32_t c = i % g == 0 ? pc : KIT[(i % g) & 3];
+            if (i / g == g - 1 && g > 1)
+                c = fa_mix(c, 0xFFFFFFu, 90);
+            w[fa_grid_pad(i, g)] = FGRID_OWN | c;
+        }
+        fgrid_screen(w, g * g, sweep);
+    } else {                             /* melodic, as NOISE: a two-colour gradient by the note's place in the octave, the
+                                            root white, the notes outside the scale a dim slate */
+        uint32_t c2 = FA_PCOL[(sel + 1) & (FP_PARTS - 1)];
+        for (i = 0; i < g * g; i++) {
+            int n = fpp_grid_note(sel, i % g, i / g), pcl = ((n - (int)fa_set.key) % 12 + 12) % 12;
+            w[fa_grid_pad(i, g)] = FGRID_OWN | (fpp_is_root(n) ? 0xFFFFFFu : fpp_in_scale(n) ? fa_mix(pc, c2, pcl * 256 / 12) : 0x373744u);
+        }
+        fgrid_colours(0xFFFFFFu, pc, 0x373744u);
+        fgrid_screen(w, g * g, sweep);
+    }
+}
+
 static void fa_pad(uint32_t now)
 {
     static const int8_t BEND[6] = {48, 2, 12, 24, 48, 96};
@@ -569,12 +650,19 @@ static void fa_pad(uint32_t now)
     else if (plat_usb_host_state() == USBH_CONNECTED)
         to = TO_USB;
     if (to != fa_pad_to) {               /* linked, gone, or moved from one way in to the other */
-        if (fa_pad_to)
+        if (fa_pad_to) {
             fpad_link(0, now);
+            fgrid_link(0, now);
+            if (fpp_st.fx_layer)
+                fa_post(PE_SIDE_HOLD, 0, 1000);          /* (gone with the button down: the effects let go) */
+        }
         fa_pad_set = 0;
         fa_pad_to = to;
-        if (to)
+        fpad_hook = fgrid_hook;
+        if (to) {
             fpad_link(1, now);
+            fgrid_link(1, now);
+        }
     }
     while (fa_sx_r != fa_sx_w) {         /* what the pad said */
         uint32_t r = fa_sx_r % FA_SX_N;
@@ -596,17 +684,27 @@ static void fa_pad(uint32_t now)
     fpad_want(FPAD_SLIDE_MODE, fa_set.slide_abs ? 0 : 2);   /* FROM THE MIDDLE: where the finger is; else from the touch */
     fpad_want(FPAD_MPE, fa_set.mpe == 2u ? 2 : 1);          /* (MPE OFF: the pad in single-channel mode, as asked) */
     fpad_feel(fa_set.feel);
-    if (plat_midi_out_room(to) >= 8u) {  /* (a setting is six packets: one at a time, when they all fit) */
-        uint8_t m[24];
-        int n = fpad_next(now, m);
-        if (n > 0)
-            fa_sysex_send(m, n, to);
+    {
+        uint32_t room = plat_midi_out_room(to);
+        if (room >= 8u) {                /* (a setting is six packets: one at a time, when they all fit) */
+            uint8_t m[256];
+            int n = fpad_next(now, m);
+            if (!n && room >= 34u) {     /* FINGERPAINT GRID's packets: up to 96 bytes (32 packets), what the queue has room for */
+                int cap = (int)(room - 2u) * 3;
+                n = fgrid_next(now, m, cap > 96 ? 96 : cap);
+            }
+            if (n > 0)
+                fa_sysex_send(m, n, to);
+        }
     }
     set = fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API;
     fa_pad_set = set && fa_set.mpe != 2u;            /* (MPE OFF: the pad is read as a keyboard, as asked) */
     fpp_set.pad_link = set;
     fpp_set.slide_rel = set && fpad.got[FPAD_SLIDE_MODE] == 2;
-    if (fpad.side_n != fa_ui.side_n) {   /* the side button: the next part (the player says which) */
+    fa_grid(now);
+    if (fgrid.state == FGRID_ON)         /* (FINGERPAINT GRID: the side button goes as PE_SIDE_HOLD, fa_grid) */
+        fa_ui.side_n = fpad.side_n;
+    else if (fpad.side_n != fa_ui.side_n) {   /* the side button (ROLI's own program): the next part (the player says which) */
         fa_ui.side_n = fpad.side_n;
         fa_post(PE_SIDE, 0, 0);
     }
