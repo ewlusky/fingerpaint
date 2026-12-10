@@ -43,7 +43,8 @@ starts, nothing sounds different, the demo included:
   links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
   ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
   by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
-  pad. The lightest tap plays (at about a quarter, as NOISE) and glows; light touches count for more. The side button
+  pad. The lightest tap plays at once (at about a quarter, as NOISE) and glows; light touches count for more (a feather tap
+  carries no strength at all, the pad's own reading, so it never waits for one). The side button
   is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
   harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
   works as in 1.3.
@@ -387,8 +388,9 @@ Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
 
 - **Bend range** (TOUCH page): what a full pitch bend means on your pad. A pad that announces it (RPN 0) sets it itself.
 - **Slide** (TOUCH page): RELATIVE counts from where the finger landed, ABSOLUTE from the middle.
-- **Pad feel** (SETUP, SHIFT): SOFT, MEDIUM or FIRM, how hard the Lightpad wants to be played (its strike, press and
-  lift sensitivities).
+- **Pad feel** (SETUP, SHIFT): SOFT, MEDIUM or FIRM, how hard the Lightpad wants to be played (its press and lift
+  sensitivities, FINGERPAINT's curve and floor). On the Lightpad a lower press is the more sensitive end, so SOFT sets
+  press 40 (MEDIUM 64, about the pad's own; FIRM 100); the strike stays at 127, its widest range.
 - **MPE** (SETUP): AUTO takes channel 1 as plain keys and 2 to 16 as fingers (with a Lightpad that answered, channel 1
   too). ALL makes every channel a finger. OFF
   turns MPE off: the pitch wheel, the mod wheel and aftertouch then shape the keys' part.
