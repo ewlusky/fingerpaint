@@ -10,6 +10,8 @@
 //      --index N          the block index to send to (default 0: the block on this cable)
 //      --colours FILE     a NOISE .colours file: its colours go on the pads (pad 0 top left)
 //      --screens          change screen every 4 s (sweep + a new set of colours), to see the LEDs follow screens
+//      --ab M,M,..        instead: the same colours, config item 20 (the grid mode) stepping through these values
+//                         every --ab-secs (default 6); at the end each mode's touch-start vz and strike velocities
 //      --sens max|keep    max (default): strike, press, lift 127, glide 127, slide 40, brightness 100
 //      --glow G,F         trail gain 8..96 and floor percent (default 64,40)
 //      --curve C,F        touch curve 0..4 and strike floor percent (default 3,25)
@@ -54,7 +56,8 @@ function fakeTransport(pad) {
 class Host {
   constructor(tx, index = 0) {
     this.tx = tx; this.index = index; this.lastAck = -1; this.waiters = []; this.cfg = {}; this.apiAcks = 0;
-    this.stats = { notes: 0, offs: 0, vel: [], liftVel: [], pressMax: 0, pressN: 0, bendMin: 8192, bendMax: 8192, bendN: 0, slideMin: 127, slideMax: 0, slideN: 0, chans: new Set(), btn: 0, touches: 0, events: 0 };
+    this.stats = { notes: 0, offs: 0, vel: [], liftVel: [], pressMax: 0, pressN: 0, bendMin: 8192, bendMax: 8192, bendN: 0, slideMin: 127, slideMax: 0, slideN: 0, chans: new Set(), btn: 0, touches: 0, starts: 0, events: 0 };
+    this.ab = null; this.abMode = 0;
     tx.onMessage(m => this.hear(Array.from(m)));
   }
   send(b) { this.tx.send(b); }
@@ -71,7 +74,10 @@ class Host {
         else if (x.t === 'config') { this.cfg[x.item] = x; jl({ config: x }); }
         else if (x.t === 'button') { this.stats.btn++; log(`side button ${x.down ? 'down' : 'up'} (SysEx)`); jl({ button: x }); }
         else if (x.t === 'event') { this.stats.events++; jl({ event: x }); if (x.name !== 'PONG') log(`program says ${x.name} ${x.b} ${x.c}`); }
-        else if (x.t === 'touch') { this.stats.touches++; if (x.kind !== 'move') jl({ touch: x }); }
+        else if (x.t === 'touch') {
+          this.stats.touches++; if (x.kind !== 'move') jl({ touch: x });
+          if (x.kind === 'start') { this.stats.starts++; if (this.ab) this.abGet().vz.push(x.v); }
+        }
         else if (x.t === 'other' && x.type === 1) jl({ topology: true });   // (the pad tells its topology every 30 s)
         else jl({ msg: x });
         for (const w of [...this.waiters]) if (w.pred(x)) { this.waiters.splice(this.waiters.indexOf(w), 1); w.res(x); }
@@ -83,13 +89,19 @@ class Host {
   midi(m) {
     const s = this.stats, st = m[0] & 0xf0, ch = (m[0] & 15) + 1;
     if (this.forward) try { this.forward(m); } catch (e) { }
-    if (st === 0x90 && m[2] > 0) { s.notes++; s.vel.push(m[2]); s.chans.add(ch); jl({ on: [ch, m[1], m[2]] }); }
+    if (st === 0x90 && m[2] > 0) { s.notes++; s.vel.push(m[2]); s.chans.add(ch); jl({ on: [ch, m[1], m[2]] }); if (this.ab) this.abGet().vel.push(m[2]); }
     else if (st === 0x80 || (st === 0x90 && m[2] === 0)) { s.offs++; s.liftVel.push(st === 0x80 ? m[2] : 0); jl({ off: [ch, m[1], m[2]] }); }
     else if (st === 0xD0) { s.pressN++; s.pressMax = Math.max(s.pressMax, m[1]); }
     else if (st === 0xE0) { const v = m[1] | (m[2] << 7); s.bendN++; s.bendMin = Math.min(s.bendMin, v); s.bendMax = Math.max(s.bendMax, v); }
     else if (st === 0xB0 && m[1] === 74) { s.slideN++; s.slideMin = Math.min(s.slideMin, m[2]); s.slideMax = Math.max(s.slideMax, m[2]); }
     else if (st === 0xB0 && m[1] === 102) { log(`side button CC102 = ${m[2]} on ch ${ch}`); jl({ cc102: [ch, m[2]] }); }
     else jl({ midi: m });
+  }
+  abGet() { const k = this.abMode; return this.ab[k] || (this.ab[k] = { vz: [], vel: [] }); }
+  abReport() {                                  // each grid mode: touch starts' vz and the strikes
+    const med = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : '-'; };
+    return Object.entries(this.ab || {}).map(([k, a]) => `mode ${k}: ${a.vz.length} starts, vz median ${med(a.vz)}, vz<8 ${a.vz.filter(v => v < 8).length}; `
+      + `${a.vel.length} strikes, velocity median ${med(a.vel)}, at or under 31 ${a.vel.filter(v => v <= 31).length}`);
   }
   summary() {
     const s = this.stats, mm = a => a.length ? `${Math.min(...a)}..${Math.max(...a)}` : '-';
@@ -194,6 +206,7 @@ async function run(file, fake) {
     if (finished) return; finished = true;
     log('stopping:', why);
     log('heard:', h.summary());
+    if (h.ab) for (const l of h.abReport()) { log('A/B', l); jl({ ab_report: l }); }
     log(`screen packets resent: ${h.resends || 0}`);
     for (const [it, v] of Object.entries(orig)) h.send(P.configSet(h.index, +it, v));
     await sleep(100);
@@ -225,13 +238,24 @@ async function run(file, fake) {
       await showScreen(h, { name: 'colours', grid: g, cols: cols.slice(0, 25), look: 0 }, 1);
       log(`pads coloured from ${opt('colours')} (${cols.length} colours, ${g}x${g})`);
     } else await showScreen(h, SCREENS[0], 3);
-    const secs = +opt('seconds', 120), waitS = +opt('wait', 0), touched = () => h.stats.notes + h.stats.touches + h.stats.btn + h.stats.pressN > 0;
+    // a touch: a note, a touch START or the button since now (not what was still on the way during the upload: run 2 took a
+    // stale touch end for the first touch)
+    const played = () => h.stats.notes + h.stats.starts + h.stats.btn, base = played();
+    const secs = +opt('seconds', 120), waitS = +opt('wait', 0), touched = () => played() > base;
+    const abList = opt('ab', null) ? String(opt('ab')).split(',').map(Number).filter(v => v >= 1 && v <= 5) : null, abSecs = +opt('ab-secs', 6);
+    let abI = 0, tAb = now();
+    const abStep = async () => {                 // the drums colours, item 20 = the next mode (the grid it draws follows)
+      const m = abList[abI++ % abList.length]; h.abMode = m; tAb = now();
+      await showScreen(h, { ...SCREENS[0], name: 'drums, mode ' + m, grid: m }, abI % 4); jl({ ab: m });
+    };
+    if (abList && abList.length) { h.ab = {}; await abStep(); }
     let t0 = now(), lastSum = '', sc = 0, tScreen = now(), tBeat = now(), waiting = waitS > 0 && !fake;
     if (waiting) log(`waiting up to ${waitS} s for the first touch; then ${secs} s of playing`);
     while (waiting ? now() - t0 < waitS * 1000 : now() - t0 < secs * 1000) {
       await sleep(250);
       if (fs.existsSync('stop')) { fs.unlinkSync('stop'); await finish('stop file'); return; }
-      if (opt('screens', false) && now() - tScreen > 4000) { sc = (sc + 1) % SCREENS.length; tScreen = now(); await showScreen(h, SCREENS[sc], sc % 4); }
+      if (h.ab && now() - tAb > abSecs * 1000) await abStep();
+      else if (!h.ab && opt('screens', false) && now() - tScreen > 4000) { sc = (sc + 1) % SCREENS.length; tScreen = now(); await showScreen(h, SCREENS[sc], sc % 4); }
       if (waiting && touched()) { waiting = false; t0 = now(); log(`first touch: ${secs} s of playing from now`); }
       if (!touched() && now() - tBeat > 30000) { tBeat = now(); log(`no touch yet (${Math.round((now() - t0) / 1000)} s)`); }
       const s = h.summary(); if (s !== lastSum && now() % 2000 < 260) { log(s); lastSum = s; }
