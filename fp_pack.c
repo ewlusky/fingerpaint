@@ -1125,3 +1125,42 @@ int pk_load_sfz(int slot, int row)
   load_begin(slot, PF_SFZ, s, c, "", 0, nm);
   return 1;
 }
+
+/* ---- for tools/packs/packcheck.mjs (a whole folder of packs through this loader, on a computer, no screen): what the
+   loader is doing as text, and its three moves. Nothing in the firmware calls these. */
+#ifdef __wasm__
+#define PK_TOOL(n) __attribute__((export_name(#n)))
+#else
+#define PK_TOOL(n)
+#endif
+static char rep[16384]; static int rep_n;
+static void rp(const char *a) { while (*a && rep_n < (int)sizeof rep - 1) rep[rep_n++] = *a++; rep[rep_n] = 0; }
+static void rpi(long v) { char b[24]; int k = 0, neg = v < 0; unsigned long u = neg ? (unsigned long)(-v) : (unsigned long)v; do { b[k++] = (char)('0' + u % 10); u /= 10; } while (u); if (neg) b[k++] = '-'; while (k) { char c[2] = { b[--k], 0 }; rp(c); } }
+PK_TOOL(fp_pack_report) const char *fp_pack_report(void)
+{
+  rep_n = 0; rep[0] = 0;
+  rp("ready "); rpi(pk.ready); rp(" busy "); rpi(pk.busy); rp(" step "); rpi(L.step); rp(" scan "); rpi(man_state); rp(" restore "); rpi(rs_slot);
+  rp("\nmsg "); rp(pk.msg); rp("\nwhere "); rp(pk.where); rp("\npack "); rp(pk.pack); rp("\n");
+  for (int i = 0; i < pk.n; i++) { rp("row "); rpi(i); rp(" "); rpi(pk.e[i].kind); rp(" "); rp(pk.e[i].name); rp("\n"); }
+  for (int i = 0; i < pk.np; i++) { rp("sound "); rpi(i); rp(" "); rpi(pk.p[i].ok); rp(" "); rpi(pk.p[i].drums); rp(" "); rpi(pk.p[i].ncol); rp(" "); rp(pk.p[i].name); rp("\n"); }
+  for (int k = 0; k < FP_PACKS; k++) {
+    rp("slot "); rpi(k); rp(" "); rpi(pk.loaded[k]); rp(" "); rpi(fp_pk[k].n); rp(" "); rpi(pk.ksize[k]); rp(" "); rpi((long)(fp_pk[k].shift)); rp(" ");
+    rp(pk.fit[k][0] ? pk.fit[k] : "-"); rp(" | "); rp(pk.sname[k]); rp("\n");
+  }
+  if (pk.loaded[0] && pk.ksize[0]) for (int q = 0; q < 16; q++) { rp("pad "); rpi(q); rp(" "); rp(fp_pk[0].pad[q][0] ? fp_pk[0].pad[q] : "-"); rp("\n"); }
+  if (pk.loaded[0]) {                              /* slot 1's regions: keys, velocities, root, length, rate, loop */
+    for (int r = 0; r < fp_pk[0].n && r < 40; r++) {
+      const fp_preg *g = &fp_pk[0].r[r];
+      rp("reg "); rpi(g->lokey); rp("-"); rpi(g->hikey); rp(" v"); rpi(g->lovel); rp("-"); rpi(g->hivel); rp(" root "); rpi((long)g->root);
+      rp(" len "); rpi(g->len); rp(" rate "); rpi((long)g->rate); rp(" loop "); rpi(g->loop); rp("\n");
+    }
+  }
+  return rep;
+}
+PK_TOOL(fp_pack_cmd) int fp_pack_cmd(int op, int a, int b)   /* 1 open row a, 2 up, 3 load sound a into slot b */
+{
+  if (op == 1) { pk_enter(a); return 1; }
+  if (op == 2) { pk_up(); return 1; }
+  if (op == 3) return pk_load(b, a);
+  return 0;
+}
