@@ -90,7 +90,7 @@ void initialise()
     floorLevel = 0.25;
     trailGain = 64.0;
     trailFloor = 0.4;
-    softWindow = 12;
+    softWindow = 0;     // off: pad run 4 (below)
     softBelow = 0.06;
 
     for (int i = 0; i < 25; ++i)
@@ -192,9 +192,12 @@ void trail (int touchIndex, float x, float y, float z)
 }
 
 // A soft landing: the pad reports the touch before any pressure, with a strike of about 0, so every soft tap would play
-// at the floor (run 2 and 3 on Evan's pad: 104 of 168 strikes). It waits up to softWindow ms (the trail lights at
-// once) and its strike is the most pressure it reached by then, bent like the rest: soft taps get their own range,
-// from the floor (25 %) to about 75 %.
+// at the floor (run 2 and 3 on Evan's pad: 104 of 168 strikes). With 'SOFT' it waits up to softWindow ms (the trail
+// lights at once) and its strike is the most pressure it reached by then, bent like the rest: soft taps get their own
+// range, from the floor (25 %) to about 75 %. OFF by default since pad run 4 (12-10, 116 taps, press 40 and 127): a
+// feather tap shows no pressure at all (z 0 on 12 of 14, the whole touch), so there is nothing to wait for, and the pad
+// reports moves only every ~20-30 ms, so the 12 ms wait became a median 27 ms late note (some only at the lift). A
+// soft landing plays at once at the floor; pressure that comes later is MPE pressure.
 float softStrike (int index)
 {
     float v = softZ[index] * 1.25;

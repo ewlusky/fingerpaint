@@ -13,7 +13,7 @@
 //      --ab V,V,..        instead: the same colours, a config item (--ab-item, default 20 = the grid mode; or 10 =
 //                         strike sensitivity) stepping through these values every --ab-secs (default 6); at the end
 //                         each value's touch-start vz and strike velocities
-//      --soft W,B         the program's soft landing: wait up to W ms (0 = off), strike under B % (default 12,6)
+//      --soft W,B         the program's soft landing: wait up to W ms (0 = off), strike under B % (program: 0,6 = off)
 //      --moves            also log every touch move (pressure over time, to tune the soft landing)
 //      --sens max|keep    max (default): press 40, slide 40 (lower = more sensitive), strike 127, glide 127, lift 127,
 //                         brightness 100
@@ -257,7 +257,8 @@ async function run(file, fake) {
     const abStep = async () => {                 // the drums colours, item 20 = the next mode (the grid it draws follows)
       const m = abList[abI++ % abList.length]; h.abMode = m; tAb = now();
       if (abItem !== 20) { h.send(P.configSet(h.index, abItem, m)); await sleep(15); }
-      await showScreen(h, { ...SCREENS[0], name: `drums, ${h.abName} ${m}`, grid: abItem === 20 ? m : 4 }, abI % 4); jl({ ab: m, item: abItem });
+      jl({ ab: m, item: abItem });               // (logged where the tally switches, before the screen packet)
+      await showScreen(h, { ...SCREENS[0], name: `drums, ${h.abName} ${m}`, grid: abItem === 20 ? m : 4 }, abI % 4);
     };
     if (abList && abList.length) { h.ab = {}; await abStep(); }
     let t0 = now(), lastSum = '', sc = 0, tScreen = now(), tBeat = now(), waiting = waitS > 0 && !fake;

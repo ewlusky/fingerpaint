@@ -16,19 +16,22 @@ echo "$out" | grep -q "sendMessageToHost(1347374663, 7, 4)" && ok "PING 7 -> PON
 echo "$out" | grep -q "sendCC(0, 102, 127)" && ok "side button down: CC 102 127 on the master channel" || bad "button CC"
 echo "$out" | grep -q "sendMessageToHost(1112821248, 0, 0)" && ok "side button up reported to the host" || bad "button event"
 echo "$out" | grep -q "setLocalConfig(20" && bad "BTNM 0: the button still changes the grid" || ok "BTNM 0: the button leaves the grid alone"
-# soft landings (the pad says strike ~0 when a finger lands before any pressure): the note waits up to 12 ms and takes its
-# strike from the most pressure reached by then (x 1.25, at most 0.3, then the curve), so soft taps get a range
+# soft landings (the pad says strike ~0 when a finger lands before any pressure): by default (pad run 4) the note plays at
+# once at the floor; with SOFT 12,6 it waits up to 12 ms and takes its strike from the most pressure reached by then
+# (x 1.25, at most 0.3, then the curve), so soft taps get a range
 S=$((0x534F4654))
-a=$($LFC sim "$bin" cfg:20=5 init repaint "touch:0,0.3,0.3,0,0.01" "move:0,0.31,0.3,0.12,0.01" wait:5 "move:0,0.31,0.3,0.13,0.01" wait:8 \
+d=$($LFC sim "$bin" cfg:20=5 init repaint "touch:0,0.3,0.3,0,0.01" | grep NoteOn)
+echo "$d" | grep -q "sendNoteOn(1, 68, 31)" && ok "default: a soft landing plays at once, at the floor" || bad "soft default ($d)"
+a=$($LFC sim "$bin" cfg:20=5 init repaint "msg:$S,12,6" "touch:0,0.3,0.3,0,0.01" "move:0,0.31,0.3,0.12,0.01" wait:5 "move:0,0.31,0.3,0.13,0.01" wait:8 \
     "move:0,0.32,0.3,0.15,0.01" "end:0,0.32,0.3,0,0.05" | grep -E "^> |Note")
 echo "$a" | sed -n '/wait 8/,$p' | grep -q "sendNoteOn(1, 68, 71)" && [ "$(echo "$a" | sed -n '/wait 8/q;p' | grep -c NoteOn)" = 0 ] \
   && ok "soft landing: no note for 12 ms, then strike from pressure 0.15 -> velocity 71" || bad "soft landing wait ($a)"
-b=$($LFC sim "$bin" cfg:20=5 init repaint "touch:0,0.3,0.3,0,0.01" "move:0,0.3,0.3,0.08,0.01" "end:0,0.3,0.3,0,0.05" | grep Note | tr '\n' ' ')
+b=$($LFC sim "$bin" cfg:20=5 init repaint "msg:$S,12,6" "touch:0,0.3,0.3,0,0.01" "move:0,0.3,0.3,0.08,0.01" "end:0,0.3,0.3,0,0.05" | grep Note | tr '\n' ' ')
 echo "$b" | grep -q "sendNoteOn(1, 68, 43).*sendNoteOff(1, 68," && ok "soft tap lifted inside the wait: plays (velocity 43), then ends" || bad "soft short tap ($b)"
-c=$($LFC sim "$bin" cfg:20=5 init repaint "touch:0,0.3,0.3,0,0.01" "move:0,0.3,0.3,0.35,0.01" | grep NoteOn)
+c=$($LFC sim "$bin" cfg:20=5 init repaint "msg:$S,12,6" "touch:0,0.3,0.3,0,0.01" "move:0,0.3,0.3,0.35,0.01" | grep NoteOn)
 echo "$c" | grep -q "sendNoteOn(1, 68, 96)" && ok "soft landing that turns firm at once: no wait, velocity 96" || bad "soft firm ($c)"
-d=$($LFC sim "$bin" cfg:20=5 init repaint "msg:$S,0,6" "touch:0,0.3,0.3,0,0.01" | grep NoteOn)
-echo "$d" | grep -q "sendNoteOn(1, 68, 31)" && ok "SOFT 0: a soft landing plays at once, at the floor" || bad "SOFT 0 ($d)"
+d=$($LFC sim "$bin" cfg:20=5 init repaint "msg:$S,12,6" "msg:$S,0,6" "touch:0,0.3,0.3,0,0.01" | grep NoteOn)
+echo "$d" | grep -q "sendNoteOn(1, 68, 31)" && ok "SOFT 12 then SOFT 0: a soft landing plays at once again" || bad "SOFT 0 ($d)"
 # pad looks: PADC on pad 5, PADF 2 (outline) leaves its middle dark; PADF 5 (dark) dims pad 10
 P=$((0x50414443)); F=$((0x50414446))
 d=$($LFC sim "$bin" cfg:20=4 init "msg:$P,5,$((0xff00ff00))" "msg:$F,5,2" "msg:$F,10,5" repaint dump | grep -E "^  [0-9A-F]{6} ")
