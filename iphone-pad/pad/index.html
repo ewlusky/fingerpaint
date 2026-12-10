@@ -14,7 +14,8 @@
 <!-- iPhone Pad: an MPE pad for the iPhone. Every finger gets its own MIDI channel (2 to 16) with pitch bend (glide),
      CC74 (slide) and channel pressure, like a Lightpad in MPE mode. Pressure comes from the finger's contact size or,
      on the foam stand, from how far the phone tilts (and rolls, on the pivot stand: two fingers, two pressures);
-     strike (velocity) from the bump the motion sensors feel, or from how fast the touch grows.
+     strike (velocity) from the bump the motion sensors feel, or from how fast the touch grows. Where the screen
+     measures force (an Apple Pencil on an iPad, the 3D Touch iPhones 6s to XS), the page uses that instead.
      SPDX-License-Identifier: MIT - Copyright (c) 2026 Evan (ewlusky). -->
 <style>
 *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -214,7 +215,7 @@ function panic() {
 
 // --------------------------------------------------------------------------------------------- the sensors ---
 // Finger size: Safari gives each touch the contact's radius (UIKit's majorRadius), in a few coarse steps.
-const R = { lo: Infinity, hi: 0, seen: new Map(), last: 0, force: 0, any: false };
+const R = { lo: Infinity, hi: 0, seen: new Map(), last: 0, force: 0, any: false, forceSeen: false };   // force: 0 on screens without a force sensor
 function noteRadius(r) {
   if (!(r > 0)) return;
   R.any = true; R.last = r;
@@ -309,13 +310,14 @@ function strikeOf(v, until) {
   return { s01, n, env, rate, ang, acc, L, x };
 }
 function logMap(x, lo, hi) { if (!(x > lo)) return 0; if (x >= hi) return 1; return Math.log(x / lo) / Math.log(hi / lo); }
-function strikeSrc() { const s = S.strike; return s !== 'auto' ? s : M.on ? 'motion' : R.any ? 'size' : 'fixed'; }
-function pressSrc() { const p = S.pressure; return p !== 'auto' ? p : M.on && M.orient && S.stand !== 'table' ? 'tilt' : 'size'; }
+function strikeSrc() { const s = S.strike; return s !== 'auto' ? s : R.forceSeen ? 'force' : M.on ? 'motion' : R.any ? 'size' : 'fixed'; }
+function pressSrc() { const p = S.pressure; return p !== 'auto' ? p : R.forceSeen ? 'force' : M.on && M.orient && S.stand !== 'table' ? 'tilt' : 'size'; }
 function velocityOf(v) {
   const src = strikeSrc();
   let s01;
   if (src === 'motion') { v.strike = strikeOf(v); s01 = v.strike.s01; }
-  else if (src === 'size') s01 = sizeMap(Math.max(v.r0, v.rMax));   // the biggest contact in the first strikeWait ms: a hard tap flattens the finger sooner
+  else if (src === 'force' && v.fMax > 0) s01 = v.fMax;   // the strongest force in the first strikeWait ms
+  else if (src === 'size' || src === 'force') s01 = sizeMap(Math.max(v.r0, v.rMax));   // (a finger on an iPad: no force)   // the biggest contact in the first strikeWait ms: a hard tap flattens the finger sooner
   else return clamp(S.fixedVel | 0, 1, 127);
   return clamp(Math.round(S.velFloor + (127 - S.velFloor) * Math.pow(s01, S.velCurve)), 1, 127);
 }
@@ -357,7 +359,8 @@ function pivotShares(d) {
   for (const v of voices.values()) if (v.on) v.pTilt = clamp(v.pTilt, 0, 1);
 }
 function pressureNow(v, src) {
-  const p = src === 'tilt' ? v.pTilt : src === 'size' ? v.pSize : src === 'both' ? Math.max(v.pTilt, v.pSize) : 0;
+  const p = src === 'tilt' ? v.pTilt : src === 'size' ? v.pSize : src === 'both' ? Math.max(v.pTilt, v.pSize) :
+    src === 'force' ? (v.fMax > 0 ? v.f : v.pSize) : 0;   // force from a Pencil or 3D Touch; a finger on an iPad has none
   return src === 'off' ? 0 : clamp(Math.round(127 * Math.pow(clamp(p, 0, 1), S.pressCurve)), 0, 127);
 }
 
@@ -397,12 +400,12 @@ function touchStart(id, x, y, r, force) {
   if (!cell) return;
   const note = noteAt(cell.c, cell.r);
   if (note < 0 || note > 127) return;
-  noteRadius(r); R.force = force || 0;
-  const v = { id, cell, note, x0: x, y0: y, x, y, r0: r, r, rMax: r, t0: performance.now(), on: true, sounding: false, ch: 0, vel: 0,
+  noteRadius(r); noteForce(force);
+  const v = { id, cell, note, x0: x, y0: y, x, y, r0: r, r, rMax: r, f: force || 0, fMax: force || 0, t0: performance.now(), on: true, sounding: false, ch: 0, vel: 0,
               bend: 8192, cc: -1, pr: 0, pSize: sizeMap(r), pTilt: 0, w: 1, trail: [], dirty: false, tMove: 0, timer: 0, strike: null };
   voices.set(id, v);
-  const ss = strikeSrc();             // motion: time to feel the bump; size: time to see the finger flatten
-  if ((ss === 'motion' || ss === 'size') && S.strikeWait > 0) v.timer = setTimeout(() => sound(v), S.strikeWait);
+  const ss = strikeSrc();             // motion: time to feel the bump; size: time to see the finger flatten; force: its peak
+  if ((ss === 'motion' || ss === 'size' || ss === 'force') && S.strikeWait > 0) v.timer = setTimeout(() => sound(v), S.strikeWait);
   else sound(v);
 }
 function sound(v) {
@@ -430,12 +433,14 @@ function sound(v) {
                     pr: v.pr, src: strikeSrc(), env: st.env, rate: st.rate, ang: st.ang, acc: st.acc, L: st.L, n: st.n });
   }
 }
-function touchMove(id, x, y, r) {
+function noteForce(f) { R.force = f || 0; if (f > 0) R.forceSeen = true; }
+function touchMove(id, x, y, r, force) {
   if (CAL.active) { CAL.move(id, x, y, r); return; }
   const v = voices.get(id);
   if (!v || !v.on) return;
   v.x = x; v.y = y;
   if (r > 0) { v.r = r; if (r > v.rMax) v.rMax = r; noteRadius(r); }
+  if (force > 0 || v.f > 0) { v.f = force || 0; if (v.f > v.fMax) v.fMax = v.f; noteForce(force); }
   if (v.sounding) { v.dirty = true; moves(v, performance.now()); }
 }
 function moves(v, now) {               // at most one bend and one slide a finger every 6 ms; the next frame sends the rest
@@ -475,14 +480,14 @@ function onTouch(e) {
   for (const t of e.changedTouches) {
     const r = t.radiusX || t.webkitRadiusX || 0;
     if (e.type === 'touchstart') touchStart(t.identifier, t.clientX, t.clientY, r, t.force);
-    else if (e.type === 'touchmove') touchMove(t.identifier, t.clientX, t.clientY, r);
+    else if (e.type === 'touchmove' || e.type === 'touchforcechange') touchMove(t.identifier, t.clientX, t.clientY, r, t.force);
     else touchEnd(t.identifier);
     if (REC.on) REC.rows.push({ k: 't', e: e.type.slice(5), t: +performance.now().toFixed(1), id: t.identifier, x: Math.round(t.clientX), y: Math.round(t.clientY), r, f: t.force });
   }
   if (e.type === 'touchend') firstTouchDone();
   else synth.unlock();
 }
-for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) cv.addEventListener(ev, onTouch, { passive: false });
+for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'touchforcechange']) cv.addEventListener(ev, onTouch, { passive: false });
 // a mouse (testing on a computer): one finger at middle size
 let mouseDown = false;
 cv.addEventListener('mousedown', e => { mouseDown = true; synth.unlock(); touchStart('m', e.clientX, e.clientY, 0, 0); });
@@ -669,7 +674,7 @@ function meter(src) {
   if (M.orient && M.base != null) parts.push('tilt ' + ((M.beta - M.base) * (S.cal.tiltSign || 1)).toFixed(2) + '°');
   if (S.stand === 'pivot' && M.gamma != null && M.gbase != null) parts.push('roll ' + (M.gamma - M.gbase).toFixed(2) + '°');
   if (lastVel) parts.push('vel ' + lastVel);
-  parts.push(src === 'tilt' ? 'P:tilt' : src === 'size' ? 'P:size' : src === 'both' ? 'P:both' : 'P:off');
+  parts.push(src === 'tilt' ? 'P:tilt' : src === 'size' ? 'P:size' : src === 'both' ? 'P:both' : src === 'force' ? 'P:force' : 'P:off');
   $('meter').textContent = parts.join('  ');
 }
 let flashT = 0;
@@ -695,8 +700,8 @@ const MENU = [
   ['Key', 'key', NOTE.map((n, i) => [i, n])],
   ['Scale (the lit pads)', 'scale', Object.entries(SCALES).map(([k, s]) => [k, s[0]])],
   ['Phone sits on', 'stand', [['stand', 'Tilt stand'], ['pivot', 'Pivot stand (tips and rolls)'], ['table', 'Table or lap']]],
-  ['Pressure from', 'pressure', [['auto', 'Auto'], ['tilt', 'Tilt (stand)'], ['size', 'Finger size'], ['both', 'Both'], ['off', 'Off']]],
-  ['Strike (velocity) from', 'strike', [['auto', 'Auto'], ['motion', 'Motion'], ['size', 'Finger size'], ['fixed', 'Fixed']]],
+  ['Pressure from', 'pressure', [['auto', 'Auto'], ['tilt', 'Tilt (stand)'], ['size', 'Finger size'], ['both', 'Both'], ['force', 'Screen force'], ['off', 'Off']]],
+  ['Strike (velocity) from', 'strike', [['auto', 'Auto'], ['motion', 'Motion'], ['size', 'Finger size'], ['force', 'Screen force'], ['fixed', 'Fixed']]],
   ['Glide (pitch bend)', 'glide', [[true, 'On'], [false, 'Off']]],
   ['Slide (CC74)', 'slide', [['abs', 'Whole pad'], ['rel', 'From the touch'], ['off', 'Off']]],
   ['MIDI', null],
@@ -732,6 +737,7 @@ function openMenu() {
     '<p class="note">Notes go out as MPE: channel 1 manages, each finger gets its own channel from 2 to 16 with pitch bend (glide), CC74 (slide) and channel pressure. ' +
     'The 5×5 grid is laid out like a Lightpad (C3 up, five semitones a row), so FINGERPAINT reads it as its pad.</p>' +
     '<p class="note">An iPhone follows at most five fingers: a sixth makes iOS cancel every touch, so all notes stop.</p>' +
+    '<p class="note">Screen force: an Apple Pencil on an iPad, or an iPhone with 3D Touch (6s to XS), reports real force; Auto then uses it for pressure and strike. This iPhone reports none.</p>' +
     '<p class="note">For a full-screen pad: Share, Add to Home Screen. To stop edge swipes while playing: Settings › Accessibility › Guided Access, then triple-click the side button.</p>';
   m.innerHTML = h;
   m.hidden = false;

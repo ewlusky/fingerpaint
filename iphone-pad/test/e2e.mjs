@@ -212,6 +212,26 @@ try {
   const vStay = await velOf(false), vGrow = await velOf(true), vLate = await velOf(true, true);
   ok(vStay > 0 && vGrow > vStay + 40, `a touch that flattens fast plays louder: stays small ${vStay}, grows in the first frames ${vGrow}`);
   ok(vLate === vStay, `growth after the first frames does not change the strike (${vLate})`);
+
+  console.log('screen force (Apple Pencil, 3D Touch): pressure and strike');
+  await page3.evaluate(() => { const S = window.iphonePad.S; S.strike = 'auto'; S.pressure = 'auto'; });
+  let fx = 0;                              // (each move shifts a pixel: Chromium drops a touchmove that changes nothing but force)
+  const tf = (type, f) => cdp3.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: q.x + (type === 'touchMove' ? ++fx : 0), y: q.y, radiusX: 10, radiusY: 10, force: f, id: 30 }] });
+  since();
+  await tf('touchStart', 0.2);
+  await sleep(5);
+  await tf('touchMove', 0.8);              // reaches the page inside the strike window
+  await sleep(200);
+  let fm = since();
+  const fOn = fm.find(x => (x[0] & 0xF0) === 0x90);
+  ok(fOn && fOn[2] === 110, `strike from the peak force in the window (0.8): velocity ${fOn && fOn[2]} (want 110)`);
+  const fch = fOn ? fOn[0] & 15 : -1, lastP = mm => { let v = null; for (const x of mm) if (x[0] === (0xD0 | fch)) v = x[1]; return v; };
+  await tf('touchMove', 0.3); await sleep(120);
+  const p1 = lastP(since());
+  await tf('touchMove', 0.9); await sleep(120);
+  const p2 = lastP(since());
+  ok(p1 === 38 && p2 === 114, `pressure follows the force: 0.3 gives ${p1} (want 38), 0.9 gives ${p2} (want 114)`);
+  await tf('touchEnd'); await sleep(80);
   await browser.close();
 } catch (e) {
   fails++; console.log('  FAIL', e.stack || e);

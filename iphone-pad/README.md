@@ -15,6 +15,9 @@ The iPhone has no pressure sensor (no 3D Touch since the iPhone 11), so the page
   spring under each bottom corner. Now a press tips the phone and also rolls it towards the side it is on, so the page
   gets two sums, enough to give two fingers each their own pressure (one finger on each side, or two in one column).
   With three or more fingers it shares out the rest as the hinge stand does.
+- **Screen force**, where there is one: an Apple Pencil on an iPad, or an iPhone with 3D Touch (6s to XS), reports
+  real force to Safari, and Auto then takes pressure and strike from it (a finger on an iPad has none and falls back
+  to its size). The iPhone 18 Pro Max reports none.
 
 Safari has no Web MIDI, so a small bridge on the PC serves the page over the home Wi-Fi and plays what it sends into
 the FM-1 on USB and into a virtual MIDI port called **iPhone Pad** (for the VIBE Playground, a DAW or anything else).
@@ -87,7 +90,7 @@ port, a dry run that prints the MIDI instead (`--dry`), a dump of every message 
 `node test/e2e.mjs` starts the bridge as a dry run and plays touches and fake motion into the page in headless
 Chromium (it needs Playwright, which playing does not), then checks the MIDI: the MPE setup, the order of bend, slide
 and pressure before each note, glide, slide, pressure from finger size and from tilt, two fingers' own pressures on
-the pivot stand, strike from the stand's swing and from how big the touch gets in its first frames, two fingers on two
-channels, held notes let go when the page goes away.
+the pivot stand, pressure and strike from screen force, strike from the stand's swing and from how big the touch gets
+in its first frames, two fingers on two channels, held notes let go when the page goes away.
 
 MIT licence, as FINGERPAINT.
