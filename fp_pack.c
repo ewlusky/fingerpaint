@@ -505,7 +505,7 @@ static int frames_of(const uint8_t *b, int n, int *rate, int *bpf)
 /* ---- the load's steps ------------------------------------------------------------------------------------------ */
 enum { L_IDLE, L_PRESET, L_SFZ, L_KDIR, L_KXML, L_COLOURS, L_FREE, L_SIZE, L_FILE, L_DECODE };
 static struct { int step, slot, si, dec, cap, used, nreg, kind, drums, ksize; uint32_t blocks, wait; float lift;
-                char dir[VIBE_MEDIA_PATH], sfz[VIBE_MEDIA_PATH], col[VIBE_MEDIA_PATH], pre[VIBE_MEDIA_PATH], fit[24];
+                char dir[VIBE_MEDIA_PATH], sfz[VIBE_MEDIA_PATH], col[VIBE_MEDIA_PATH], pre[VIBE_MEDIA_PATH], fit[48], name[PK_NAME];
                 int ncol, peak; uint32_t colv[16]; } L;
 static uint32_t gen_next = 1, sgen[FP_PACKS];
 uint32_t pk_gen(int slot) { return slot >= 0 && slot < FP_PACKS ? sgen[slot] : 0; }
@@ -597,20 +597,14 @@ static int kit_build(const char *xml, const char *name)
   }
   int S = nb > 4 ? 4 : nb > 0 ? 2 : sstr(name, "2x2") ? 2 : 4;
   L.ksize = S;
-  /* SampIndex against the files' numbers: whichever offset finds the most */
-  int mi = 1 << 30, mn = 1 << 30;
-  for (int j = 0; j < nb; j++) if (kit[j] && idx[j] >= 0 && idx[j] < mi) mi = idx[j];
-  for (int i = 0; i < kf_n; i++) if (KF[i].nnn >= 0 && KF[i].nnn < mn) mn = KF[i].nnn;
-  int cand[4] = { 0, 1, -1, mi < (1 << 30) && mn < (1 << 30) ? mn - mi : 0 }, off = 0, best = 0;
-  for (int c = 0; c < 4; c++) {
-    int hit = 0;
-    for (int j = 0; j < nb; j++) if (kit[j] && idx[j] >= 0) for (int i = 0; i < kf_n; i++) if (KF[i].nnn == idx[j] + cand[c]) { hit++; break; }
-    if (hit > best) { best = hit; off = cand[c]; }
-  }
+  /* SampIndex = the file's number, as it is in every one of the 22 sample kits of Evan's twenty NOISE packs (checked 12-10:
+     most count from 001, the Groove kits from 000; a SampIndex with no such file, as pad 15 of Happy Clap Drum Kit, is silent) */
+  int best = 0;
+  for (int j = 0; j < nb; j++) if (kit[j] && idx[j] >= 0) for (int i = 0; i < kf_n; i++) if (KF[i].nnn == idx[j]) { best++; break; }
   int grp[16];
   for (int j = 0; j < S * S; j++) {
     grp[j] = -1;
-    if (best) { if (j < nb && kit[j] && idx[j] >= 0) for (int i = 0; i < kf_n; i++) if (KF[i].nnn == idx[j] + off) { grp[j] = KF[i].grp; break; } }
+    if (best) { if (j < nb && kit[j] && idx[j] >= 0) for (int i = 0; i < kf_n; i++) if (KF[i].nnn == idx[j]) { grp[j] = KF[i].grp; break; } }
     else if (j < kf_groups) grp[j] = j;                  /* (no patch says: the folder's sounds in their order) */
   }
   /* the regions: each sound's samples (its velocity layers) on each of its squares */
@@ -728,7 +722,7 @@ static void load_begin(int slot, int kind, const char *sfz, const char *col, con
   scpy(L.sfz, sfz, sizeof L.sfz); scpy(L.col, col, sizeof L.col); scpy(L.pre, pre, sizeof L.pre);
   memset(&tmp, 0, sizeof tmp);
   for (int r = 0; r < FP_PREG; r++) RX[r].drop = 0;
-  scpy(tmp.name, name, sizeof tmp.name);
+  scpy(tmp.name, name, sizeof tmp.name); scpy(L.name, name, sizeof L.name);   /* (tmp.name: the screen's 23; L.name: whole, to find it again) */
   tmp.cat = CAT_KEYS; tmp.drums = drums; tmp.cut = 132; tmp.scut = 18; tmp.pcut = 6; tmp.vcut = 10; tmp.pamp = 0.4f; tmp.atk = 0.002f; tmp.rel = 0.35f; tmp.gain = 0.9f;
   pk.busy = 1; pk.slot = slot; pk.progress = 0; say("LOADING");
   if (kind == PF_EQUATOR) { rd_start(L.pre, tbuf, PK_TEXT); L.step = L_PRESET; }
@@ -806,17 +800,20 @@ static void finish(void)
   int sl = L.slot;
   pk.sncol[sl] = L.ncol; for (int i = 0; i < L.ncol; i++) pk.scol[sl][i] = L.colv[i];
   pk.ksize[sl] = S;
-  for (int sq = 0; sq < 16; sq++) {               /* a kit: each square's colour (NOISE's list: entry 0 = top left) */
-    int j = S == 4 ? sq : (sq / 8) * 2 + (sq % 4) / 2, ci = S ? (S - 1 - j / S) * S + j % S : 0;
-    pk.sqcol[sl][sq] = S && L.ncol >= S * S ? L.colv[ci] & 0xffffffu : 0;
+  /* a kit: each square's colour (NOISE's list: entry 0 = top left). 16 colours: one a square; 4: one a quarter (a 2 x 2 kit,
+     also the ones whose .Multisynth has 16 patches, played as 16 squares) */
+  int CS = !S ? 0 : L.ncol >= 16 ? 4 : L.ncol >= 4 ? 2 : 0;
+  for (int sq = 0; sq < 16; sq++) {
+    int j = CS == 4 ? sq : (sq / 8) * 2 + (sq % 4) / 2, ci = CS ? (CS - 1 - j / CS) * CS + j % CS : 0;
+    pk.sqcol[sl][sq] = CS ? L.colv[ci] & 0xffffffu : 0;
   }
   scpy(pk.fit[sl], L.fit, sizeof pk.fit[sl]);
   sgen[sl] = gen_next++;
   fp_pack_ready(sl, sgen[sl]);
-  pk.loaded[sl] = 1; scpy(pk.sname[sl], tmp.name, PK_NAME); pk.sdrums[sl] = L.drums;
+  pk.loaded[sl] = 1; scpy(pk.sname[sl], L.name, PK_NAME); pk.sdrums[sl] = L.drums;
   ps_remember(sl);
   L.step = L_IDLE; pk.busy = 0; pk.progress = 1;
-  char m[48]; scpy(m, "LOADED", sizeof m); if (L.fit[0]) { scat(m, " (", sizeof m); scat(m, L.fit, sizeof m); scat(m, ")", sizeof m); }
+  char m[64]; scpy(m, "LOADED", sizeof m); if (L.fit[0]) { scat(m, " (", sizeof m); scat(m, L.fit, sizeof m); scat(m, ")", sizeof m); }
   say(m);
 }
 static void load_step(void)
@@ -861,7 +858,7 @@ static void load_step(void)
   case L_KXML: {
     int r = rd_step(); if (!r) return;
     if (r > 0) fbuf[rd.got] = 0; else fbuf[0] = 0;
-    L.nreg = kit_build((const char *)fbuf, tmp.name);
+    L.nreg = kit_build((const char *)fbuf, L.name);
     if (!L.nreg) { load_fail("NO SAMPLES IN THIS KIT"); return; }
     after_regions();
     return; }
@@ -1030,7 +1027,7 @@ static void ps_remember(int slot)                  /* (a sound just loaded into 
 {
   pk_saved *e = &ps.s[slot]; memset(e, 0, sizeof *e);
   if (L.kind == PF_SFZ && pk.preset < 0) { if (slen(L.sfz) < PS_PATH) scpy(e->sfz, L.sfz, PS_PATH); }
-  else if (slen(L.dir) < PS_PATH) { scpy(e->dir, L.dir, PS_PATH); scpy(e->name, tmp.name, PK_NAME); }
+  else if (slen(L.dir) < PS_PATH) { scpy(e->dir, L.dir, PS_PATH); scpy(e->name, L.name, PK_NAME); }
   ps_save();
 }
 int pk_saved_slot(int slot) { return slot >= 0 && slot < FP_PACKS && (ps.s[slot].name[0] || ps.s[slot].sfz[0]); }

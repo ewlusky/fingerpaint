@@ -6,7 +6,7 @@
         <VObjectArray name="params" count="4">
           <SynthParamTuple name="VoiceCount" val="1" />
           <SynthParamTuple name="SampContext" val="KitFolder" />
-          <SynthParamTuple name="SampIndex" val="1" />
+          <SynthParamTuple name="SampIndex" val="0" />
           <SynthParamTuple name="Cutoff" val="100.0 %" />
         </VObjectArray>
       </SynthPreset>
@@ -16,7 +16,7 @@
         <VObjectArray name="params" count="4">
           <SynthParamTuple name="VoiceCount" val="1" />
           <SynthParamTuple name="SampContext" val="KitFolder" />
-          <SynthParamTuple name="SampIndex" val="2" />
+          <SynthParamTuple name="SampIndex" val="1" />
           <SynthParamTuple name="Cutoff" val="100.0 %" />
         </VObjectArray>
       </SynthPreset>
@@ -26,7 +26,7 @@
         <VObjectArray name="params" count="4">
           <SynthParamTuple name="VoiceCount" val="1" />
           <SynthParamTuple name="SampContext" val="KitFolder" />
-          <SynthParamTuple name="SampIndex" val="3" />
+          <SynthParamTuple name="SampIndex" val="2" />
           <SynthParamTuple name="Cutoff" val="100.0 %" />
         </VObjectArray>
       </SynthPreset>
@@ -36,7 +36,7 @@
         <VObjectArray name="params" count="4">
           <SynthParamTuple name="VoiceCount" val="1" />
           <SynthParamTuple name="SampContext" val="KitFolder" />
-          <SynthParamTuple name="SampIndex" val="4" />
+          <SynthParamTuple name="SampIndex" val="3" />
           <SynthParamTuple name="Cutoff" val="100.0 %" />
         </VObjectArray>
       </SynthPreset>

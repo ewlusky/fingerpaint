@@ -68,7 +68,7 @@ export default (S) => {
   S.touch(8.8, 9, 39, 0.3, { press: 0.5, vel: 0.95 });  // square 3: the Tick, hard layer (91-127): 880 Hz
   S.touch(9.2, 9, 44, 0.3, { press: 0.5, vel: 0.9 });   // square 8: a Factory patch: silent
   S.shot(9.6, 'packs_kit');
-  S.enc(9.8, DATA, 2); S.button(9.9, VB.ENTER);          // Test Kit 2x2: into part 4's slot
+  S.enc(9.8, DATA, 2); S.button(9.9, VB.ENTER);          // Test Groove Kit Long Name 2x2: into part 4's slot
   S.at(10.8, () => { at.p4b = S.value('p4_sound'); at.words2 = Array.from({ length: 16 }, (_, p) => S.lpHeapWord(p)); });
   S.touch(11.0, 9, 36, 0.4, { press: 0.5, vel: 0.9 });  // square 0: sound A (bottom left quarter), 110 Hz
   S.touch(11.5, 9, 41, 0.4, { press: 0.5, vel: 0.9 });  // square 5: the same quarter

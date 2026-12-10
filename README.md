@@ -303,6 +303,10 @@ firmware. DATA walks the list, ENTER opens a folder or a pack and loads a sound 
 - **After a restart** each part's pack sound loads again by itself once its card is there (`fingerpaint.packs`
   remembers the pack's folder and the sound's name).
 - Loading runs a slice a frame, so the sound never stops while a pack loads; the old sound in that slot stops first.
+- **Checked against real packs**: `tools/packs/packcheck.mjs` runs the firmware's own loader over a folder of packs on a
+  computer (read only) and loads and plays every sound. Over twenty NOISE packs (272 sounds): all 157 sounds that have
+  samples load and sound, 78 of them fitted, the slowest in about 5 s; 92 are synth only and 23 name samples their
+  pack doesn't have. Kits' SampIndex is the file's number in all 22 sample kits.
 
 ## Controls
 

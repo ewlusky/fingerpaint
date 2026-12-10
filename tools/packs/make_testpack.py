@@ -110,7 +110,8 @@ def main():
     colours(os.path.join(E, 'Colours', 'Test Lead.colours'), [0x3D8BFF, 0xFF8A3D])
     colours(os.path.join(E, 'Colours', 'Test Synth.colours'), [0x9B59FF, 0x59FFC8])
     colours(os.path.join(E, 'Colours', 'Test Factory.colours'), [0xFFD23D, 0xFF3D7A])
-    # a 4 x 4 kit: SampIndex counts from 0, the files from 001; pad 3 has two velocity layers; pads 4-15 Factory (silent)
+    # a 4 x 4 kit: SampIndex = the file's number (from 001, as in NOISE's kits); pad 3 has two velocity layers; pads 4-15
+    # Factory (silent)
     K = os.path.join(M, 'Presets')
     r4 = os.path.join(K, 'Test Kit 4x4.Multisynth.resources')
     write_wav(os.path.join(r4, '001 Test Kick.wav'), tone(55, 0.4, amp=0.9, decay=0.12, attack=0.001))
@@ -118,16 +119,18 @@ def main():
     write_wav(os.path.join(r4, '003 Test Hat.wav'), noise(0.05, amp=0.5, decay=0.012))
     write_flac(os.path.join(r4, '004 Test Tick-1-90.flac'), tone(440, 0.3, amp=0.6, decay=0.15), ch=2)
     write_wav(os.path.join(r4, '005 Test Tick-91-127.wav'), tone(880, 0.3, amp=0.6, decay=0.15), ch=2, bits=24)
-    multisynth(os.path.join(K, 'Test Kit 4x4.Multisynth'), [('KitFolder', 0), ('KitFolder', 1), ('KitFolder', 2), ('KitFolder', 3)] + [('Factory', 9)] * 12)
+    multisynth(os.path.join(K, 'Test Kit 4x4.Multisynth'), [('KitFolder', 1), ('KitFolder', 2), ('KitFolder', 3), ('KitFolder', 4)] + [('Factory', 9)] * 12)
     colours(os.path.join(M, 'Colours', 'Test Kit 4x4.colours'),
             [0x1F77FF, 0x2EE6C8, 0xFF7A1F, 0xFF7A1F, 0x1F77FF, 0x2EE6C8, 0xFF7A1F, 0xFF7A1F,
              0xE83FA8, 0xE83FA8, 0x3F8FE8, 0xE83FA8, 0x1F77FF, 0xB847D6, 0xFF7A1F, 0xB847D6])
-    # a 2 x 2 kit: four sounds, each a quarter of the pad; SampIndex counts from 1 here
-    r2 = os.path.join(K, 'Test Kit 2x2.Multisynth.resources')
+    # a 2 x 2 kit: four sounds, each a quarter of the pad; files and SampIndex from 000, as NOISE's Groove kits; a name of
+    # 24+ characters (the slot shows 23: it must still be found again by its whole name)
+    G2 = 'Test Groove Kit Long Name 2x2'
+    r2 = os.path.join(K, G2 + '.Multisynth.resources')
     for i, f in enumerate((110, 220, 330, 660)):
-        write_wav(os.path.join(r2, '%03d Test Drum %s.wav' % (i + 1, 'ABCD'[i])), tone(f, 0.4, amp=0.7, decay=0.2))
-    multisynth(os.path.join(K, 'Test Kit 2x2.Multisynth'), [('KitFolder', i + 1) for i in range(4)])
-    colours(os.path.join(M, 'Colours', 'Test Kit 2x2.colours'), [0xF2C12E, 0x2EF27A, 0xF22E6B, 0x8C2EF2])
+        write_wav(os.path.join(r2, '%03d Test Drum %s.wav' % (i, 'ABCD'[i])), tone(f, 0.4, amp=0.7, decay=0.2))
+    multisynth(os.path.join(K, G2 + '.Multisynth'), [('KitFolder', i) for i in range(4)])
+    colours(os.path.join(M, 'Colours', G2 + '.colours'), [0xF2C12E, 0x2EF27A, 0xF22E6B, 0x8C2EF2])
     # a kit of synth patches only (no .resources folder)
     multisynth(os.path.join(K, 'Test Synth Kit 4x4.Multisynth'), [('Factory', i) for i in range(16)])
     colours(os.path.join(M, 'Colours', 'Test Synth Kit 4x4.colours'), [0x777777] * 16)
@@ -139,7 +142,7 @@ def main():
          + pre('Equator', 'Test Factory', 'Equator/Presets/Test Factory.equatorpreset', 'Equator/Colours/Test Factory.colours')
          + pre('Multisynth', 'Test Kit 4x4', 'Multisynth/Presets/Test Kit 4x4.Multisynth', 'Multisynth/Colours/Test Kit 4x4.colours')
          + pre('Multisynth', 'Test Synth Kit 4x4', 'Multisynth/Presets/Test Synth Kit 4x4.Multisynth', 'Multisynth/Colours/Test Synth Kit 4x4.colours')
-         + pre('Multisynth', 'Test Kit 2x2', 'Multisynth/Presets/Test Kit 2x2.Multisynth', 'Multisynth/Colours/Test Kit 2x2.colours')
+         + pre('Multisynth', G2, 'Multisynth/Presets/%s.Multisynth' % G2, 'Multisynth/Colours/%s.colours' % G2)
          + '<File engine="Equator" path="Equator/Samples/Test Lead Set/Test Lead Set.sfz"/>\n<Author>FINGERPAINT tests</Author>\n</SoundPack>\n')
     print('made', OUT)
 

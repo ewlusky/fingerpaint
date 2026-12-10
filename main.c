@@ -854,7 +854,7 @@ static void grid_looks(uint32_t ms)
     fgrid_screen(w, 16, sweep);
     return;
   }
-  if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= pk.ksize[pks] * pk.ksize[pks] && g == 4) {
+  if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= 4 && g == 4) {
                                                      /* a pack's kit: its own colours, as NOISE put them (fp_pack.c turned its list,
                                                         from the top left, into squares from the bottom left; a 2 x 2 kit in quarters) */
     for (int sq = 0; sq < 16; sq++) w[grid_pad_of(sq, 4)] = FGRID_OWN | pk.sqcol[pks][sq];

@@ -44,12 +44,12 @@ typedef struct {
   int busy;                            /* 1 while a sound loads */
   int slot, preset;                    /* where to, what */
   float progress;                      /* 0..1 */
-  char msg[48];                        /* the last thing worth saying ("LOADED", "NO SAMPLES FOUND" ...) */
+  char msg[64];                        /* the last thing worth saying ("LOADED", "NO SAMPLES FOUND" ...) */
   /* what each slot holds */
   int loaded[4]; char sname[4][PK_NAME]; int sdrums[4]; int sncol[4]; uint32_t scol[4][16];
   int ksize[4];                        /* a kit's own grid: 4 (4 x 4) or 2 (2 x 2, each sound a quarter of the pad); 0 melodic */
   uint32_t sqcol[4][16];               /* a kit: each square's colour, square 0 = bottom left (NOISE's list starts top left) */
-  char fit[4][24];                     /* what the slot had to give up to fit ("" = nothing) */
+  char fit[4][48];                     /* what the slot had to give up to fit ("" = nothing) */
 } pk_state;
 extern pk_state pk;
 

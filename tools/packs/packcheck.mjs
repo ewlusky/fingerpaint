@@ -25,7 +25,7 @@ let inst;
 inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmFile)), { env: {
   vibe_host_log: () => {}, vibe_host_request: () => {},
   vibe_host_store: (op, np, nl, dp, len) => {
-    if (op >= 6 && op <= 12) return media.store(op, inst.exports.memory.buffer, np, nl, dp, len);
+    if (op >= 6 && op <= 12) { const t = performance.now(), r = media.store(op, inst.exports.memory.buffer, np, nl, dp, len); hostMs += performance.now() - t; return r; }
     const name = Buffer.from(inst.exports.memory.buffer, np, nl).toString(), f = store.get(name);
     if (op === 0) { if (!f) return -1; const n = Math.min(len, f.length); new Uint8Array(inst.exports.memory.buffer, dp, n).set(f.subarray(0, n)); return n; }
     if (op === 1) { store.set(name, Buffer.from(new Uint8Array(inst.exports.memory.buffer, dp, len))); return 0; }
@@ -37,14 +37,19 @@ if (!e.fp_pack_report) { console.log('this fingerpaint.wasm has no fp_pack_repor
 e.vibe_wasm_init(SR);
 media.add('card', { dir: path.resolve(dir), label: 'PACKS' });
 
-let blocks = 0, drawMax = 0, peak = 0, nan = 0;
+// draw time: all of vibe_wasm_draw, and without the time this emulator spends in the file system (its reads are synchronous
+// file opens here, on Windows each one can take milliseconds; a real host hands over bytes it has already fetched)
+let blocks = 0, drawMax = 0, wasmMax = 0, over4 = 0, draws = 0, peak = 0, nan = 0, hostMs = 0;
 function run(n) {
   for (let i = 0; i < n; i++) {
     for (const m of media.events()) e.vibe_wasm_event(12, m.id, m.down, m.value, 0);
     e.vibe_wasm_audio(BLOCK, 0);
     const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
     for (let k = 0; k < BLOCK; k++) { const v = io[256 + k], w = io[512 + k]; if (!Number.isFinite(v) || !Number.isFinite(w)) nan++; else peak = Math.max(peak, Math.abs(v), Math.abs(w)); }
-    if (++blocks % 6 === 0) { const t = performance.now(); e.vibe_wasm_draw(); drawMax = Math.max(drawMax, performance.now() - t); }
+    if (++blocks % 6 === 0) {
+      hostMs = 0; const t = performance.now(); e.vibe_wasm_draw(); const d = performance.now() - t, w = d - hostMs;
+      drawMax = Math.max(drawMax, d); wasmMax = Math.max(wasmMax, w); draws++; if (w > 4) over4++;
+    }
   }
 }
 function report() {
@@ -75,8 +80,8 @@ const out = { wasm: path.basename(wasmFile), folder: path.resolve(dir), when: ne
 let n = 0;
 for (const pk of packs) {
   if (only && pk.name !== only) continue;
-  const rows = report().rows, row = rows.find((x) => x.name === pk.name);
-  if (!row) continue;
+  const rows = report().rows, row = rows.find((x) => x.kind === 0 && x.name === pk.name);
+  if (!row) { console.log(`== ${pk.name}: NOT FOUND in the folder list (skipped)`); out.packs.push({ name: pk.name, missing: true, sounds: [] }); continue; }
   e.fp_pack_cmd(1, row.i, 0);
   const t0 = blocks;
   until((r) => r.sounds.length && r.sounds.every((s) => s.ok !== -1) && !r.scan, 60 * SR / BLOCK);
@@ -86,11 +91,11 @@ for (const pk of packs) {
     if (n++ >= maxSounds) break;
     const S = { name: s.name, kind: s.drums ? 'kit' : 'melodic', status: s.ok === 1 ? 'loadable' : s.ok === 0 ? 'synth' : 'not in pack', colours: s.ncol };
     if (s.ok === 1) {
-      const b0 = blocks, w0 = performance.now(), d0 = drawMax; drawMax = 0;
+      const b0 = blocks, w0 = performance.now(), d0 = drawMax, m0 = wasmMax; drawMax = 0; wasmMax = 0;
       e.fp_pack_cmd(3, s.i, 0);
       until((r) => !r.busy, 120 * SR / BLOCK);
       const r = report(), sl = r.slots[0];
-      S.load_s = secs(blocks - b0); S.wall_ms = Math.round(performance.now() - w0); S.draw_max_ms = +drawMax.toFixed(2); drawMax = Math.max(d0, drawMax);
+      S.load_s = secs(blocks - b0); S.wall_ms = Math.round(performance.now() - w0); S.draw_max_ms = +drawMax.toFixed(2); S.draw_wasm_max_ms = +wasmMax.toFixed(2); drawMax = Math.max(d0, drawMax); wasmMax = Math.max(m0, wasmMax);
       S.msg = r.msg; S.loaded = !!sl.loaded && sl.name === s.name; S.regions = sl.regions; S.fit = sl.fit; S.ksize = sl.ksize; S.shift = sl.shift;
       if (S.loaded && s.drums) S.pads = r.pads;
       if (S.loaded) S.regs = r.regs.slice(0, 12);
@@ -106,16 +111,17 @@ for (const pk of packs) {
     console.log(`  ${S.name.padEnd(30)} ${S.kind.padEnd(7)} ${S.status === 'loadable' ? (S.loaded ? `LOADED ${S.load_s}s ${S.regions} regions${S.fit !== '-' ? ' (' + S.fit + ')' : ''} peak ${S.peak}${S.silent ? ' SILENT' : ''}${S.broken_numbers ? ' NaN!' : ''}` : 'FAILED: ' + S.msg) : S.status}`);
   }
   out.packs.push(P);
-  e.fp_pack_cmd(2, 0, 0); until((r) => !r.pack && r.rows.some((x) => x.kind === 3), 4000);
+  e.fp_pack_cmd(2, 0, 0);                               // back up: wait for the folder's own list (the pack's rows linger a few blocks)
+  until((r) => !r.pack && packs.every((q) => r.rows.some((x) => x.kind === 0 && x.name === q.name)), 4000);
   if (n >= maxSounds) break;
 }
 const all = out.packs.flatMap((p) => p.sounds), cnt = (f) => all.filter(f).length;
 out.summary = {
-  packs: out.packs.length, sounds: all.length, loadable: cnt((s) => s.status === 'loadable'), loaded: cnt((s) => s.loaded),
+  packs: out.packs.filter((p) => !p.missing).length, packs_missing: out.packs.filter((p) => p.missing).length, sounds: all.length, loadable: cnt((s) => s.status === 'loadable'), loaded: cnt((s) => s.loaded),
   failed: cnt((s) => s.status === 'loadable' && !s.loaded), silent: cnt((s) => s.silent), broken_numbers: cnt((s) => s.broken_numbers),
   synth_only: cnt((s) => s.status === 'synth'), not_in_pack: cnt((s) => s.status === 'not in pack'),
   fitted: cnt((s) => s.fit && s.fit !== '-'), slowest_load_s: Math.max(0, ...all.map((s) => s.load_s || 0)),
-  draw_max_ms: Math.max(0, ...all.map((s) => s.draw_max_ms || 0)), media: media.count && { list: media.count.list, stat: media.count.stat, read: media.count.read, mb: +(media.count.bytesRead / 1e6).toFixed(1) },
+  draw_max_ms: +drawMax.toFixed(2), draw_wasm_max_ms: +wasmMax.toFixed(2), draws_over_4ms: over4, draws, media: media.count && { list: media.count.list, stat: media.count.stat, read: media.count.read, mb: +(media.count.bytesRead / 1e6).toFixed(1) },
 };
 fs.writeFileSync(outFile, JSON.stringify(out, null, 1));
 console.log('\n' + JSON.stringify(out.summary));

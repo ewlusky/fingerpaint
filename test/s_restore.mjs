@@ -9,7 +9,7 @@ export function store() {
   const put = (k, dir, name, sfz) => { body.write(dir, k * ent); body.write(name, k * ent + PATH); body.write(sfz, k * ent + PATH + NAME); };
   put(0, 'card/TestPack', 'Test Lead', '');
   put(1, '', '', 'card/TestPack/Equator/Samples/Test Lead Set/Test Lead Set.sfz');
-  put(3, 'card/TestPack', 'Test Kit 2x2', '');
+  put(3, 'card/TestPack', 'Test Groove Kit Long Name 2x2', '');   // (24+ characters: found again by its whole name)
   const head = Buffer.alloc(8); head.writeUInt32LE(0x31534B50, 0); head.writeUInt32LE(fnv(body), 4);
   const e = Buffer.alloc(8); e.writeUInt32LE(fnv(Buffer.from('p3_sound')), 0); e.writeFloatLE(32, 4);   // part 3 on slot 3's sound
   const st = Buffer.alloc(12); st.writeUInt32LE(0x33535046, 0); st.writeUInt32LE(1, 4); st.writeUInt32LE((fnv(e) ^ 1) >>> 0, 8);
