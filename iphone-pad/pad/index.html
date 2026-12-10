@@ -13,7 +13,8 @@
 <title>iPhone Pad</title>
 <!-- iPhone Pad: an MPE pad for the iPhone. Every finger gets its own MIDI channel (2 to 16) with pitch bend (glide),
      CC74 (slide) and channel pressure, like a Lightpad in MPE mode. Pressure comes from the finger's contact size or,
-     on the foam stand, from how far the phone tilts; strike (velocity) from the bump the motion sensors feel.
+     on the foam stand, from how far the phone tilts (and rolls, on the pivot stand: two fingers, two pressures);
+     strike (velocity) from the bump the motion sensors feel, or from how fast the touch grows.
      SPDX-License-Identifier: MIT - Copyright (c) 2026 Evan (ewlusky). -->
 <style>
 *{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
@@ -92,6 +93,8 @@ const DEF = {
   cal: {
     rLo: 0, rHi: 0,                    // finger radius (CSS px) of a light touch and a firm press; 0 = learn while playing
     tiltFull: 0.035 / PX_MM, tiltSign: 1,   // tilt (degrees) a pixel of lever at a full press, and which way it goes
+    rollFull: 20 * 0.035 / PX_MM,      // pivot stand: roll (degrees) a pixel left or right of the middle at a full press
+                                       // (signed; 0 = the phone does not roll). About (150 mm / 33 mm)² times the tilt
     strikeLo: 0.0002, strikeHi: 0.003, // stand: strike size (degrees of swing a pixel of lever), soft and hard
     accLo: 0.3, accHi: 4,              // table: the bump (m/s²), soft and hard
     wn: 69,                            // the stand's ring (rad/s: about 11 Hz)
@@ -226,9 +229,9 @@ function sizeMap(r) {
   return clamp((r - lo) / Math.max(2, hi - lo), 0, 1);
 }
 // Motion: Safari sends the gyro, the accelerometer and the phone's angle 60 times a second (secure page only).
-const M = { on: false, orient: false, ring: [], beta: null, base: null, rate: 0, acc: 0, n: 0, hz: 0, hzT: 0, lastRelease: 0, wanted: false };
+const M = { on: false, orient: false, ring: [], beta: null, base: null, gamma: null, gbase: null, rate: 0, acc: 0, n: 0, hz: 0, hzT: 0, lastRelease: 0, wanted: false };
 try { M.wanted = localStorage.getItem('iphonepad.motion') === '1'; } catch (e) { /* */ }
-function onOrient(e) { if (e.beta == null) return; M.beta = e.beta; M.orient = true; }
+function onOrient(e) { if (e.beta == null) return; M.beta = e.beta; if (e.gamma != null) M.gamma = e.gamma; M.orient = true; }
 function onMotion(e) {
   const now = performance.now(), rr = e.rotationRate, a = e.acceleration;
   if (!rr && !a) return;
@@ -236,15 +239,17 @@ function onMotion(e) {
   if (now - M.hzT > 1000) { M.hz = M.n * 1000 / (now - M.hzT || 1000); M.n = 0; M.hzT = now; }
   // the size of the turn, whatever the axes are called (iOS and the spec name them differently)
   const rm = rr ? Math.hypot(rr.alpha || 0, rr.beta || 0, rr.gamma || 0) : 0;
-  const s = { t: now, rm, az: a ? a.z || 0 : 0, b: M.beta };
+  const s = { t: now, rm, az: a ? a.z || 0 : 0, b: M.beta, g: M.gamma };
   M.ring.push(s);
   while (M.ring.length && now - M.ring[0].t > 800) M.ring.shift();
   M.rate = rm; M.acc = s.az;
-  if (M.beta != null) {                // the angle at rest: followed while no finger is down (and the foam has settled)
+  if (M.beta != null) {                // the angles at rest: followed while no finger is down (and the foam has settled)
+    const rest = voices.size === 0 && !CAL.active && now - M.lastRelease > 350;
     if (M.base == null) M.base = M.beta;
-    else if (voices.size === 0 && !CAL.active && now - M.lastRelease > 350) M.base += (M.beta - M.base) * 0.1;
+    else if (rest) M.base += (M.beta - M.base) * 0.1;
+    if (M.gamma != null) { if (M.gbase == null) M.gbase = M.gamma; else if (rest) M.gbase += (M.gamma - M.gbase) * 0.1; }
   }
-  if (REC.on) REC.rows.push({ k: 'm', t: +now.toFixed(1), b: M.beta == null ? null : +M.beta.toFixed(3), rm: +rm.toFixed(2), az: +s.az.toFixed(3) });
+  if (REC.on) REC.rows.push({ k: 'm', t: +now.toFixed(1), b: M.beta == null ? null : +M.beta.toFixed(3), g: M.gamma == null ? null : +M.gamma.toFixed(3), rm: +rm.toFixed(2), az: +s.az.toFixed(3) });
 }
 let motionAttached = false;
 function attachMotion() {
@@ -277,32 +282,40 @@ if (window.isSecureContext && !(window.DeviceMotionEvent && typeof DeviceMotionE
 // Strike from the bump. On the foam stand a tap sets the phone swinging (about 11 times a second): the swing's size,
 // from the angle and the turn rate together (sqrt(angle² + (rate/ωn)²) does not care where in the swing the 60 Hz
 // samples fall), divided by how far from the pivot the finger hit. On a table: the accelerometer's bump.
+// On the pivot stand the phone also rolls: the roll joins the angle, and a tap off the middle line counts as a longer
+// lever, because the narrow phone rolls more easily than it tips (a tap's swing grows with sqrt(compliance / inertia):
+// the roll's compliance from calibration, the phone's inertia about its long axis about 1/17.5 of that about its top).
+function rollOk() { return S.stand === 'pivot' && Math.abs(S.cal.rollFull) > 1e-5 && M.gamma != null && M.gbase != null; }
+function strikeLever(x, y) {
+  const ly = lever(y);
+  return rollOk() ? Math.hypot(ly, (x - G.W / 2) * Math.sqrt(Math.abs(S.cal.rollFull / S.cal.tiltFull) * 17.5)) : ly;
+}
 function strikeOf(v, until) {
-  const from = v.t0 - 45, wn = S.cal.wn || 69;
-  let ref = M.base;
-  for (const s of M.ring) if (s.t <= v.t0 - 30 && s.b != null) ref = s.b;   // the angle just before this finger came
+  const from = v.t0 - 45, wn = S.cal.wn || 69, roll = rollOk();
+  let ref = M.base, gref = M.gbase;
+  for (const s of M.ring) if (s.t <= v.t0 - 30 && s.b != null) { ref = s.b; if (s.g != null) gref = s.g; }   // the angles just before this finger came
   let env = 0, rate = 0, ang = 0, acc = 0, n = 0;
   for (const s of M.ring) {
     if (s.t < from || (until && s.t > until)) continue;
     n++;
-    const r = Math.max(0, s.rm - S.cal.noiseRate), a = s.b != null && ref != null ? Math.abs(s.b - ref) : 0;
+    const r = Math.max(0, s.rm - S.cal.noiseRate), a = Math.hypot(s.b != null && ref != null ? s.b - ref : 0, roll && s.g != null && gref != null ? s.g - gref : 0);
     env = Math.max(env, Math.hypot(a, r / wn));   // deg/s over rad/s: degrees of swing
     rate = Math.max(rate, r); ang = Math.max(ang, a); acc = Math.max(acc, Math.abs(s.az));
   }
-  const L = lever(v.y0);
-  const stand = S.stand === 'stand';
+  const L = strikeLever(v.x0, v.y0);
+  const stand = S.stand !== 'table';
   const x = stand ? env / L : acc;
   const s01 = logMap(x, stand ? S.cal.strikeLo : S.cal.accLo, stand ? S.cal.strikeHi : S.cal.accHi);
   return { s01, n, env, rate, ang, acc, L, x };
 }
 function logMap(x, lo, hi) { if (!(x > lo)) return 0; if (x >= hi) return 1; return Math.log(x / lo) / Math.log(hi / lo); }
 function strikeSrc() { const s = S.strike; return s !== 'auto' ? s : M.on ? 'motion' : R.any ? 'size' : 'fixed'; }
-function pressSrc() { const p = S.pressure; return p !== 'auto' ? p : M.on && M.orient && S.stand === 'stand' ? 'tilt' : 'size'; }
+function pressSrc() { const p = S.pressure; return p !== 'auto' ? p : M.on && M.orient && S.stand !== 'table' ? 'tilt' : 'size'; }
 function velocityOf(v) {
   const src = strikeSrc();
   let s01;
   if (src === 'motion') { v.strike = strikeOf(v); s01 = v.strike.s01; }
-  else if (src === 'size') s01 = sizeMap(Math.max(v.r0, v.r));
+  else if (src === 'size') s01 = sizeMap(Math.max(v.r0, v.rMax));   // the biggest contact in the first strikeWait ms: a hard tap flattens the finger sooner
   else return clamp(S.fixedVel | 0, 1, 127);
   return clamp(Math.round(S.velFloor + (127 - S.velFloor) * Math.pow(s01, S.velCurve)), 1, 127);
 }
@@ -315,7 +328,33 @@ function tiltShares() {
   for (const v of voices.values()) if (v.on) { v.w = 0.5 + v.pSize; sum += v.w * lever(v.y); }
   if (sum <= 0) return false;
   for (const v of voices.values()) if (v.on) v.pTilt = clamp(v.w * d / (sum * S.cal.tiltFull), 0, 1);
+  if (rollOk()) pivotShares(d);
   return true;
+}
+// The pivot stand (one point under the top middle, a foam spring under each bottom corner) tips AND rolls, so it gives
+// two sums: tilt = tiltFull·Σ p_i·Ly_i and roll = rollFull·Σ p_i·Lx_i (Ly from the pivot down, Lx from the middle line,
+// p = 0..1 of a full press). Two fingers: two equations, two unknowns. One finger: the best fit of both. Three or more:
+// the solution closest to the one-axis shares above. In symbols p = p0 + W·Aᵀ(A·W·Aᵀ + λI)⁻¹(b − A·p0) in degrees,
+// then any finger that comes out below zero is set to zero and the rest solved again.
+function pivotShares(d) {
+  const tF = S.cal.tiltFull, rF = S.cal.rollFull, gr = M.gamma - M.gbase;
+  const dg = Math.sign(gr) * Math.max(0, Math.abs(gr) - 0.02);
+  let act = [...voices.values()].filter(v => v.on);
+  for (const v of act) { v.a1 = tF * lever(v.y); v.a2 = rF * (v.x - G.W / 2); }
+  for (let pass = 0; pass < 6 && act.length; pass++) {
+    let sw = 0;
+    for (const v of act) sw += v.w * v.a1;
+    for (const v of act) v.p0 = sw > 0 ? v.w * d / sw : 0;   // the one-axis shares, among the fingers still in
+    let e1 = d, e2 = dg, m11 = 4e-4, m12 = 0, m22 = 4e-4;   // λ: (0.02°)², the angles' noise
+    for (const v of act) { e1 -= v.a1 * v.p0; e2 -= v.a2 * v.p0; m11 += v.w * v.a1 * v.a1; m12 += v.w * v.a1 * v.a2; m22 += v.w * v.a2 * v.a2; }
+    const det = m11 * m22 - m12 * m12, y1 = (m22 * e1 - m12 * e2) / det, y2 = (m11 * e2 - m12 * e1) / det;
+    let worst = null;
+    for (const v of act) { v.pTilt = v.p0 + v.w * (v.a1 * y1 + v.a2 * y2); if (v.pTilt < 0 && (!worst || v.pTilt < worst.pTilt)) worst = v; }
+    if (!worst) break;
+    worst.pTilt = 0;
+    act = act.filter(v => v !== worst);
+  }
+  for (const v of voices.values()) if (v.on) v.pTilt = clamp(v.pTilt, 0, 1);
 }
 function pressureNow(v, src) {
   const p = src === 'tilt' ? v.pTilt : src === 'size' ? v.pSize : src === 'both' ? Math.max(v.pTilt, v.pSize) : 0;
@@ -359,10 +398,11 @@ function touchStart(id, x, y, r, force) {
   const note = noteAt(cell.c, cell.r);
   if (note < 0 || note > 127) return;
   noteRadius(r); R.force = force || 0;
-  const v = { id, cell, note, x0: x, y0: y, x, y, r0: r, r, t0: performance.now(), on: true, sounding: false, ch: 0, vel: 0,
+  const v = { id, cell, note, x0: x, y0: y, x, y, r0: r, r, rMax: r, t0: performance.now(), on: true, sounding: false, ch: 0, vel: 0,
               bend: 8192, cc: -1, pr: 0, pSize: sizeMap(r), pTilt: 0, w: 1, trail: [], dirty: false, tMove: 0, timer: 0, strike: null };
   voices.set(id, v);
-  if (strikeSrc() === 'motion' && S.strikeWait > 0) v.timer = setTimeout(() => sound(v), S.strikeWait);
+  const ss = strikeSrc();             // motion: time to feel the bump; size: time to see the finger flatten
+  if ((ss === 'motion' || ss === 'size') && S.strikeWait > 0) v.timer = setTimeout(() => sound(v), S.strikeWait);
   else sound(v);
 }
 function sound(v) {
@@ -386,7 +426,7 @@ function sound(v) {
   v.sounding = true;
   if (REC.on) {
     const st = v.strike || {};
-    REC.rows.push({ k: 'on', t: +v.t0.toFixed(1), at: +performance.now().toFixed(1), ch: v.ch + 1, note: v.note, vel: v.vel, r0: v.r0,
+    REC.rows.push({ k: 'on', t: +v.t0.toFixed(1), at: +performance.now().toFixed(1), ch: v.ch + 1, note: v.note, vel: v.vel, r0: v.r0, rMax: v.rMax,
                     pr: v.pr, src: strikeSrc(), env: st.env, rate: st.rate, ang: st.ang, acc: st.acc, L: st.L, n: st.n });
   }
 }
@@ -395,7 +435,7 @@ function touchMove(id, x, y, r) {
   const v = voices.get(id);
   if (!v || !v.on) return;
   v.x = x; v.y = y;
-  if (r > 0) { v.r = r; noteRadius(r); }
+  if (r > 0) { v.r = r; if (r > v.rMax) v.rMax = r; noteRadius(r); }
   if (v.sounding) { v.dirty = true; moves(v, performance.now()); }
 }
 function moves(v, now) {               // at most one bend and one slide a finger every 6 ms; the next frame sends the rest
@@ -627,6 +667,7 @@ setInterval(showConn, 1000);
 function meter(src) {
   const parts = [];
   if (M.orient && M.base != null) parts.push('tilt ' + ((M.beta - M.base) * (S.cal.tiltSign || 1)).toFixed(2) + '°');
+  if (S.stand === 'pivot' && M.gamma != null && M.gbase != null) parts.push('roll ' + (M.gamma - M.gbase).toFixed(2) + '°');
   if (lastVel) parts.push('vel ' + lastVel);
   parts.push(src === 'tilt' ? 'P:tilt' : src === 'size' ? 'P:size' : src === 'both' ? 'P:both' : 'P:off');
   $('meter').textContent = parts.join('  ');
@@ -653,7 +694,7 @@ const MENU = [
   ['Layout', 'layout', Object.entries(LAYOUTS).map(([k, l]) => [k, l.name])],
   ['Key', 'key', NOTE.map((n, i) => [i, n])],
   ['Scale (the lit pads)', 'scale', Object.entries(SCALES).map(([k, s]) => [k, s[0]])],
-  ['Phone sits on', 'stand', [['stand', 'Tilt stand'], ['table', 'Table or lap']]],
+  ['Phone sits on', 'stand', [['stand', 'Tilt stand'], ['pivot', 'Pivot stand (tips and rolls)'], ['table', 'Table or lap']]],
   ['Pressure from', 'pressure', [['auto', 'Auto'], ['tilt', 'Tilt (stand)'], ['size', 'Finger size'], ['both', 'Both'], ['off', 'Off']]],
   ['Strike (velocity) from', 'strike', [['auto', 'Auto'], ['motion', 'Motion'], ['size', 'Finger size'], ['fixed', 'Fixed']]],
   ['Glide (pitch bend)', 'glide', [[true, 'On'], [false, 'Off']]],
@@ -690,6 +731,7 @@ function openMenu() {
     `<p class="note">${calNote()}</p>` +
     '<p class="note">Notes go out as MPE: channel 1 manages, each finger gets its own channel from 2 to 16 with pitch bend (glide), CC74 (slide) and channel pressure. ' +
     'The 5×5 grid is laid out like a Lightpad (C3 up, five semitones a row), so FINGERPAINT reads it as its pad.</p>' +
+    '<p class="note">An iPhone follows at most five fingers: a sixth makes iOS cancel every touch, so all notes stop.</p>' +
     '<p class="note">For a full-screen pad: Share, Add to Home Screen. To stop edge swipes while playing: Settings › Accessibility › Guided Access, then triple-click the side button.</p>';
   m.innerHTML = h;
   m.hidden = false;
@@ -722,7 +764,8 @@ function calNote() {
   const c = S.cal;
   if (!c.when) return 'The stand is not calibrated yet: the defaults are guesses. Calibrate it once on the stand (one minute).';
   return `Calibrated ${new Date(c.when).toLocaleString()}: light touch ${c.rLo.toFixed(1)} px, firm ${c.rHi.toFixed(1)} px; full press ${(c.tiltFull * PX_MM * 100).toFixed(1)}° per 100 mm; ` +
-    `strike ${(c.strikeLo * 1000).toFixed(2)}–${(c.strikeHi * 1000).toFixed(2)} m°/px; ring ${(c.wn / 2 / Math.PI).toFixed(1)} Hz.`;
+    `strike ${(c.strikeLo * 1000).toFixed(2)}–${(c.strikeHi * 1000).toFixed(2)} m°/px; ring ${(c.wn / 2 / Math.PI).toFixed(1)} Hz` +
+    (S.stand !== 'pivot' ? '.' : c.rollFull ? `; roll ${(Math.abs(c.rollFull) * PX_MM * 100).toFixed(1)}° per 100 mm sideways.` : '; the phone did not roll: pressure from the tilt alone.');
 }
 
 // ------------------------------------------------------------------------------------------ calibration ---
@@ -745,7 +788,11 @@ const CAL = {
   begin() {
     const st = this.steps[this.step];
     this.t = performance.now(); this.taps = []; this.hold = null; this.rest = [];
-    $('calTxt').innerHTML = `<b>Calibrate ${this.step + 1} of 4</b><br>${st.text}` + (!M.on && st.id !== 'light' ? '<br><span class="note">Motion is off: only finger size can be measured.</span>' : '');
+    // on the pivot stand the press is in the bottom right corner: it tips and rolls the phone, so it measures both
+    const pivotPress = st.id === 'press' && S.stand === 'pivot';
+    this.target = { c: pivotPress ? G.cols - 1 : Math.floor(G.cols / 2), r: 0 };
+    const text = pivotPress ? st.text.replace('Press it', 'Press the white pad (bottom right)') : st.text;
+    $('calTxt').innerHTML = `<b>Calibrate ${this.step + 1} of 4</b><br>${text}` + (!M.on && st.id !== 'light' ? '<br><span class="note">Motion is off: only finger size can be measured.</span>' : '');
     $('calBar').style.width = '0';
   },
   next() { this.step++; if (this.step >= this.steps.length) this.finish(); else this.begin(); },
@@ -758,17 +805,20 @@ const CAL = {
         if (rs.length > 10) {
           const rates = rs.map(s => s.rm).sort((a, b) => a - b);
           this.res.noise = Math.max(0.25, rates[Math.floor(rates.length * 0.95)] * 1.3);
-          const bs = rs.filter(s => s.b != null).map(s => s.b);
+          const bs = rs.filter(s => s.b != null).map(s => s.b), gs = rs.filter(s => s.g != null).map(s => s.g);
           if (bs.length) M.base = bs.reduce((a, b) => a + b, 0) / bs.length;
+          if (gs.length) M.gbase = gs.reduce((a, b) => a + b, 0) / gs.length;
         }
         this.next();
       }
     } else if (st.id === 'press' && this.hold) {
       const h = this.hold, d = M.beta != null && M.base != null ? M.beta - M.base : 0;
+      const dg = M.gamma != null && M.gbase != null ? M.gamma - M.gbase : 0;
       if (Math.abs(d) > Math.abs(h.maxD)) h.maxD = d;
+      if (Math.abs(dg) > Math.abs(h.maxG)) h.maxG = dg;
       const f = (now - h.t0) / st.hold;
       $('calBar').style.width = Math.min(100, f * 100) + '%';
-      if (f >= 1) { this.res.press = { maxD: h.maxD, rMax: h.rMax, L: lever(h.y) }; this.hold = null; this.next(); }
+      if (f >= 1) { this.res.press = { maxD: h.maxD, maxG: h.maxG, rMax: h.rMax, L: lever(h.y), Lx: h.x - G.W / 2 }; this.hold = null; this.next(); }
     }
     // the target pad glows white
     const x = G.x + this.target.c * G.cell, y = G.y + (G.rows - 1 - this.target.r) * G.cell;
@@ -778,7 +828,7 @@ const CAL = {
     const st = this.steps[this.step], t0 = performance.now();
     noteRadius(r);
     this.touches.set(id, { t0, x, y, r0: r, rMax: r });
-    if (st.id === 'press') this.hold = { t0, y, maxD: 0, rMax: r, id };
+    if (st.id === 'press') this.hold = { t0, x, y, maxD: 0, maxG: 0, rMax: r, id };
     if (st.id === 'light' || st.id === 'hard') {
       setTimeout(() => {               // the swing has rung by then: keep the samples around the tap
         const tc = this.touches.get(id) || { r0: r, rMax: r };
@@ -826,6 +876,9 @@ const CAL = {
       c.tiltSign = res.press.maxD > 0 ? 1 : -1;
       c.tiltFull = Math.abs(res.press.maxD) * 0.9 / res.press.L;
     }
+    if (M.on && res.press && S.stand === 'pivot') {   // signed: which way a press right of the middle rolls the phone
+      c.rollFull = Math.abs(res.press.maxG) > 0.08 && Math.abs(res.press.Lx) > 20 ? res.press.maxG * 0.9 / res.press.Lx : 0;
+    }
     c.when = Date.now();
     saveSettings();
     $('calTxt').innerHTML = '<b>Done.</b><br>' + calNote();
@@ -852,6 +905,7 @@ function sensors(now) {
     `touch radius ${R.last.toFixed(1)} px  force ${(+R.force || 0).toFixed(2)}  fingers ${voices.size}\n` +
     `radii seen: ${seen || 'none yet'}\n` +
     `motion ${M.on ? M.hz.toFixed(0) + ' Hz' : 'off'}  beta ${M.beta == null ? '-' : M.beta.toFixed(2)}°  rest ${M.base == null ? '-' : M.base.toFixed(2)}°  turn ${M.rate.toFixed(1)}°/s  bump ${M.acc.toFixed(2)} m/s²\n` +
+    `gamma ${M.gamma == null ? '-' : M.gamma.toFixed(2)}°  rest ${M.gbase == null ? '-' : M.gbase.toFixed(2)}°${S.stand === 'pivot' ? '  (pivot stand: roll is the second axis)' : ''}\n` +
     `last vel ${lastVel}  ${st ? `strike env ${st.env.toFixed(3)}° L ${(st.L / PX_MM).toFixed(0)} mm (${st.n} samples)` : ''}\n` +
     `MIDI ${OUT.n} msgs  ${net.ok ? 'PC ' + (net.rtt == null ? '…' : Math.round(net.rtt) + ' ms') : 'no PC'}`;
   const w = sensCv.width = Math.round(sensCv.clientWidth * G.dpr), h = sensCv.height = Math.round(sensCv.clientHeight * G.dpr);
@@ -865,8 +919,9 @@ function sensors(now) {
   line(s => s.rm, '#5be08a', 1 / 60);
   line(s => s.b != null && M.base != null ? s.b - M.base : 0, '#4f8cff', 1 / 3);
   line(s => s.az, '#ff4fa3', 1 / 4);
+  if (S.stand === 'pivot') line(s => s.g != null && M.gbase != null ? s.g - M.gbase : 0, '#f0b54a', 1 / 3);
   sg.fillStyle = '#9b9bb0'; sg.font = `${10 * G.dpr}px ui-monospace,monospace`;
-  sg.fillText('green: turn (60°/s full)  blue: tilt (3°)  pink: bump (4 m/s²)  last 0.8 s', 4, h - 4);
+  sg.fillText('green: turn (60°/s full)  blue: tilt (3°)' + (S.stand === 'pivot' ? '  amber: roll (3°)' : '') + '  pink: bump (4 m/s²)  last 0.8 s', 4, h - 4);
 }
 const REC = {
   on: false, rows: [], timer: 0,
@@ -890,7 +945,7 @@ layout();
 showConn();
 connect();
 requestAnimationFrame(frame);
-window.iphonePad = { get S() { return S; }, voices, M, R, net, CAL, OUT, layout, strikeOf, sizeMap, get G() { return G; } };   // for tests and curious minds
+window.iphonePad = { get S() { return S; }, voices, M, R, net, CAL, OUT, layout, lever, strikeOf, strikeLever, sizeMap, tiltShares, get G() { return G; } };   // for tests and curious minds
 </script>
 </body>
 </html>
