@@ -20,7 +20,23 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**1.3.3** (not yet released): every knob now does something on every sound. A knob audit (each knob at 0 against 1)
+**What is new in 1.4.0** (released 10 December 2026): your own sample packs, FINGERPAINT's own program on the
+Lightpad, a PAD FEEL that runs the right way, and every knob with a job.
+
+- **PACKS** (the SOUND page's sixth tab, or K2 there) plays **SFZ instruments and ROLI NOISE packs from your own
+  folder**: the VIBE's card or a stick, or the folder you give the browser or the plugin. Each part has its own slot, so
+  four parts can hold four pack sounds. NOISE packs come with NOISE's layout and colours: melodic sounds with their
+  STRIKE, PRESS, GLIDE, SLIDE and LIFT wiring, kits pad for pad with their velocity layers. Nothing of a pack is built
+  into the firmware. See [Packs](#packs-your-own-sample-packs-noise-style-vibe-sdk-13).
+- **The Lightpad runs FINGERPAINT GRID**, FINGERPAINT's own program (details under 1.3.3 below): every part has its
+  own screen in NOISE's colours, the lightest tap plays at once and glows, and the side button held turns the pad into
+  the sixteen effects.
+- **PAD FEEL runs the right way.** On the Lightpad a lower press setting is the more sensitive one, so SOFT now sets
+  press 40 (it set 127, the least sensitive). Checked on a real pad: medium taps give about four to five times the
+  pressure they gave before, so pressure, trails and the sound's answer to pressure come in much sooner.
+- Everything in 1.3.2 and 1.3.3 below: every knob does something on every sound, and the fixes from a code review.
+
+**1.3.3**: every knob now does something on every sound. A knob audit (each knob at 0 against 1)
 found some that did next to nothing, and each one has a job now. Where they sit in the middle, which is how FINGERPAINT
 starts, nothing sounds different, the demo included:
 
@@ -52,7 +68,7 @@ starts, nothing sounds different, the demo included:
 The room's fit at very high host rates (1.3.2) now lives in the shared engine itself, so the FM-1 edition has it too.
 Up to 192 kHz, and on the FM-1, the room is laid out exactly as before.
 
-**1.3.2** (not yet released; 1.3.1 is the release) changes no sound: all the test scenarios give the same samples as
+**1.3.2** changes no sound: all the test scenarios give the same samples as
 1.3.1. It is what a code review and hours of random playing under memory checkers found. A host running at
 352.8 or 384 kHz made the room write past its memory (its eight lines are now laid out to fit at any rate), and one
 note whose velocity arrived as "not a number" from a host silenced FINGERPAINT until it was loaded again (every value
