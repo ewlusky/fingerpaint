@@ -280,6 +280,30 @@ into one voice), CHAOS and EMBERS (a wave of twelve points that wanders). SQUEEZ
 by pressure: no pressure, little sound. SUB PRESS, ACID SLIDE, GROWL BASS and PULSE HERO play one note at a time. In a
 kit, pressure after the hit rolls the drum.
 
+## Packs: your own sample packs, NOISE style (VIBE, SDK 13)
+
+The SOUND page's sixth tab, **PACKS** (or K2 on the SOUND page), reads sample packs from a folder at run time: the
+VIBE's card or a stick, the folder you give the browser or the plugin. Nothing of a pack is ever built into the
+firmware. DATA walks the list, ENTER opens a folder or a pack and loads a sound into the **selected part's own slot**
+(PACK 1-4, one per part, so each part can hold a different pack sound). The part plays it at once.
+
+- **ROLI NOISE packs as their zips unpack** (a folder with `<pack>.manifest`): each melodic sound is an Equator preset;
+  FINGERPAINT follows the sampler module that is switched on to its sample set (`Equator/Samples/<set>/<set>.sfz`,
+  FLAC or WAV) and sets STRIKE, PRESS, GLIDE, SLIDE and LIFT from what the preset wires them to. A kit (`.Multisynth`)
+  plays the samples of its `.Multisynth.resources` folder, pad for pad as its patches name them, with velocity layers
+  from the file names; a 2 x 2 kit fills the pad in quarters, as NOISE showed it.
+- **NOISE's colours**: every sound brings its `.colours`. A melodic sound lights the Lightpad with its two-colour
+  gradient (root white, out-of-scale notes dim), a kit lights each pad in its own colour; the list shows them too.
+- **Sounds with no samples** (Equator presets that are synth only, kits of synth patches, sets from a library that is
+  not in the pack) stay in the list, dimmed, marked SYNTH or NOT HERE.
+- **Any other folder of `.sfz` files** works too (SFZ: regions, groups, keys, velocities, loops, offsets, volume,
+  tune, transpose; samples FLAC or WAV, 8-32 bits, any rate, mono or stereo).
+- **Room**: each slot holds 4 M samples (95 s at 44.1 kHz). A bigger sound is fitted, and the loader says how: one
+  velocity layer, then (sustained sounds) half the rate and fewer zones, or (one-shots) shorter samples with a fade.
+- **After a restart** each part's pack sound loads again by itself once its card is there (`fingerpaint.packs`
+  remembers the pack's folder and the sound's name).
+- Loading runs a slice a frame, so the sound never stops while a pack loads; the old sound in that slot stops first.
+
 ## Controls
 
 | Control | Does |
@@ -418,7 +442,11 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
 stage's strike, lift and DEMO button), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
-glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it), `s_packs`
+(a made-up pack in NOISE's layout, `test/packs/TestPack` made by `tools/packs/make_testpack.py`, read through the SDK's
+own media host emulator: an Equator preset's set at the right pitch from a FLAC and a looped 24-bit WAV, a synth-only
+and a missing set refused, a 4 x 4 kit with its velocity layers and colours, a 2 x 2 kit in quarters, a set four times
+too big fitted with a fade at the cut), `s_restore` (the packs back after a restart). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -426,7 +454,9 @@ stops nothing: it builds the firmware's C with the SDK's C for this computer, un
 sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held notes at 8 kHz to 768 kHz in blocks of
 1 to 256 frames; a host's broken numbers (NaN and infinite velocities, encoder turns and pointer places); SysEx of
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
-host must hold exactly the notes FINGERPAINT believes it sent. GitHub runs it, the build, vibe-check and every
+host must hold exactly the notes FINGERPAINT believes it sent; and the pack loader (`packs`), with a media host of its
+own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
+`.sfz` and XML, too many regions and sounds). GitHub runs it, the build, vibe-check and every
 scenario on each push (`.github/workflows/vibe-build.yml`).
 
 ## Good to know
@@ -445,6 +475,9 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Licence
 
 MIT, © 2026 Evan (ewlusky). See [LICENSE](LICENSE).
+
+FLAC decoding: [dr_flac](https://github.com/mackron/dr_libs) by David Reid (public domain or MIT No Attribution, in
+`third_party/`). `test/media-host.mjs` is the VIBE FM SDK's own (Apache-2.0, Sven Trogus).
 
 Built with the VIBE FM SDK. VIBE FM is a trademark of its owner. ROLI and Lightpad are trademarks of their owner; this
 firmware is an independent project and is not affiliated with or endorsed by them.

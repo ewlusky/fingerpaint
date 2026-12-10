@@ -518,7 +518,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
         int d = dk * 256 + dv;
         if (d < bd) { bd = d; best = j; }
       }
-      if (!g || best < 0 || !fp_pk_pcm) { v->on = 0; break; }
+      if (!g || best < 0 || !fp_pk_pcm || (pi->drums && bd >= 256)) { v->on = 0; break; }   /* (a kit's pad with no sample is silent) */
       v->pk = (uint8_t)k; v->reg = (uint8_t)best; v->pkgen = g; v->spos = 0; v->sfr = 0; v->sdc = 0;
     }
 #endif

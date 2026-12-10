@@ -14,6 +14,11 @@
  *   midiout <block> <every>  MIDI OUT switched off and on every <every> blocks while the demo plays (each "on" sends
  *                            the 95 messages of the MPE set-up, then every sounding note): the host holds exactly the
  *                            notes the firmware believes it sent, and none is left on at the end
+ *   packs <dir>              every pack in <dir> (served as a media source by this host: lists, stat, reads in
+ *                            pieces, every new thing "not yet" first) opened, each of its sounds looked at and loaded
+ *                            into slot 1 while the audio runs, a few notes played: each slot's regions inside its part
+ *                            of the pool, loops inside their samples, no broken numbers (test/host_test.sh gives it the
+ *                            test pack and a pack of broken files: cut FLACs, lying WAV headers, odd .sfz and XML)
  *
  * One case a process (a firmware starts once). test/host_test.sh builds and runs them; the vibe-build workflow calls it.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
@@ -36,10 +41,77 @@ void *vibe_wasm_midi_out(void);
 uint8_t *vibe_wasm_sysex_buf(void);
 void vibe_wasm_sysex_in(int n);
 
-/* ---- the host: nothing stored, no media ---- */
+/* ---- the host: nothing stored; media only for "packs": one source, "card", a folder ---- */
+#include <dirent.h>
+#include <sys/stat.h>
+#include <strings.h>
+#include "../fp_pack.h"
 void vibe_host_log(const char *s, int len) { (void)s; (void)len; }
 void vibe_host_request(int what) { (void)what; }
-int vibe_host_store(int op, const char *name, int nl, void *data, int len) { (void)op; (void)name; (void)nl; (void)data; (void)len; return -1; }
+static const char *media_dir;
+static long media_calls, media_pending;
+static int media_abs(const char *name, int nl, char *out, int max)   /* "card/a/b" -> <dir>/a/b */
+{
+  if (nl < 4 || memcmp(name, "card", 4) || (nl > 4 && name[4] != '/')) return 0;
+  int k = snprintf(out, (size_t)max, "%s", media_dir);
+  for (int i = 4; i < nl && k < max - 1; i++) out[k++] = name[i];
+  out[k] = 0;
+  while (k > 1 && out[k - 1] == '/') out[--k] = 0;
+  return strstr(out, "/..") == 0;
+}
+static int media_wait(int op, const char *name, int nl)            /* each new thing: "not yet" once */
+{
+  static char seen[4096][96]; static int n;
+  char t[96]; snprintf(t, sizeof t, "%d|%.*s", op, nl > 90 ? 90 : nl, name);
+  for (int i = 0; i < n; i++) if (!strcmp(seen[i], t)) return 0;
+  if (n < 4096) strcpy(seen[n++], t);
+  media_pending++; return 1;
+}
+typedef struct { char name[256]; int dir; long size; } m_ent;
+static int m_cmp(const void *a, const void *b) { const m_ent *x = a, *y = b; return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name); }
+int vibe_host_store(int op, const char *name, int nl, void *data, int len)
+{
+  if (!media_dir) return -1;
+  media_calls++;
+  unsigned char *d = data; char abs[2048];
+  if (op == 6) { int w = snprintf((char *)d, (size_t)len, "card\t\tTEST\n"); return w < len ? w : 0; }
+  if (op < 7 || op > 9 || !media_abs(name, nl, abs, sizeof abs)) return -1;
+  if (op != 9 && media_wait(op, name, nl)) return -2;
+  if (op == 7) {
+    if (len < 4) return -1;
+    unsigned skip = d[0] | d[1] << 8 | d[2] << 16 | (unsigned)d[3] << 24;
+    DIR *dir = opendir(abs); if (!dir) return -1;
+    static m_ent e[2048]; int n = 0; struct dirent *de;
+    while ((de = readdir(dir)) && n < 2048) {
+      if (de->d_name[0] == '.') continue;
+      char p[2600]; struct stat st; snprintf(p, sizeof p, "%s/%s", abs, de->d_name);
+      if (lstat(p, &st) || S_ISLNK(st.st_mode)) continue;
+      snprintf(e[n].name, sizeof e[n].name, "%s", de->d_name); e[n].dir = S_ISDIR(st.st_mode); e[n].size = (long)st.st_size; n++;
+    }
+    closedir(dir);
+    qsort(e, (size_t)n, sizeof e[0], m_cmp);
+    int w = 0;
+    for (int i = (int)skip; i < n; i++) {
+      char l[400]; int k = e[i].dir ? snprintf(l, sizeof l, "d\t\t%s\n", e[i].name) : snprintf(l, sizeof l, "f\t%ld\t%s\n", e[i].size, e[i].name);
+      if (w + k > len) break; memcpy(d + w, l, (size_t)k); w += k;
+    }
+    return w;
+  }
+  struct stat st; if (stat(abs, &st)) return -1;
+  if (op == 8) {
+    if (len < 16) return -1;
+    uint64_t t[2] = { (uint64_t)st.st_size, (uint64_t)st.st_mtime }; memcpy(d, t, 16);
+    return S_ISDIR(st.st_mode) ? 2 : 1;
+  }
+  if (len < 8 || !S_ISREG(st.st_mode)) return -1;              /* read: the offset in the first 8 bytes; stops at 64 KB edges */
+  uint64_t off = 0; for (int i = 0; i < 8; i++) off |= (uint64_t)d[i] << (8 * i);
+  if (media_wait(op, name, nl) && off == 0) return -2;
+  if (off >= (uint64_t)st.st_size) return 0;
+  long want = len, edge = (long)(65536 - off % 65536); if (want > edge) want = edge;
+  FILE *f = fopen(abs, "rb"); if (!f) return -1;
+  fseek(f, (long)off, SEEK_SET); long got = (long)fread(d, 1, (size_t)want, f); fclose(f);
+  return (int)got;
+}
 
 static float rate = 48000.0f;
 static long frames_done, bad_samples;
@@ -215,6 +287,63 @@ static int t_midiout(int n, int every)
   return 0;
 }
 
+/* every pack of the folder: each sound looked at, loaded into slot 1 (part 1) with the audio running, notes played */
+static void runb(int blocks) { for (int i = 0; i < blocks; i++) { block(128); if (i % 6 == 0) vibe_wasm_draw(); } }
+static int slot_sane(int k, char *why, int n)
+{
+  const fp_pack_info *pi = &fp_pk[k];
+  const int32_t lo = (int32_t)(k * (16 * 1024 * 1024 / FP_PACKS)), hi = lo + 16 * 1024 * 1024 / FP_PACKS;
+  if (pi->n < 1 || pi->n > FP_PREG) { snprintf(why, (size_t)n, "%d regions", pi->n); return 0; }
+  for (int r = 0; r < pi->n; r++) {
+    const fp_preg *g = &pi->r[r];
+    if (g->len < 1 || g->off < lo || g->off + g->len > hi) { snprintf(why, (size_t)n, "region %d outside its slot (%d+%d)", r, g->off, g->len); return 0; }
+    if (!(g->rate > 100 && g->rate < 400000) || !(g->gain == g->gain) || g->gain < 0 || g->gain > 100) { snprintf(why, (size_t)n, "region %d rate %g gain %g", r, g->rate, g->gain); return 0; }
+    if (g->loop != PL_NONE && g->loop != PL_ONESHOT && (g->loop0 < 0 || g->loop1 > g->len || g->loop1 <= g->loop0)) { snprintf(why, (size_t)n, "region %d loop %d..%d of %d", r, g->loop0, g->loop1, g->len); return 0; }
+    if (g->lokey > g->hikey) { snprintf(why, (size_t)n, "region %d keys %d..%d", r, g->lokey, g->hikey); return 0; }
+  }
+  return 1;
+}
+static int t_packs(const char *dir)
+{
+  media_dir = dir;
+  vibe_wasm_init(rate);
+  runb(20);
+  if (!pk.ready || pk.n < 1) return fail("the media source was not listed");
+  pk_enter(0); runb(20);                              /* "card": its folders */
+  int folders = pk.n, loaded = 0, refused = 0, sounds = 0, bad = 0;
+  for (int f = 0; f < folders; f++) {
+    if (pk.e[f].kind != PKE_DIR) continue;
+    char fname[PK_NAME]; snprintf(fname, sizeof fname, "%s", pk.e[f].name);
+    pk_enter(f);
+    for (int w = 0; w < 4000; w++) { runb(1); int all = pk.np > 0; for (int i = 0; i < pk.np; i++) if (pk.p[i].ok == PKS_UNKNOWN) all = 0; if (all) break; }
+    printf("packs: %s: %d sounds\n", fname, pk.np);
+    for (int i = 0; i < pk.np; i++) {
+      sounds++;
+      long bad0 = bad_samples; float pk0 = peak; peak = 0;
+      if (!pk_load(0, i)) { refused++; printf("  %-24s refused: %s\n", pk.p[i].name, pk.msg); continue; }
+      int w = 0; while (pk.busy && w < 40000) { runb(1); w++; }
+      if (pk.busy) { printf("  %-24s still loading after %d blocks\n", pk.p[i].name, w); bad++; continue; }
+      if (!pk.loaded[0]) { refused++; printf("  %-24s not loaded: %s\n", pk.p[i].name, pk.msg); continue; }
+      char why[96] = "";
+      runb(12);
+      for (int nn = 0; nn < 6; nn++) {                 /* notes on part 1: MIDI channel 2 (and 10 for a kit's pads) */
+        int note = 36 + nn * 7, ch = pk.sdrums[0] ? 9 : 1;
+        vibe_wasm_event(5, 0, 0, 0, (0x90 | ch) | note << 8 | 100 << 16); runb(40);
+        vibe_wasm_event(5, 0, 0, 0, (0x80 | ch) | note << 8 | 64 << 16); runb(10);
+      }
+      int ok = slot_sane(0, why, sizeof why) && bad_samples == bad0;
+      printf("  %-24s %s in %d blocks, %d regions, peak %.3f %s%s\n", pk.p[i].name, pk.msg, w, fp_pk[0].n, peak, ok ? "" : "BAD ", why);
+      if (!ok) bad++; else loaded++;
+      if (pk0 > peak) peak = pk0;
+    }
+    pk_up(); runb(20);
+  }
+  printf("packs: %d sounds, %d loaded, %d refused, %d bad; media calls %ld (%ld not yet); broken numbers %ld\n", sounds, loaded, refused, bad, media_calls, media_pending, bad_samples);
+  if (!loaded) return fail("nothing loaded");
+  if (bad || bad_samples) return fail("a slot was not sane or the sound broke");
+  return 0;
+}
+
 int main(int argc, char **argv)
 {
   const char *what = argc > 1 ? argv[1] : "";
@@ -223,6 +352,7 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "nan")) { vibe_wasm_init(rate); r = t_nan(128); }
   else if (!strcmp(what, "sysex")) { vibe_wasm_init(rate); r = t_sysex(128); }
   else if (!strcmp(what, "midiout") && argc > 3) { vibe_wasm_init(rate); r = t_midiout(atoi(argv[2]), atoi(argv[3])); }
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every>\n");
+  else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir>\n");
   return r;
 }

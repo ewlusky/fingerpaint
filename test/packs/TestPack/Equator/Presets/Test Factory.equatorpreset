@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<EQUATOR_PRESET version="1.9.4" uuid="0" tags="Test" description="made up">
+  <MODMATRIX>
+    <CONNECTION source="Slide 1" dest="Filter 1 CutOff" weight="0.5" mapping="0"/>
+    <CONNECTION source="Press 1" dest="Amp Envelope:4" weight="0.6" mapping="0"/>
+    <CONNECTION source="Strike 1:0" dest="Filter 1 CutOff" weight="0.3" mapping="0"/>
+  </MODMATRIX>
+  <PARAM id="Sampler 1Enabled" value="1"/>
+  <PARAM id="Sampler 1Level" value="0.8"/>
+  <PARAM id="Sampler 2Enabled" value="0"/>
+  <PARAM id="Sampler 2Level" value="0.8"/>
+  <SAMPLER>
+    <Module_0>
+      <Instrument UUID="00000000-0000-4000-8000-000000000000" Name="Factory Strings"/>
+    </Module_0>
+  </SAMPLER>
+</EQUATOR_PRESET>
