@@ -388,8 +388,9 @@ Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
 
 - **Bend range** (TOUCH page): what a full pitch bend means on your pad. A pad that announces it (RPN 0) sets it itself.
 - **Slide** (TOUCH page): RELATIVE counts from where the finger landed, ABSOLUTE from the middle.
-- **Pad feel** (SETUP, SHIFT): SOFT, MEDIUM or FIRM, how hard the Lightpad wants to be played (its strike, press and
-  lift sensitivities).
+- **Pad feel** (SETUP, SHIFT): SOFT, MEDIUM or FIRM, how hard the Lightpad wants to be played (its press and lift
+  sensitivities, FINGERPAINT's curve and floor). On the Lightpad a lower press is the more sensitive end, so SOFT sets
+  press 40 (MEDIUM 64, about the pad's own; FIRM 100); the strike stays at 127, its widest range.
 - **MPE** (SETUP): AUTO takes channel 1 as plain keys and 2 to 16 as fingers (with a Lightpad that answered, channel 1
   too). ALL makes every channel a finger. OFF
   turns MPE off: the pitch wheel, the mod wheel and aftertouch then shape the keys' part.

@@ -77,13 +77,17 @@ void fpad_want(int item, int32_t v)
   if (item < 0 || item >= FPAD_N) return;
   want[item] = v; have_want[item] = 1;
 }
-/* FEEL: SOFT lets the lightest touch through (ROLI's strike and press sensitivities at the top), MEDIUM is ROLI's own,
- * FIRM wants a heavier hand. The lift follows the strike. */
+/* FEEL: SOFT lets light touches count, MEDIUM is about ROLI's own, FIRM wants a heavier hand. On the Lightpad a LOWER
+ * strike, press or slide value is the MORE sensitive end (127 = the most force for full scale: ROLI's Dashboard manual
+ * and curves, HIMMEL's measurements on a Lightpad M 1.1.0); glide and lift go the usual way. So the press comes down for
+ * SOFT (pressure rises sooner on a light touch: brighter trails, and the soft-landing strike reads it); the strike stays
+ * at 127, the widest range, because Evan's normal hits already reach 127 there (pad runs 2 and 3, 12-10): lower would
+ * only make more of them max out. The program's curve and floor do the rest (fgrid_touch). */
 void fpad_feel(int feel)
 {
-  static const uint8_t S[3] = { 127, 100, 72 }, P[3] = { 127, 100, 80 };
+  static const uint8_t S[3] = { 127, 127, 127 }, P[3] = { 40, 64, 100 }, L[3] = { 127, 100, 72 };
   int f = feel < 0 ? 0 : feel > 2 ? 2 : feel;
-  fpad_want(FPAD_SENS_STRIKE, S[f]); fpad_want(FPAD_SENS_PRESS, P[f]); fpad_want(FPAD_SENS_LIFT, S[f]);
+  fpad_want(FPAD_SENS_STRIKE, S[f]); fpad_want(FPAD_SENS_PRESS, P[f]); fpad_want(FPAD_SENS_LIFT, L[f]);
 }
 static void defaults(void)
 {

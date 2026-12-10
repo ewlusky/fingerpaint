@@ -15,7 +15,8 @@
 //                         each value's touch-start vz and strike velocities
 //      --soft W,B         the program's soft landing: wait up to W ms (0 = off), strike under B % (default 12,6)
 //      --moves            also log every touch move (pressure over time, to tune the soft landing)
-//      --sens max|keep    max (default): strike, press, lift 127, glide 127, slide 40, brightness 100
+//      --sens max|keep    max (default): press 40, slide 40 (lower = more sensitive), strike 127, glide 127, lift 127,
+//                         brightness 100
 //      --glow G,F         trail gain 8..96 and floor percent (default 64,40)
 //      --curve C,F        touch curve 0..4 and strike floor percent (default 3,25)
 //      --forward NAME     also send the pad's notes / MPE to this MIDI output (e.g. the FM-1)
@@ -229,7 +230,9 @@ async function run(file, fake) {
     await h.upload(prog);
     // MPE as FINGERPAINT wants it (as fpm_pad.c), and the sensitivities
     const want = { 2: 1, 0: 2, 1: 16, 3: 48, 6: 74, 7: 2 };
-    if (opt('sens', 'max') === 'max') Object.assign(want, { 10: 127, 11: 127, 12: 40, 13: 127, 14: 127, 36: 100 });
+    // max: lower strike / press / slide = more sensitive on the Lightpad (127 = the most force for full scale); strike stays
+    // at 127 (the widest range: normal hits already reach 127 there), press 40, slide 40; glide and lift 127 (those go up)
+    if (opt('sens', 'max') === 'max') Object.assign(want, { 10: 127, 11: 127, 12: 40, 13: 40, 14: 127, 36: 100 });
     for (const it of Object.keys(want)) if (!(it in orig)) delete want[it];
     for (const [it, v] of Object.entries(want)) { h.send(P.configSet(h.index, +it, v)); await sleep(15); }
     const [cu, cf] = String(opt('curve', '3,25')).split(',').map(Number), [gg, gf] = String(opt('glow', '64,40')).split(',').map(Number);
