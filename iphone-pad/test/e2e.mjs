@@ -105,10 +105,10 @@ try {
   await sleep(300);
   ok(await page2.evaluate(() => DeviceMotionEvent.requestPermission ? DeviceMotionEvent.requestPermission() : 'granted') === 'granted', 'motion permission granted after the tap');
   await page2.evaluate(() => {             // a quiet phone on a foam stand, 60 samples a second, until told otherwise
-    window.fake = { beta: 2, rate: 0.2, az: 0.01 };
+    window.fake = { beta: 2, gamma: 0, rate: 0.2, az: 0.01 };
     setInterval(() => {
       const f = window.fake;
-      dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: f.beta, gamma: 0 }));
+      dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: f.beta, gamma: f.gamma }));
       dispatchEvent(new DeviceMotionEvent('devicemotion', { acceleration: { x: 0, y: 0, z: f.az }, rotationRate: { alpha: 0, beta: f.rate, gamma: 0 }, interval: 16 }));
     }, 16);
   });
@@ -147,6 +147,42 @@ try {
   ok(tilt.length > 3 && Math.max(...tilt) > 90, `pressure from the tilt: rises to ${Math.max(...tilt)} as the phone tips 5° (a full press at the bottom row is about 4.7° by default)`);
   await touch2('touchEnd', []);
   await sleep(100);
+
+  console.log('pivot stand: two fingers on the bottom row, tilt and roll');
+  await page2.evaluate(() => { const S = window.iphonePad.S; S.stand = 'pivot'; S.pressure = 'tilt'; S.strike = 'fixed'; window.fake.beta = 2; window.fake.gamma = 0; });
+  await sleep(1200);                       // the angles at rest settle back
+  const left = cellXY(0, 0), right = cellXY(4, 0);
+  await touch2('touchStart', [{ ...left, id: 11 }]);
+  await sleep(40);
+  await touch2('touchStart', [{ ...left, id: 11 }, { ...right, id: 12 }]);
+  await sleep(100);
+  m = since();
+  const chOf = {};
+  for (const x of m) if ((x[0] & 0xF0) === 0x90) chOf[x[1]] = x[0] & 15;
+  const press = async (pl, pr) => {        // tip and roll the phone the way two fingers pressing pl and pr would
+    await page2.evaluate(([pl, pr, L, R]) => {
+      const P = window.iphonePad, c = P.S.cal, W = P.G.W;
+      const db = c.tiltFull * (pl * P.lever(L.y) + pr * P.lever(R.y)), dg = c.rollFull * (pl * (L.x - W / 2) + pr * (R.x - W / 2));
+      window.fake.beta = 2 + (db + 0.02) * (c.tiltSign || 1); window.fake.gamma = dg + Math.sign(dg) * 0.02;
+    }, [pl, pr, left, right]);
+    await sleep(250);
+    const mm = since();
+    const last = ch => { let v = null; for (const x of mm) if (x[0] === (0xD0 | ch)) v = x[1]; return v; };
+    return [last(chOf[48]), last(chOf[52])];
+  };
+  const near = (got, want) => got != null && Math.abs(got - want) <= 8;
+  let [pl, pr] = await press(0.8, 0.3);
+  ok(chOf[48] != null && chOf[52] != null && near(pl, 102) && near(pr, 38), `left finger presses harder: pressure ${pl} (want about 102) and ${pr} (about 38)`);
+  [pl, pr] = await press(0.2, 0.9);
+  ok(near(pl, 25) && near(pr, 114), `then the right one: ${pl} (about 25) and ${pr} (about 114)`);
+  await page2.evaluate(() => { const S = window.iphonePad.S; S.stand = 'stand'; });
+  await sleep(100);
+  const mmStand = since(), lastStand = ch => { let v = null; for (const x of mmStand) if (x[0] === (0xD0 | ch)) v = x[1]; return v; };
+  const sl = lastStand(chOf[48]), sr = lastStand(chOf[52]);
+  ok(sl != null && sl === sr, `the same angles on the hinge stand (one axis) give both the same: ${sl} and ${sr}`);
+  await touch2('touchEnd', []);
+  await page2.evaluate(() => { window.fake.beta = 2; window.fake.gamma = 0; });
+  await sleep(100);
   ok(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
   await page2.screenshot({ path: path.join(os.tmpdir(), 'pad-e2e.png') });
 
@@ -155,6 +191,27 @@ try {
   await page3.goto(`http://127.0.0.1:${HTTP}/pad#k=${tok}`);
   await page3.waitForFunction(() => window.iphonePad && window.iphonePad.net.ok, null, { timeout: 8000 });
   ok(true, 'plain page connects over ws://');
+
+  console.log('strike from finger size: how big the touch gets in the first frames');
+  await page3.evaluate(() => { const S = window.iphonePad.S; S.strike = 'size'; S.strikeWait = 120; S.cal.rLo = 8; S.cal.rHi = 24; });
+  const cdp3 = await ctx.newCDPSession(page3);
+  const t3 = (type, pts) => cdp3.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(q => ({ x: q.x, y: q.y, radiusX: q.r, radiusY: q.r, force: 0, id: q.id })) });
+  const q = cellXY(1, 1);
+  await sleep(200);
+  since();
+  const velOf = async (grow, late) => {
+    await t3('touchStart', [{ ...q, id: 20, r: 9 }]);
+    await sleep(late ? 220 : 5);           // (headless Chromium hands a touchmove over 30 to 55 ms late, at the next frame;
+    if (grow) await t3('touchMove', [{ x: q.x + 1, y: q.y, id: 20, r: 22 }]);   // hence the long wait in this test)
+    await sleep(150);
+    await t3('touchEnd', []);
+    await sleep(80);
+    const n = since().find(x => (x[0] & 0xF0) === 0x90);
+    return n ? n[2] : -1;
+  };
+  const vStay = await velOf(false), vGrow = await velOf(true), vLate = await velOf(true, true);
+  ok(vStay > 0 && vGrow > vStay + 40, `a touch that flattens fast plays louder: stays small ${vStay}, grows in the first frames ${vGrow}`);
+  ok(vLate === vStay, `growth after the first frames does not change the strike (${vLate})`);
   await browser.close();
 } catch (e) {
   fails++; console.log('  FAIL', e.stack || e);

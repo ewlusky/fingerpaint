@@ -6,10 +6,15 @@ Lightpad's (C3 up, five semitones a row), so FINGERPAINT reads it as its pad.
 
 The iPhone has no pressure sensor (no 3D Touch since the iPhone 11), so the page gets pressure two ways:
 
-- **Finger size**: Safari reports how big each touch is. It moves in a few coarse steps, so the page smooths it.
+- **Finger size**: Safari reports how big each touch is. It moves in a few coarse steps, so the page smooths it. For
+  the strike it waits 20 ms and takes the biggest size the touch reaches by then: a hard tap flattens the finger sooner.
 - **The tilt stand**: the phone lies on a hinge at its top edge and a block of soft foam at its bottom. Pressing tips it
   a few degrees and the phone's own motion sensors measure the tilt: smooth pressure, shared out between the fingers by
   where they press. The same sensors feel the bump of each tap, which gives the strike (velocity).
+- **The pivot stand** (two axes): one point under the top middle of the phone (a ball or a rubber bump) and a foam
+  spring under each bottom corner. Now a press tips the phone and also rolls it towards the side it is on, so the page
+  gets two sums, enough to give two fingers each their own pressure (one finger on each side, or two in one column).
+  With three or more fingers it shares out the rest as the hinge stand does.
 
 Safari has no Web MIDI, so a small bridge on the PC serves the page over the home Wi-Fi and plays what it sends into
 the FM-1 on USB and into a virtual MIDI port called **iPhone Pad** (for the VIBE Playground, a DAW or anything else).
@@ -42,13 +47,16 @@ Round trip on a home network is a few milliseconds.
 - **− / +** shift the octave.
 - **Calibrate the stand** (in ☰, one minute, on the stand): hands off, four light taps, four hard taps, one firm press.
   It sets the light and firm finger sizes, how far a full press tips the phone, the soft and hard strike and the
-  stand's ring frequency. Until then the numbers are guesses.
+  stand's ring frequency. Until then the numbers are guesses. On the pivot stand (pick it under "Phone sits on" first)
+  the firm press is on the bottom right pad, which also measures how far a press rolls the phone.
 - **Sensors** shows what the phone measures: touch radius and the steps it comes in, the motion rate, tilt, turn and
   bump, live.
 - **Record sensors to the PC** writes everything (touches, motion at 60 Hz, each note's strike reading) to
   `logs/*.jsonl` next to the bridge, for tuning.
 - If the phone locks, Safari goes to the background or the Wi-Fi drops, the bridge lets go of every held note after
   2.5 seconds.
+- An iPhone follows at most five fingers at once. A sixth makes iOS cancel every touch (all notes stop); an iPad
+  follows more.
 
 ## What goes out
 
@@ -78,7 +86,8 @@ port, a dry run that prints the MIDI instead (`--dry`), a dump of every message 
 
 `node test/e2e.mjs` starts the bridge as a dry run and plays touches and fake motion into the page in headless
 Chromium (it needs Playwright, which playing does not), then checks the MIDI: the MPE setup, the order of bend, slide
-and pressure before each note, glide, slide, pressure from finger size and from tilt, strike from the stand's swing,
-two fingers on two channels, held notes let go when the page goes away.
+and pressure before each note, glide, slide, pressure from finger size and from tilt, two fingers' own pressures on
+the pivot stand, strike from the stand's swing and from how big the touch gets in its first frames, two fingers on two
+channels, held notes let go when the page goes away.
 
 MIT licence, as FINGERPAINT.
