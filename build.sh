@@ -15,6 +15,8 @@ if [ "$D" != "$HERE" ]; then
   cp "$HERE"/*.c "$HERE"/*.h "$HERE/firmware.json" "$HERE/icon.png" "$D/"
   cp "$HERE"/fm1/app/fpm_engine.c "$HERE"/fm1/app/fpm_engine.h "$HERE"/fm1/app/fpm_pad.c "$HERE"/fm1/app/fpm_pad.h "$HERE"/fm1/app/fpm_grid.c "$HERE"/fm1/app/fpm_grid.h "$HERE"/fm1/app/fpm_grid_bin.h "$HERE"/fm1/app/db_*.h "$HERE"/fm1/app/fpm_wt.h "$D/fm1/app/"
   cp "$HERE"/test/*.mjs "$D/test/"
+  mkdir -p "$D/third_party" "$D/freestanding"                     # packs (fp_pack.c): dr_flac and the libc headers it names
+  cp "$HERE"/third_party/dr_flac.h "$D/third_party/"; cp "$HERE"/freestanding/*.h "$D/freestanding/"
 fi
 (cd "$SDK" && sh tools/build.sh fingerpaint)
 if [ "$2" = "check" ]; then (cd "$SDK" && node tools/vibe-check.mjs build/fingerpaint.wasm); fi   # (its verdict is this script's)

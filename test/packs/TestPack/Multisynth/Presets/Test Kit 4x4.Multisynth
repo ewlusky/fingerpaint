@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<root version="2.2.0.51" uuid="0">
+    <SynthStringState name="SynthStates0">
+      <SynthPreset name="pad 0" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="KitFolder" />
+          <SynthParamTuple name="SampIndex" val="1" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates1">
+      <SynthPreset name="pad 1" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="KitFolder" />
+          <SynthParamTuple name="SampIndex" val="2" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates2">
+      <SynthPreset name="pad 2" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="KitFolder" />
+          <SynthParamTuple name="SampIndex" val="3" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates3">
+      <SynthPreset name="pad 3" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="KitFolder" />
+          <SynthParamTuple name="SampIndex" val="4" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates4">
+      <SynthPreset name="pad 4" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates5">
+      <SynthPreset name="pad 5" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates6">
+      <SynthPreset name="pad 6" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates7">
+      <SynthPreset name="pad 7" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates8">
+      <SynthPreset name="pad 8" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates9">
+      <SynthPreset name="pad 9" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates10">
+      <SynthPreset name="pad 10" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates11">
+      <SynthPreset name="pad 11" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates12">
+      <SynthPreset name="pad 12" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates13">
+      <SynthPreset name="pad 13" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates14">
+      <SynthPreset name="pad 14" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+    <SynthStringState name="SynthStates15">
+      <SynthPreset name="pad 15" version="2.2.0.51">
+        <VObjectArray name="params" count="4">
+          <SynthParamTuple name="VoiceCount" val="1" />
+          <SynthParamTuple name="SampContext" val="Factory" />
+          <SynthParamTuple name="SampIndex" val="9" />
+          <SynthParamTuple name="Cutoff" val="100.0 %" />
+        </VObjectArray>
+      </SynthPreset>
+    </SynthStringState>
+</root>

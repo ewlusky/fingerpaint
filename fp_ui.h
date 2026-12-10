@@ -90,6 +90,10 @@ int   ptr_is_on(int p);
 /* fp_view.c */
 void view_init(float sample_rate);
 void view_draw(uint16_t *fb);
+int  packs_shown(void);                               /* the SOUND page shows its PACKS tab (DATA and ENTER are the list's) */
+void packs_show(int on);
+void packs_data(int k);
+int  packs_enter(void);                               /* a load began: its slot, else -1 */
 void view_touch(int id, int x, int y);
 void view_stage_event(const vibe_event *e);
 

@@ -3,17 +3,23 @@
 //   node test/fptest.mjs <fingerpaint.wasm> <scenario.mjs> <outdir> [rate] [latency frames] [block]
 // A scenario exports default (S) => { ... } and uses S.* to lay events on a timeline, and `seconds`. It may export
 // check({ L, R, sr, S }) -> { name: true/false or a value }: printed with the result; any false makes the exit code 1.
+// store() -> { name: bytes }: the firmware's store as a last run left it (read when the firmware starts).
 import fs from 'fs';
 import zlib from 'zlib';
 import { pathToFileURL } from 'url';
+import { MediaHost } from './media-host.mjs';   // (the VIBE FM SDK's own, unchanged: Apache-2.0, Sven Trogus)
 const [, , wasmFile, scenFile, outDir = '.', rateArg, latArg, blockArg] = process.argv;
 const sr = rateArg ? +rateArg : 48000, block = blockArg ? +blockArg : 128, lat = latArg ? +latArg : 0;
 fs.mkdirSync(outDir, { recursive: true });
 const files = new Map();
+const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);   // (first: its store() is there before the firmware starts)
+if (scen.store) for (const [k, v] of Object.entries(scen.store())) files.set(k, Buffer.from(v));   // what a last run left in the store
+const media = new MediaHost({ fw: 'fingerpaint', sources: {}, pending: 1 });   // SDK 13 media: S.media(t, key, { dir } | { files })
 let inst;
 inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmFile)), { env: {
   vibe_host_log: () => {}, vibe_host_request: () => {},
   vibe_host_store: (op, np, nl, dp, len) => {
+    if (op >= 6 && op <= 12) return media.store(op, inst.exports.memory.buffer, np, nl, dp, len);
     const name = Buffer.from(inst.exports.memory.buffer, np, nl).toString(), f = files.get(name);
     if (op === 0) { if (!f) return -1; const n = Math.min(len, f.length); new Uint8Array(inst.exports.memory.buffer, dp, n).set(f.subarray(0, n)); return n; }
     if (op === 1) { files.set(name, Buffer.from(new Uint8Array(inst.exports.memory.buffer, dp, len))); return 0; }
@@ -30,7 +36,8 @@ const pid = {};
 const EV = { PAD: 1, KEY: 2, BUTTON: 3, ENCODER: 4, MIDI: 5, PEDAL: 6, TOUCH: 16, STAGE: 19 };
 const VB = { F1: 0, F2: 1, F3: 2, F4: 3, F5: 4, F6: 5, SHIFT: 6, ENTER: 9, K1: 10, K2: 11, K3: 12, K4: 13, K5: 14, K6: 15, RETURN: 16, HOME: 17, LEFT: 18, MENU: 19, RIGHT: 20, REC: 21, STOP: 22, PLAY: 23, DATA: 24 };
 const S = {
-  sr, EV, VB,
+  sr, EV, VB, mediaHost: media,
+  media: (t, key, src) => steps.push({ t, fn: () => media.add(key, src) }),   // a source comes (a stick, a folder picked)
   ev: (t, type, id, down, value = 0, midi = 0) => steps.push({ t, ev: [type, id, down, value, midi] }),
   midi: (t, st, d1 = 0, d2 = 0) => S.ev(t, EV.MIDI, 0, 0, 0, st | (d1 << 8) | (d2 << 16)),
   button: (t, id, len = 0.08) => { S.ev(t, EV.BUTTON, id, 1); S.ev(t + len, EV.BUTTON, id, 0); },
@@ -177,7 +184,6 @@ function lpSpeak() {                                  // what the pad said, into
   const lp = S.lp; if (!lp || !lp.out.length || !e.vibe_wasm_sysex_in) return;
   for (const b of lp.out.splice(0)) { new Uint8Array(e.memory.buffer, e.vibe_wasm_sysex_buf(), b.length).set(b); e.vibe_wasm_sysex_in(b.length); }
 }
-const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);
 scen.default(S);
 const seconds = scen.seconds || 8;
 steps.forEach((s, i) => (s.i = i));
@@ -209,6 +215,7 @@ for (let b = 0; b < total; b++) {
     if (s.fn) s.fn(S);
   }
   lpSpeak();
+  for (const m of media.events()) e.vibe_wasm_event(12, m.id, m.down, m.value, 0);   // VIBE_EV_MEDIA
   const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
   midiDrain(t);
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);

@@ -2,6 +2,7 @@
  * touch is a stroke of paint in its part's colour. Control flow only; it reads fp_st and asks main.c to act.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
 #include "fp_ui.h"
+#include "fp_pack.h"
 
 #define STW 960
 #define STH 540
@@ -262,21 +263,86 @@ static void draw_play(void)
   }
 }
 
+static int scmp(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
+static void scpy_v(char *d, const char *a, int n) { int i = 0; for (; a[i] && i < n - 1; i++) d[i] = a[i]; d[i] = 0; }
+#define CAT_PACKS CAT_COUNT                          /* the sixth tab: packs from a folder (fp_pack.c) */
 static int shown_cat(void)
 {
+  static int sel_last = -1;
   int cur = sound_of(sel);
-  if (cur != snd_last) { snd_last = cur; snd_cat = -1; }      /* B or a knob moved the sound: its kind shows */
+  if (sel != sel_last) { sel_last = sel; if (snd_cat == CAT_PACKS) snd_last = cur; }   /* another part while browsing packs: the list stays */
+  if (cur != snd_last) { snd_last = cur; snd_cat = cur >= FP_SOUNDS ? CAT_PACKS : -1; }   /* B or a knob moved the sound: its kind shows */
   return snd_cat >= 0 ? snd_cat : cat_of(cur);
+}
+int packs_shown(void) { return page == PG_SOUND && !help && shown_cat() == CAT_PACKS; }
+void packs_show(int on) { snd_cat = on ? CAT_PACKS : -1; snd_last = sound_of(sel); }
+
+/* the PACKS tab: a folder's packs and sounds, or the open pack's sounds with NOISE's colours; DATA walks, ENTER opens
+   or loads into the selected part (each part has a pack slot of its own) */
+static int pk_cur, pk_top;
+static int pk_rows(void) { return pk.np ? pk.np + 1 : pk.n; }
+static void pk_row_name(int r, char *b, int n, int *kind)
+{
+  if (pk.np) { if (r == 0) { scpy_v(b, "..", n); *kind = PKE_UP; } else { scpy_v(b, pk.p[r - 1].name, n); *kind = PKE_SFZ; } return; }
+  scpy_v(b, pk.e[r].name, n); *kind = pk.e[r].kind;
+}
+void packs_data(int k)
+{
+  int n = pk_rows(); if (!n) return;
+  pk_cur += k; if (pk_cur < 0) pk_cur = 0; if (pk_cur >= n) pk_cur = n - 1;
+}
+int packs_enter(void)                                 /* returns the slot a load began in, else -1 */
+{
+  int n = pk_rows(); if (pk_cur < 0 || pk_cur >= n || pk.busy) return -1;
+  if (pk.np) {
+    if (pk_cur == 0) { pk_up(); pk_cur = pk_top = 0; return -1; }
+    return pk_load(sel, pk_cur - 1) ? sel : -1;
+  }
+  if (pk.e[pk_cur].kind == PKE_SFZ) return pk_load_sfz(sel, pk_cur) ? sel : -1;
+  pk_enter(pk_cur); pk_cur = pk_top = 0; return -1;
+}
+static void draw_packs(void)
+{
+  char t[64];
+  /* the title line: where, and what the loader says */
+  vg_round(11, 98, 458, 18, 4, PANEL);
+  scpy_v(t, pk.np ? pk.pack : pk.where[0] ? pk.where : "PACKS", sizeof t);
+  fit_text(t, 18, 100, VG_SMALL, PCOL[sel], 230, VG_LEFT);
+  if (pk.busy) {
+    vg_rect(250, 104, 210, 6, LINE); vg_rect(250, 104, (int)(210 * vd_clamp(pk.progress, 0, 1)), 6, PCOL[sel]);
+  } else if (pk.msg[0]) fit_text(pk.msg, 462, 100, VG_SMALL, DIM, 200, VG_RIGHT);
+  int n = pk_rows();
+  if (!n) { vg_text(pk.ready ? "NO FOLDERS HERE" : "NO PACKS: THIS HOST GIVES NO MEDIA", 240, 150, VG_SMALL, DIM, VG_CENTER); return; }
+  if (pk_cur >= n) pk_cur = n - 1;
+  if (pk_cur < pk_top) pk_top = pk_cur; if (pk_cur >= pk_top + 4) pk_top = pk_cur - 3;
+  for (int i = 0; i < 4 && pk_top + i < n; i++) {
+    int r = pk_top + i, y = 119 + i * 20, on = r == pk_cur, kind = 0;
+    pk_row_name(r, t, sizeof t, &kind);
+    const pk_preset *pp = pk.np && r > 0 ? &pk.p[r - 1] : 0;
+    int gone = pp && (pp->ok == PKS_SYNTH || pp->ok == PKS_ELSEWHERE);   /* no samples to load: shown, dim, and said why */
+    vg_round(11, y, 458, 18, 4, on ? (gone ? LINE : PCOL[sel]) : PANEL);
+    const char *tag = kind == PKE_UP ? "<" : kind == PKE_DIR ? ">" : kind == PKE_PACK ? ">" : "";
+    if (tag[0]) vg_text(tag, 18, y + 2, VG_SMALL, on ? 0x000000 : DIM, VG_LEFT);
+    fit_text(t, 32, y + 2, VG_SMALL, on ? (gone ? TEXT : 0x000000) : gone ? DIM : TEXT, 250, VG_LEFT);
+    if (gone) vg_text(pp->ok == PKS_SYNTH ? "SYNTH" : "NOT HERE", 290, y + 2, VG_SMALL, on ? TEXT : DIM, VG_LEFT);
+    if (pp) {                                         /* NOISE's colours for the sound: two for a melodic one, a kit's sixteen */
+      const pk_preset *p = pp;
+      int nc = p->ncol > 16 ? 16 : p->ncol, w = nc > 2 ? 9 : 26;
+      for (int c = 0; c < nc; c++) vg_rect(452 - (nc - c) * (w + 2), y + 4, w, 10, p->col[c] & 0xffffff);
+      for (int k = 0; k < 4; k++) if (pk.loaded[k] && !scmp(pk.sname[k], p->name)) { char u[4] = { 'P', (char)('1' + k), 0 }; vg_text(u, 290 + k * 18, y + 2, VG_SMALL, on ? 0x000000 : PCOL[k], VG_LEFT); }
+    }
+  }
 }
 static void draw_sound(void)
 {
   int cur = sound_of(sel), sc = shown_cat();
   char u[8];
-  for (int c = 0; c < CAT_COUNT; c++) {               /* the five kinds; the sound's own marked */
-    int x = 10 + c * 92, on = c == sc;
-    vg_round(x + 1, 71, 88, 22, 5, on ? PCOL[sel] : PANEL);
-    vg_text(FP_CAT_NAME[CAT_ORDER[c]], x + 45, 75, VG_BOLD, on ? 0x000000 : c == cat_of(cur) ? PCOL[sel] : DIM, VG_CENTER);
+  for (int c = 0; c <= CAT_COUNT; c++) {              /* the five kinds and PACKS; the sound's own marked */
+    int x = 10 + c * 77, on = c == sc, own = c == CAT_PACKS ? cur >= FP_SOUNDS : c == cat_of(cur) && cur < FP_SOUNDS;
+    vg_round(x + 1, 71, 74, 22, 5, on ? PCOL[sel] : PANEL);
+    vg_text(c == CAT_PACKS ? "PACKS" : FP_CAT_NAME[CAT_ORDER[c]], x + 38, 75, VG_BOLD, on ? 0x000000 : own ? PCOL[sel] : DIM, VG_CENTER);
   }
+  if (sc == CAT_PACKS) { draw_packs(); return; }
   for (int r = 0; r < cat_n[sc]; r++) {               /* its sounds, four a row */
     int s = cat_list[sc][r], x = 10 + (r % 4) * 115, y = 98 + (r / 4) * 50, on = s == cur;
     vg_round(x + 1, y, 111, 46, 6, on ? PCOL[sel] : PANEL);
@@ -512,7 +578,7 @@ void view_draw(uint16_t *fb)
   b[0] = (char)('1' + sel); b[1] = 0; vibe_link_encoder(VE_A, "PART", b);
   vibe_link_encoder(VE_B, "SOUND", fp_sound_name(sound_of(sel)));
   vibe_link_encoder(VE_DATA, "FX", FP_FX_NAME[fx_pick()]);
-  vibe_led_ring(VE_A, sel / 3.0f, 0); vibe_led_ring(VE_B, (float)sound_of(sel) / (FP_SOUNDS - 1), 0);
+  vibe_led_ring(VE_A, sel / 3.0f, 0); vibe_led_ring(VE_B, (float)sound_of(sel) / (FP_NSND - 1), 0);
   vibe_led_ring(VE_DATA, fx_pick() / (float)(FP_FX - 1), 0);
   /* soft keys */
   for (int k = 0; k < 6; k++) {
@@ -560,7 +626,11 @@ void view_touch(int id, int x, int y)
         break;
       case PG_SOUND: {
         int sc = shown_cat();
-        if (y < 95) { int c = (x - 10) / 92; if (x >= 10 && c < CAT_COUNT) snd_cat = c; break; }
+        if (y < 95) { int c = (x - 10) / 77; if (x >= 10 && c <= CAT_COUNT) snd_cat = c; break; }
+        if (sc == CAT_PACKS) {                       /* a row: the cursor there, and open or load it */
+          if (y >= 119 && y < 199) { int r = pk_top + (y - 119) / 20; if (r < pk_rows()) { pk_cur = r; packs_enter(); } }
+          break;
+        }
         int c = (x - 10) / 115, r = (y - 98) / 50, i = r * 4 + c;
         if (x >= 10 && c < 4 && y >= 98 && i < cat_n[sc]) { sound_set(sel, cat_list[sc][i]); snd_last = cat_list[sc][i]; }
         break;

@@ -1,0 +1,13 @@
+<group>
+ampeg_release=0.4
+
+<region> sample=Test Lead Set-C3-127.flac
+lokey=0
+hikey=59
+pitch_keycenter=48
+
+<region> sample=Test Lead Set-C5-127.wav
+lokey=60
+hikey=127
+pitch_keycenter=72
+volume=-6

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<SoundPack name="Test Pack" version="1.0.0" id="test.fingerpaint.pack">
+<Preset engine="Equator" name="Test Lead" path="Equator/Presets/Test Lead.equatorpreset" uuid="0" learn="" colours="Equator/Colours/Test Lead.colours"/>
+<Preset engine="Equator" name="Test Synth" path="Equator/Presets/Test Synth.equatorpreset" uuid="0" learn="" colours="Equator/Colours/Test Synth.colours"/>
+<Preset engine="Equator" name="Test Factory" path="Equator/Presets/Test Factory.equatorpreset" uuid="0" learn="" colours="Equator/Colours/Test Factory.colours"/>
+<Preset engine="Multisynth" name="Test Kit 4x4" path="Multisynth/Presets/Test Kit 4x4.Multisynth" uuid="0" learn="" colours="Multisynth/Colours/Test Kit 4x4.colours"/>
+<Preset engine="Multisynth" name="Test Synth Kit 4x4" path="Multisynth/Presets/Test Synth Kit 4x4.Multisynth" uuid="0" learn="" colours="Multisynth/Colours/Test Synth Kit 4x4.colours"/>
+<Preset engine="Multisynth" name="Test Groove Kit Long Name 2x2" path="Multisynth/Presets/Test Groove Kit Long Name 2x2.Multisynth" uuid="0" learn="" colours="Multisynth/Colours/Test Groove Kit Long Name 2x2.colours"/>
+<File engine="Equator" path="Equator/Samples/Test Lead Set/Test Lead Set.sfz"/>
+<Author>FINGERPAINT tests</Author>
+</SoundPack>

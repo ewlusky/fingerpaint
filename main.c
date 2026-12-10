@@ -7,6 +7,7 @@
  * to play, the loop buttons, the punch-in effects and what is saved. The pictures are in fp_view.c; the sound is the
  * FM-1 edition's engine (fm1/app/fpm_engine.c), which fp_host.c runs on the VIBE. */
 #include "fp_ui.h"
+#include "fp_pack.h"
 #include "fm1/app/fpm_pad.h"
 #include "fm1/app/fpm_grid.h"
 
@@ -38,7 +39,7 @@ static const char *const LAYS[] = { "IN KEY", "ALL NOTES" };
 static const char *const PADGRIDS[] = { "5 x 5", "4 x 4", "2 x 2", "1 x 1" };
 static const char *const FEELS[] = { "SOFT", "MEDIUM", "FIRM" };
 static const char *const MIDIOUTS[] = { "OFF", "ALL PARTS", "NO DRUMS", "THIS PART" };
-static const char *SOUNDN[FP_SOUNDS];
+static const char *SOUNDN[FP_NSND];
 static const char *const PART_SOUND[FP_PARTS] = { "P1 · SOUND", "P2 · SOUND", "P3 · SOUND", "P4 · SOUND" };
 static const char *const PART_TOUCH[FP_PARTS] = { "P1 · TOUCH", "P2 · TOUCH", "P3 · TOUCH", "P4 · TOUCH" };
 static const char *const PART_DICE[FP_PARTS] = { "P1 · DICE", "P2 · DICE", "P3 · DICE", "P4 · DICE" };
@@ -101,7 +102,7 @@ static void build_params(void)
                     : k >= TK_PORTA ? PART_MOTION[t] : PART_SOUND[t];
       int i = PT(t, k);
       switch (k) {
-      case TK_SOUND: defp(i, a, nm, 0, FP_SOUNDS - 1, (float)DEF_SOUND[t], "", FP_SOUNDS, SOUNDN, g); break;
+      case TK_SOUND: defp(i, a, nm, 0, FP_NSND - 1, (float)DEF_SOUND[t], "", FP_NSND, SOUNDN, g); break;   /* (then PACK 1-4: fp_pack.c) */
       case TK_OCT: defp(i, a, nm, -2, 2, 0, "", 5, 0, g); break;
       case TK_RATE: defp(i, a, nm, 0, FP_RATES - 1, 1, "", FP_RATES, FP_RATE_NAME, g); break;
       case TK_STAY: defp(i, a, nm, 0, FP_STAYS - 1, 2, "", FP_STAYS, FP_STAY_NAME, g); break;
@@ -165,7 +166,7 @@ int page, help, shift, sel, mode_now;
 char toast[48]; int toast_t;
 void say(const char *s) { toast[0] = 0; cat(toast, s, 48); toast_t = 110; }
 void open_page(int p) { page = p; help = 0; }
-int sound_of(int part) { int s = pint(PT(part, TK_SOUND)); return s < 0 ? 0 : s >= FP_SOUNDS ? FP_SOUNDS - 1 : s; }
+int sound_of(int part) { int s = pint(PT(part, TK_SOUND)); return s < 0 ? 0 : s >= FP_NSND ? FP_NSND - 1 : s; }
 static int fx_layer, grid_fx_used;                   /* the pad's side button held (FINGERPAINT GRID): its squares are the effects */
 int surface_fx(void) { return mode_now == MODE_SHAPEFX || fx_layer; }
 int is_shape(void) { return mode_now == MODE_SHAPE || surface_fx(); }
@@ -180,8 +181,14 @@ void select_part(int t)
   if (t == sel) return;
   sel = t; fp_sel = t; vibe_param_set(P_SELECT, (float)(t + 1));
 }
-void sound_set(int part, int s) { pset(PT(part, TK_SOUND), (float)((s % FP_SOUNDS + FP_SOUNDS) % FP_SOUNDS)); }
-void sound_step(int part, int d) { sound_set(part, sound_of(part) + d); }
+void sound_set(int part, int s) { pset(PT(part, TK_SOUND), (float)((s % FP_NSND + FP_NSND) % FP_NSND)); }
+void sound_step(int part, int d)                     /* B: the sounds in order, then the pack sounds that are loaded, round again */
+{
+  int s = sound_of(part), n = d < 0 ? -d : d;
+  while (n-- > 0)
+    for (int k = 0; k < FP_NSND; k++) { s = ((s + (d > 0 ? 1 : -1)) % FP_NSND + FP_NSND) % FP_NSND; if (s < FP_SOUNDS || pk.loaded[s - FP_SOUNDS]) break; }
+  sound_set(part, s);
+}
 
 /* the encoders 1-4 of each page: a parameter, -1 none (page, SHIFT, column). Each parameter is here once.
    (The effect is picked with DATA alone: it is what F5 PUNCH and ENTER act on.) */
@@ -834,8 +841,8 @@ static void grid_looks(uint32_t ms)
     grid_feel = feel; int f = feel < 0 ? 0 : feel > 2 ? 2 : feel;
     fgrid_touch(CURVE[f], FLOOR[f], 64, GLOWF[f]);
   }
-  int g = grid_n(), drums = fp_sound_is_drums(sound_of(sel));
-  uint32_t key = (uint32_t)fx_layer << 20 | (uint32_t)sel << 16 | (uint32_t)sound_of(sel) << 4 | (uint32_t)g;
+  int g = grid_n(), snd = sound_of(sel), drums = fp_sound_is_drums(snd), pks = snd >= FP_SOUNDS ? snd - FP_SOUNDS : -1;
+  uint32_t key = (uint32_t)fx_layer << 20 | (uint32_t)sel << 16 | (uint32_t)snd << 4 | (uint32_t)g | (pks >= 0 ? pk_gen(pks) << 24 : 0u);
   if (key == grid_key) return;
   int was_fx = (grid_key >> 20) & 1, was_sel = (int)((grid_key >> 16) & 15), first = grid_key == 0xffffffffu;
   int sweep = first ? FGRID_DOWN : fx_layer && !was_fx ? FGRID_UP                     /* (the next part: to the right) */
@@ -847,6 +854,14 @@ static void grid_looks(uint32_t ms)
     fgrid_screen(w, 16, sweep);
     return;
   }
+  if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= 4 && g == 4) {
+                                                     /* a pack's kit: its own colours, as NOISE put them (fp_pack.c turned its list,
+                                                        from the top left, into squares from the bottom left; a 2 x 2 kit in quarters) */
+    for (int sq = 0; sq < 16; sq++) w[grid_pad_of(sq, 4)] = FGRID_OWN | pk.sqcol[pks][sq];
+    fgrid_screen(w, 16, sweep);
+    return;
+  }
+  if (pks >= 0 && !drums && pk.sncol[pks] >= 2) pc = pk.scol[pks][0] & 0xffffffu;   /* a pack's melodic sound: its two colours */
   if (drums) {                                       /* a kit: NOISE's way, a colour a column (the part's own first), the top row lit */
     static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
     for (int sq = 0; sq < g * g; sq++) {
@@ -858,7 +873,7 @@ static void grid_looks(uint32_t ms)
     fgrid_screen(w, g * g, sweep);
   } else {                                           /* melodic, as NOISE: a two-colour gradient by the note's place in the
                                                         octave, the root white, the notes outside the scale a dim slate */
-    uint32_t c2 = PCOL[(sel + 1) % FP_PARTS] & 0xffffffu;
+    uint32_t c2 = pks >= 0 && pk.sncol[pks] >= 2 ? pk.scol[pks][1] & 0xffffffu : PCOL[(sel + 1) % FP_PARTS] & 0xffffffu;
     int root = pint(P_KEY);
     for (int sq = 0; sq < g * g; sq++) {
       int n = grid_note(sel, sq % g, sq / g), pcl = ((n - root) % 12 + 12) % 12;
@@ -1107,7 +1122,7 @@ static void load_state(void)
 void vibe_on_init(float sample_rate)
 {
   SR = sample_rate > 1000.0f ? sample_rate : 48000.0f;
-  for (int i = 0; i < FP_SOUNDS; i++) SOUNDN[i] = fp_sound_name(i);
+  for (int i = 0; i < FP_NSND; i++) SOUNDN[i] = fp_sound_name(i);
   build_params();
   for (int i = 0; i < P_COUNT; i++) pid_hash[i] = fnv(PARAMS[i].id);
   vibe_params(PARAMS, P_COUNT);
@@ -1162,7 +1177,10 @@ void vibe_on_init(float sample_rate)
   fpv_engine_init(SR);
   fp_fx_live = -1.0f;
   view_init(SR);
+  pk_init();
   load_state();
+  for (int t = 0; t < FP_PARTS; t++)                 /* a part on a pack slot nothing will load into: its own sound back */
+    if (sound_of(t) >= FP_SOUNDS && !pk_saved_slot(sound_of(t) - FP_SOUNDS)) sound_set(t, DEF_SOUND[t]);
   sel = 0; fp_sel = 0; vibe_param_set(P_SELECT, 1);
   mode_now = pint(P_MODE);
   vibe_scale_set(pint(P_KEY), pint(P_SCALE), 0);       /* SHIFT + K1-K6 play in the grid's key */
@@ -1230,6 +1248,7 @@ void vibe_on_event(const vibe_event *e)
                                                         note's velocity it went into the voice's filter, and from
                                                         there into every line that feeds itself: no sound until the
                                                         firmware was loaded again */
+  vf_enable(!packs_shown());                         /* (the PACKS list takes DATA and ENTER itself) */
   int id, r = vf_event(e, &id);
   if (r != VF_NO) return;
   switch (e->type) {
@@ -1267,6 +1286,7 @@ void vibe_on_event(const vibe_event *e)
     else if (e->id == VE_A) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; select_part((sel + k + 4 * FP_PARTS) % FP_PARTS); } }
     else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); state_dirty = 1; } }
     else if (e->id == VE_DATA && help) { if (v > 0) help_pg = 1; else if (v < 0) help_pg = 0; }   /* the controls' pages */
+    else if (e->id == VE_DATA && packs_shown()) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; packs_data(k); } }
     else if (e->id == VE_DATA) {
       static float acc; acc += v; int k = (int)acc; if (!k) break; acc -= k;
       uint32_t old = 1u << fx_pick();
@@ -1279,6 +1299,7 @@ void vibe_on_event(const vibe_event *e)
     if (e->id == VIBE_TRANSPORT_PLAY && !vibe_transport()->has) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);   /* (with its place: fp_host.c) */
     break;
   case VIBE_EV_SAVE: save_state(); break;
+  case VIBE_EV_MEDIA: pk_media_event(e->id); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
   case VIBE_EV_SYSEX: { const uint8_t *b = vibe_sysex_in(); int n = (int)e->value; if (b && n > 0 && n <= 4096) pad_sysex(b, n); break; }   /* (4096: the SDK's buffer) */
   case VIBE_EV_TOUCH: if (help && e->id == VIBE_TOUCH_DOWN) help_pg ^= 1;   /* (a tap on the controls: the other page) */
@@ -1298,7 +1319,12 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_HOME) { help = !help; help_pg = 0; break; }
     if (help && (b == VB_LEFT || b == VB_RIGHT || b == VB_DATA_PUSH)) { help_pg ^= 1; break; }   /* the controls' other page */
     if (b == VB_RETURN) { if (help) help = 0; else open_page(PG_PLAY); break; }
-    if (b >= VB_K1 && b <= VB_K6) { int p = b - VB_K1; open_page(page == p ? PG_PLAY : p); break; }
+    if (b >= VB_K1 && b <= VB_K6) {                  /* a page's key; again: PLAY (SOUND's twice: its PACKS tab first) */
+      int p = b - VB_K1;
+      if (p == PG_SOUND && page == PG_SOUND && !packs_shown()) { packs_show(1); break; }
+      if (page == p) packs_show(0);
+      open_page(page == p ? PG_PLAY : p); break;
+    }
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }
     if (b == VB_LEFT) { select_part((sel + FP_PARTS - 1) % FP_PARTS); break; }
     if (b == VB_RIGHT) { select_part((sel + 1) % FP_PARTS); break; }
@@ -1312,6 +1338,7 @@ void vibe_on_event(const vibe_event *e)
     }
     if (b == VB_DATA_PUSH || b == VB_ENTER) {
       if (shift) { fx_drop_all(); break; }           /* SHIFT + ENTER: every latched effect lets go */
+      if (packs_shown()) { packs_enter(); break; }   /* the PACKS list: open, or load into the selected part's slot */
       uint32_t m = 1u << fx_pick(); fx_latch ^= m; fx_publish(); say(fx_latch & m ? "FX LATCHED (PRESS AGAIN TO DROP)" : "FX OFF");
       break;
     }
@@ -1321,9 +1348,25 @@ void vibe_on_event(const vibe_event *e)
   pad_tick();
 }
 
+/* a sound that came in from a pack: its part plays it (part k's pack slot is k) */
+static uint32_t pack_seen[FP_PACKS]; static int pack_busy;
+static void pack_watch(void)
+{
+  pk_tick();
+  for (int k = 0; k < FP_PACKS; k++) {
+    uint32_t g = pk_gen(k);
+    if (g == pack_seen[k]) continue;
+    pack_seen[k] = g;
+    if (g && pk.loaded[k]) { sound_set(k, FP_SOUNDS + k); state_dirty = 1; }
+  }
+  if (pack_busy && !pk.busy && pk.msg[0]) say(pk.msg);
+  pack_busy = pk.busy;
+}
+
 void vibe_on_draw(uint16_t *fb)
 {
   pad_tick();
+  pack_watch();
   if (toast_t > 0) toast_t--;
   hold_tick();
   demo_tick();

@@ -109,7 +109,7 @@ static void svf_set(svfc *c, float fc, float q)
   i1 = 2.0f * v1 - i1; i2 = 2.0f * v2 - i2; } while (0)
 
 /* ================================================================ the sounds ===================================== */
-enum { K_VA, K_FM, K_STR, K_DRUM, K_WT, K_SWARM, K_GEN };
+enum { K_VA, K_FM, K_STR, K_DRUM, K_WT, K_SWARM, K_GEN, K_SMP };   /* (K_SMP: a pack's samples, the VIBE only) */
 typedef struct {
   const char *name; int kind, cat, mono;
   float shape, pw, mix2, tune2, det, sub, noise;     /* the source (what each means: see the kind's render) */
@@ -166,12 +166,47 @@ static const fp_sound SOUNDS[FP_SOUNDS] = {
   { "KIT GLITCH", K_DRUM, CAT_DRUMS, 0, 2, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.2f, 0.15f, 0.78f },
 };
 const char *const FP_CAT_NAME[CAT_COUNT] = { "DRUMS", "BASS", "KEYS", "LEAD", "PAD" };
-static inline int snd(int s) { return s < 0 ? 0 : s >= FP_SOUNDS ? FP_SOUNDS - 1 : s; }
-const char *fp_sound_name(int s) { return SOUNDS[snd(s)].name; }
-int fp_sound_cat(int s) { return SOUNDS[snd(s)].cat; }
-int fp_sound_is_drums(int s) { return SOUNDS[snd(s)].kind == K_DRUM; }
-/* a bass sits an octave under what is played: the pad's grid starts at C3, the keys too */
-int fp_sound_oct(int s) { return fp_sound_cat(s) == CAT_BASS ? -12 : 0; }
+#ifdef FP_HOST
+/* a pack's sounds (the VIBE): made by fp_pack_ready from what the loader read (fp_pack.c), a slot each */
+fp_pack_info fp_pk[FP_PACKS];
+const int16_t *fp_pk_pcm;
+volatile uint32_t fp_pk_gen[FP_PACKS], fp_pk_ack[FP_PACKS];
+static fp_sound PKS[FP_PACKS] = {
+    /* (not the table of the thirty: the bench counts those) */ { "PACK 1", K_SMP, CAT_KEYS, 0 }, { "PACK 2", K_SMP, CAT_KEYS, 0 },
+    { "PACK 3", K_SMP, CAT_KEYS, 0 }, { "PACK 4", K_SMP, CAT_KEYS, 0 } };
+static inline const fp_sound *SND(int s) { return s >= FP_SOUNDS ? &PKS[s - FP_SOUNDS] : &SOUNDS[s]; }
+static inline int is_kit(const fp_sound *s) { return s->kind == K_DRUM || (s->kind == K_SMP && s->cat == CAT_DRUMS); }
+void fp_pack_ready(int k, uint32_t gen)
+{
+  if (k < 0 || k >= FP_PACKS) return;
+  const fp_pack_info *i = &fp_pk[k]; fp_sound *s = &PKS[k];
+  memset(s, 0, sizeof *s);
+  s->name = i->name; s->kind = K_SMP; s->cat = i->drums ? CAT_DRUMS : (i->cat >= 0 && i->cat < CAT_COUNT ? i->cat : CAT_KEYS);
+  s->cut = i->cut > 0 ? i->cut : 132; s->res = i->res; s->atk = i->atk > 0.0005f ? i->atk : 0.0005f; s->dec = 1.0f; s->sus = 1.0f;
+  s->rel = i->rel > 0.004f ? i->rel : 0.25f;
+  s->pamp = i->pamp; s->pcut = i->pcut; s->scut = i->scut; s->vcut = i->vcut; s->pvib = i->pvib;
+  s->dly = 0.15f; s->rev = 0.3f; s->gain = i->gain > 0 ? i->gain : 1.0f;
+  __atomic_thread_fence(__ATOMIC_RELEASE);          /* (the sound and its samples before the generation that lets voices at them) */
+  fp_pk_gen[k] = gen ? gen : 1u;
+}
+#else
+#define FP_NSND FP_SOUNDS
+#define SND(s) (&SOUNDS[(s)])
+#define is_kit(s) ((s)->kind == K_DRUM)
+#endif
+static inline int snd(int s) { return s < 0 ? 0 : s >= FP_NSND ? FP_NSND - 1 : s; }
+const char *fp_sound_name(int s) { return SND(snd(s))->name; }
+int fp_sound_cat(int s) { return SND(snd(s))->cat; }
+int fp_sound_is_drums(int s) { return is_kit(SND(snd(s))); }
+/* a bass sits an octave under what is played: the pad's grid starts at C3, the keys too (a pack's sound: where its
+   samples lie) */
+int fp_sound_oct(int s)
+{
+#ifdef FP_HOST
+  if (snd(s) >= FP_SOUNDS) return fp_pk[snd(s) - FP_SOUNDS].shift;
+#endif
+  return fp_sound_cat(s) == CAT_BASS ? -12 : 0;
+}
 
 /* the drums of a kit: sixteen, a note each (from C1 = 36 up, and again every sixteen notes) */
 typedef struct { const char *name; float f0, sweep, tsw, tdec, tone, nlev, nfreq, ndec; int metal, clap, hp; } drumdef;
@@ -196,7 +231,13 @@ static const drumdef DRUMS[16] = {
 typedef struct { float pitch, decay, noise, sweep, crush; } kitdef;
 static const kitdef KITS[3] = { { 1.0f, 1.0f, 1.0f, 1.0f, 0 }, { 1.4f, 0.55f, 1.25f, 0.7f, 0 }, { 0.75f, 0.7f, 1.0f, 2.6f, 1 } };
 static int drum_of(int note) { int d = (note - 36) % 16; return d < 0 ? d + 16 : d; }
-const char *fp_drum_name(int s, int note) { (void)s; return DRUMS[drum_of(note)].name; }
+const char *fp_drum_name(int s, int note)
+{
+#ifdef FP_HOST
+  if (snd(s) >= FP_SOUNDS) { const char *n = fp_pk[snd(s) - FP_SOUNDS].pad[drum_of(note)]; return n[0] ? n : DRUMS[drum_of(note)].name; }
+#endif
+  (void)s; return DRUMS[drum_of(note)].name;
+}
 
 /* ================================================================ the command rings ============================= */
 #define QN 256                                             /* from the main loop */
@@ -269,6 +310,10 @@ typedef struct {                                     /* what sounds: the voices'
   /* a wavetable: where in its table it is; a swarm: its five; a wave that wanders: its points and where it is among them */
   float wpos, sw[SWN], ga[GENN], gd[GENN], gy0, gy1, ginv, gph; int gi;
   uint32_t dlane;                                    /* what plays by itself: the dice its DRIFT wanders by (0: a touch) */
+#ifdef FP_HOST
+  uint8_t pk, reg; uint32_t pkgen; int32_t spos; float sfr, sdc;   /* a pack's sample: its slot, region, generation; where it reads (frame,
+                                                        fraction) and how fast */
+#endif
 } vrender;
 typedef struct {
   /* what the first step knows of the voice (who holds it, what it was last told) */
@@ -340,15 +385,15 @@ static int voice_alloc(void)
 static void voice_on(uint32_t own, int group, int part, int note, float vel, int autop)
 {
   const partprm *p = &PR[part];
-  int si = p->sound; const fp_sound *s = &SOUNDS[si];
+  int si = p->sound; const fp_sound *s = SND(si);
   if (vel < 0.02f) vel = 0.02f; if (vel > 1) vel = 1;
-  if (s->kind != K_DRUM) { note += 12 * p->oct + fp_sound_oct(si); if (note < 0) note = 0; if (note > 127) note = 127; }
+  if (!is_kit(s)) { note += 12 * p->oct + fp_sound_oct(si); if (note < 0) note = 0; if (note > 127) note = 127; }
   if (n_onr >= FP_ONR) return;
   onrec *o = &ONR[n_onr];
   o->part = (uint8_t)part; o->note = (uint8_t)note; o->autop = (uint8_t)autop; o->loop = (own & (OWN_LOOP | OWN_FIELD)) != 0; o->sound = (uint8_t)si;
   o->vel = vel; o->seed = ++vage; o->lane = o->loop ? dice_lane(p->seed, own) | 1u : 0u;
   o->from = (float)note;
-  if (s->kind != K_DRUM) {                            /* GLIDE: a note slides in from the part's last one, a chord's notes from one place */
+  if (!is_kit(s)) {                                   /* GLIDE: a note slides in from the part's last one, a chord's notes from one place */
     uint32_t stamp = (fp_st.blocks << 6) + (uint32_t)cur_sub + 1u;
     if (stamp != g_stamp[part]) { g_from[part] = g_stamp[part] ? g_last[part] : (float)note; g_stamp[part] = stamp; }
     if (p->porta > 0) o->from = g_from[part];
@@ -448,7 +493,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
 {
   switch (op->kind) {
   case OP_ON: {
-    const onrec *o = &ONR[op->a]; const fp_sound *s = &SOUNDS[o->sound];
+    const onrec *o = &ONR[op->a]; const fp_sound *s = SND(o->sound);
     memset(v, 0, sizeof *v);
     v->on = 1; v->gate = 1; v->part = o->part; v->note = o->note; v->kind = (uint8_t)s->kind; v->autop = o->autop; v->loop = o->loop;
     v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = o->from;
@@ -462,6 +507,22 @@ static void op_apply(vrender *v, int idx, const vop *op)
     if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.75f + 0.25f * o->vel;   /* (the strike is in the level already) */ v->exc_n = -1; }
     if (s->kind == K_DRUM) drum_start(v, drum_of(o->note), strike_gain(o->vel));
     if (s->kind == K_WT) v->wpos = -1.0f;
+#ifdef FP_HOST
+    if (s->kind == K_SMP) {                          /* the sample for this key and strike: the nearest key, then the nearest strike */
+      int k = o->sound - FP_SOUNDS; const fp_pack_info *pi = &fp_pk[k];
+      uint32_t g = fp_pk_gen[k]; __atomic_thread_fence(__ATOMIC_ACQUIRE);
+      int key = pi->drums ? 36 + drum_of(o->note) : o->note, vel = (int)(o->vel * 127.0f + 0.5f), best = -1, bd = 1 << 30;
+      for (int j = 0; j < pi->n && j < FP_PREG; j++) {
+        const fp_preg *r = &pi->r[j];
+        int dk = key < r->lokey ? r->lokey - key : key > r->hikey ? key - r->hikey : 0;
+        int dv = vel < r->lovel ? r->lovel - vel : vel > r->hivel ? vel - r->hivel : 0;
+        int d = dk * 256 + dv;
+        if (d < bd) { bd = d; best = j; }
+      }
+      if (!g || best < 0 || !fp_pk_pcm || (pi->drums && bd >= 256)) { v->on = 0; break; }   /* (a kit's pad with no sample is silent) */
+      v->pk = (uint8_t)k; v->reg = (uint8_t)best; v->pkgen = g; v->spos = 0; v->sfr = 0; v->sdc = 0;
+    }
+#endif
     if (s->kind == K_SWARM) for (int j = 0; j < SWN; j++) v->sw[j] = 0.5f + 0.5f * noise(&v->nz);   /* each starts somewhere of its own */
     if (s->kind == K_GEN) {
       for (int j = 0; j < GENN; j++) { v->ga[j] = GEN_HOME[j]; v->gd[j] = 1.0f; }
@@ -481,6 +542,9 @@ static void op_apply(vrender *v, int idx, const vop *op)
     /* a drum rings out; one that was held a while and is flicked off is choked, as a hand stops a cymbal (a tap, however
        quick, rings) */
     if (v->kind == K_DRUM) { v->choke = !v->autop && v->d_t > 0.15f && op->v > 0.6f; break; }
+#ifdef FP_HOST
+    if (v->kind == K_SMP && fp_pk[v->pk].r[v->reg].loop == PL_ONESHOT) break;   /* a one-shot sample (a pack's drum) plays to its end */
+#endif
     {                                                  /* LIFT: a quick lift ends the note short, a slow one lets it ring */
       float r = v->s->rel * PR[v->part].rel * (1.6f - 1.3f * op->v);
       v->r_coef = f_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
@@ -513,6 +577,10 @@ static void voice_render(vrender *v, int idx, float *out)
 {
   const fp_sound *s = v->s; const partprm *p = &PR[v->part];
   const int n = FP_SUB;
+#ifdef FP_HOST
+  if (v->kind == K_SMP && fp_pk_gen[v->pk] != v->pkgen) { v->on = 0; for (int i = 0; i < n; i++) out[i] = 0; return; }   /* its sound is being
+                                                        replaced: not one more read of the samples */
+#endif
   /* what the finger says, smoothed (a new voice starts where the finger is) */
   float k = v->fresh ? 1.0f : 0.35f;
   float gb = 0, gs = 0, gp = -1;
@@ -781,6 +849,39 @@ static void voice_render(vrender *v, int idx, float *out)
       out[i] = v2 * env * g0;
     }
     v->sw[0] = sw0; v->sw[1] = sw1; v->sw[2] = sw2; v->sw[3] = sw3; v->sw[4] = sw4; v->phs = phs; v->nz = nz;
+#ifdef FP_HOST
+  } else if (v->kind == K_SMP) {                     /* a pack's sample, read at the pitch played (4-point Hermite), through the filter */
+    const fp_preg *r = &fp_pk[v->pk].r[v->reg];
+    const int16_t *x = fp_pk_pcm + r->off;
+    float ref = r->track ? r->root : (float)v->note;  /* (a kit's pad plays at its own pitch: only GLIDE and MOTION move it) */
+    float st1 = r->rate * ISR * f_exp2((pn - ref) * (1.0f / 12.0f));
+    if (st1 > 8.0f) st1 = 8.0f;
+    float st0 = v->sdc > 0 ? v->sdc : st1, dst = (st1 - st0) * (1.0f / (float)n), stp = st0;
+    v->sdc = st1;
+    int32_t pos = v->spos, len = r->len, l0 = r->loop0, l1 = r->loop1;
+    int lp = (r->loop == PL_CONT || (r->loop == PL_SUST && v->gate)) && l1 > l0 + 4 && l1 <= len;
+    float fr = v->sfr, gs = r->gain * (1.0f / 32768.0f);
+    for (int i = 0; i < n; i++) {
+      float o = 0.0f;
+      if (pos < len) {
+        int32_t a = pos > 0 ? pos - 1 : 0, b1 = pos + 1, b2 = pos + 2;
+        if (lp) { if (b1 >= l1) b1 -= l1 - l0; if (b2 >= l1) b2 -= l1 - l0; }
+        if (b1 >= len) b1 = len - 1; if (b2 >= len) b2 = len - 1;
+        float ym = (float)x[a], y0 = (float)x[pos], y1 = (float)x[b1], y2 = (float)x[b2];
+        float c1 = 0.5f * (y1 - ym), c2 = ym - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym) + 1.5f * (y0 - y1);
+        o = (((c3 * fr + c2) * fr + c1) * fr + y0) * gs;
+        stp += dst; fr += stp;
+        { int adv = (int)fr; fr -= (float)adv; pos += adv; }
+        if (lp && pos >= l1) pos = l0 + (pos - l1) % (l1 - l0);
+      }
+      ENV_STEP();
+      g0 += dg;
+      SVF_STEP(ic1, ic2, c, o, v1, v2);
+      out[i] = v2 * env * g0;
+    }
+    v->spos = pos; v->sfr = fr;
+    if (pos >= len) { est = 3; env = 0.0f; }          /* the sample has ended: so has the voice */
+#endif
   } else {                                           /* K_GEN: a wave of twelve points that wander */
     float rough = f_clamp(s->shape + s->pmod * press, 0.0f, 0.7f);
     float wild = f_clamp(s->pw + s->smod * f_abs(slide), 0.0f, 0.85f), lo = 1.0f - wild, hi = 1.0f + wild;
@@ -1811,6 +1912,11 @@ void fp_block_begin(int frames)
       v->c_on = 0; v->c_gate = 0; v->c_owner = 0;
     }
   }
+#ifdef FP_HOST
+  for (int k = 0; k < FP_PACKS; k++) { fp_pk_ack[k] = fp_pk_gen[k]; }   /* (the loader waits for its 0 here before it writes: a voice
+                                                        of the slot reads no sample after this block began) */
+  __atomic_thread_fence(__ATOMIC_ACQ_REL);
+#endif
 
   /* what the knobs say, once a block */
   float bk = 1.0f - f_coef(0.02f, SR / (float)frames);     /* levels move there in about 20 ms */
@@ -1849,7 +1955,7 @@ void fp_block_begin(int frames)
     float a0 = l0 * 2.2f * (p0 > 0 ? 1.0f - p0 : 1.0f), b0 = l0 * 2.2f * (p0 < 0 ? 1.0f + p0 : 1.0f);
     float a1 = l1 * 2.2f * (p1 > 0 ? 1.0f - p1 : 1.0f), b1 = l1 * 2.2f * (p1 < 0 ? 1.0f + p1 : 1.0f);
     m->l0 = a0; m->r0 = b0; m->dl = (a1 - a0) / (float)blk_sub; m->dr = (b1 - b0) / (float)blk_sub;
-    const fp_sound *s = &SOUNDS[p->sound];
+    const fp_sound *s = SND(p->sound);
     float sx = p->space > 1.0f ? p->space - 1.0f : 0.0f;   /* SPACE past the middle also fills a dry sound's sends up toward an
                                                         echo of 0.3 and a room of 0.45 (the basses, the kits had almost none
                                                         to turn up); a sound that has that much already is as it was */
@@ -2176,7 +2282,8 @@ void fp_block_end(float *out_l, float *out_r)
     const vrender *v = &V[i].r;
     if (v->on) nv++;
     fp_st.v_part[i] = v->on ? v->part : -1; fp_st.v_gen[i] = vgen[i]; fp_st.v_loop[i] = v->loop; fp_st.v_note[i] = v->note;
-    fp_st.v_pitch[i] = (v->kind == K_DRUM ? (float)v->note : v->note_cur) + v->bend * PR[v->part].glide;
+    int kitv = v->kind == K_DRUM || (v->kind == K_SMP && v->s && v->s->cat == CAT_DRUMS);
+    fp_st.v_pitch[i] = (kitv ? (float)v->note : v->note_cur) + v->bend * PR[v->part].glide;
     fp_st.v_press[i] = v->autop ? v->press : v->press_t; fp_st.v_slide[i] = v->slide; fp_st.v_amp[i] = v->env * (v->kind == K_DRUM ? 1.0f : v->g * 3.0f);
   }
   fp_st.voices = nv;

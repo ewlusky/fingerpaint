@@ -114,6 +114,33 @@ int  fp_sound_cat(int s);
 int  fp_sound_is_drums(int s);
 int  fp_sound_oct(int s);                                    /* semitones a sound sits under what is played (a bass: -12) */
 const char *fp_drum_name(int kit_sound, int note);           /* the drum a note plays in a kit ("KICK") */
+#ifdef FP_HOST
+/* ---- sounds from a pack (the VIBE only: NOISE packs read from a folder by fp_pack.c) ------------------------------
+   Slot k is sound FP_SOUNDS + k. The loader writes fp_pk[k] and its samples (fp_pk_pcm, mono, 16 bits) only while
+   fp_pk_gen[k] is 0 and fp_pk_ack[k] says the engine has seen that 0 (it has stopped every voice of the slot); then
+   fp_pack_ready(k) makes the sound and gives it a new generation. A voice of an older generation stops at once. */
+#define FP_PACKS  4
+#define FP_PREG   160                 /* regions (samples on keys and velocities) a sound may have */
+#define FP_NSND   (FP_SOUNDS + FP_PACKS)
+enum { PL_NONE, PL_ONESHOT, PL_CONT, PL_SUST };
+typedef struct {
+  int32_t off, len, loop0, loop1;     /* frames in fp_pk_pcm: where it starts, how long; its loop (from off; loop1 > loop0) */
+  float rate, root, gain;             /* its sample rate; the note it is in tune at (with tune and transpose); volume factor */
+  uint8_t lokey, hikey, lovel, hivel, loop, track, pad0, pad1;   /* track: 0 = every key plays it at its own pitch (a kit) */
+} fp_preg;
+typedef struct {
+  char name[24];
+  int32_t cat, drums, n, shift;       /* shift: semitones added to what is played (the grid's middle into the sound's range) */
+  float atk, rel;                     /* s */
+  float cut, res, pamp, pcut, scut, vcut, pvib, gain;   /* the filter and the five dimensions (fp_sound's meaning) */
+  char pad[16][12];                   /* a kit: what each pad is called */
+  fp_preg r[FP_PREG];
+} fp_pack_info;
+extern fp_pack_info fp_pk[FP_PACKS];
+extern const int16_t *fp_pk_pcm;
+extern volatile uint32_t fp_pk_gen[FP_PACKS], fp_pk_ack[FP_PACKS];
+void fp_pack_ready(int k, uint32_t gen);   /* the control flow: fp_pk[k] and its samples are in */
+#endif
 extern const char *const FP_FX_NAME[FP_FX];
 extern const char *const FP_CAT_NAME[CAT_COUNT];
 extern const char *const FP_RATE_NAME[FP_RATES];
