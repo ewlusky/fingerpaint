@@ -10,8 +10,11 @@
 //      --index N          the block index to send to (default 0: the block on this cable)
 //      --colours FILE     a NOISE .colours file: its colours go on the pads (pad 0 top left)
 //      --screens          change screen every 4 s (sweep + a new set of colours), to see the LEDs follow screens
-//      --ab M,M,..        instead: the same colours, config item 20 (the grid mode) stepping through these values
-//                         every --ab-secs (default 6); at the end each mode's touch-start vz and strike velocities
+//      --ab V,V,..        instead: the same colours, a config item (--ab-item, default 20 = the grid mode; or 10 =
+//                         strike sensitivity) stepping through these values every --ab-secs (default 6); at the end
+//                         each value's touch-start vz and strike velocities
+//      --soft W,B         the program's soft landing: wait up to W ms (0 = off), strike under B % (default 12,6)
+//      --moves            also log every touch move (pressure over time, to tune the soft landing)
 //      --sens max|keep    max (default): strike, press, lift 127, glide 127, slide 40, brightness 100
 //      --glow G,F         trail gain 8..96 and floor percent (default 64,40)
 //      --curve C,F        touch curve 0..4 and strike floor percent (default 3,25)
@@ -75,8 +78,8 @@ class Host {
         else if (x.t === 'button') { this.stats.btn++; log(`side button ${x.down ? 'down' : 'up'} (SysEx)`); jl({ button: x }); }
         else if (x.t === 'event') { this.stats.events++; jl({ event: x }); if (x.name !== 'PONG') log(`program says ${x.name} ${x.b} ${x.c}`); }
         else if (x.t === 'touch') {
-          this.stats.touches++; if (x.kind !== 'move') jl({ touch: x });
-          if (x.kind === 'start') { this.stats.starts++; if (this.ab) this.abGet().vz.push(x.v); }
+          this.stats.touches++; if (x.kind !== 'move' || this.moves) jl({ touch: x });
+          if (x.kind === 'start') { this.stats.starts++; if (this.ab) this.abGet().vz.push(Array.isArray(x.v) ? x.v[2] : x.v); }
         }
         else if (x.t === 'other' && x.type === 1) jl({ topology: true });   // (the pad tells its topology every 30 s)
         else jl({ msg: x });
@@ -100,7 +103,7 @@ class Host {
   abGet() { const k = this.abMode; return this.ab[k] || (this.ab[k] = { vz: [], vel: [] }); }
   abReport() {                                  // each grid mode: touch starts' vz and the strikes
     const med = a => { const b = [...a].sort((x, y) => x - y); return b.length ? b[b.length >> 1] : '-'; };
-    return Object.entries(this.ab || {}).map(([k, a]) => `mode ${k}: ${a.vz.length} starts, vz median ${med(a.vz)}, vz<8 ${a.vz.filter(v => v < 8).length}; `
+    return Object.entries(this.ab || {}).map(([k, a]) => `${this.abName} ${k}: ${a.vz.length} starts, vz median ${med(a.vz)}, vz<8 ${a.vz.filter(v => v < 8).length}; `
       + `${a.vel.length} strikes, velocity median ${med(a.vel)}, at or under 31 ${a.vel.filter(v => v <= 31).length}`);
   }
   summary() {
@@ -231,6 +234,7 @@ async function run(file, fake) {
     for (const [it, v] of Object.entries(want)) { h.send(P.configSet(h.index, +it, v)); await sleep(15); }
     const [cu, cf] = String(opt('curve', '3,25')).split(',').map(Number), [gg, gf] = String(opt('glow', '64,40')).split(',').map(Number);
     await h.event('BTNM', 0); await h.event('SENS', cu, cf); await h.event('GLOW', gg, gf);
+    if (opt('soft', null)) { const [sw, sb] = String(opt('soft')).split(',').map(Number); await h.event('SOFT', sw, sb); log(`soft landing: wait up to ${sw} ms, strike under ${sb} %`); }
     const back = []; for (const it of Object.keys(want)) { const r = await h.ask(+it); back.push(it + '=' + (r ? r.value : '?')); }
     log('pad settings now:', back.join(' '));
     if (opt('colours', null)) {
@@ -242,11 +246,15 @@ async function run(file, fake) {
     // stale touch end for the first touch)
     const played = () => h.stats.notes + h.stats.starts + h.stats.btn, base = played();
     const secs = +opt('seconds', 120), waitS = +opt('wait', 0), touched = () => played() > base;
-    const abList = opt('ab', null) ? String(opt('ab')).split(',').map(Number).filter(v => v >= 1 && v <= 5) : null, abSecs = +opt('ab-secs', 6);
+    const abItem = +opt('ab-item', 20), abSecs = +opt('ab-secs', 6);
+    const abList = opt('ab', null) ? String(opt('ab')).split(',').map(Number).filter(v => abItem === 20 ? v >= 1 && v <= 5 : v >= 0 && v <= 127) : null;
+    if (abList && !SET_ITEMS.includes(abItem)) throw new Error('--ab-item must be one of ' + SET_ITEMS.join(' ') + ' (read first, put back after)');
+    h.abName = abItem === 20 ? 'mode' : 'item ' + abItem + ' ='; h.moves = !!opt('moves', false);
     let abI = 0, tAb = now();
     const abStep = async () => {                 // the drums colours, item 20 = the next mode (the grid it draws follows)
       const m = abList[abI++ % abList.length]; h.abMode = m; tAb = now();
-      await showScreen(h, { ...SCREENS[0], name: 'drums, mode ' + m, grid: m }, abI % 4); jl({ ab: m });
+      if (abItem !== 20) { h.send(P.configSet(h.index, abItem, m)); await sleep(15); }
+      await showScreen(h, { ...SCREENS[0], name: `drums, ${h.abName} ${m}`, grid: abItem === 20 ? m : 4 }, abI % 4); jl({ ab: m, item: abItem });
     };
     if (abList && abList.length) { h.ab = {}; await abStep(); }
     let t0 = now(), lastSum = '', sc = 0, tScreen = now(), tBeat = now(), waiting = waitS > 0 && !fake;

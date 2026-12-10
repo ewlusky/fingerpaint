@@ -8,6 +8,11 @@ program as the pad's default or touches its firmware.
   every finger on its own channel, pitch bend for glide, CC 74 for slide, channel pressure, release velocity for lift.
 - **Light touches count:** strike, pressure and lift go through a curve (1 - (1 - v)^(1 + curve)), and the strike has a floor
   (25 %, as NOISE's lightest tap), so a 5 % tap plays at velocity 31 (ROLI's straight line: 6). The host sets both ('SENS').
+- **Soft landings get a real strike** (version 4): the Lightpad reports a finger that lands softly before any pressure,
+  with a strike of about 0, so every soft tap used to play at the floor (on Evan's pad 104 of 168 strikes, runs 2 and 3,
+  12-10). Now such a touch waits up to 12 ms (its trail lights at once) and its strike is the most pressure it reached
+  by then, so soft taps range from the floor to about 75 %. A tap lifted inside the wait still plays. 'SOFT' sets the
+  wait and what counts as soft (0 ms = off).
 - **Looks** like NOISE: the host paints every pad (a pack's colours, a screen's own layout) with a look per pad (gradient,
   solid, outline, pulsing, blinking, dark), a whole screen written straight into the program's heap in one packet as
   NOISE did, touches leave trails that glow even on the lightest tap ('GLOW'), and a new

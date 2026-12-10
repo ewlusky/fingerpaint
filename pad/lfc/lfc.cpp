@@ -198,10 +198,11 @@ static int doSim (int argc, char** argv)
         auto colon = op.find (':');
         if (colon != std::string::npos) { arg = op.substr (colon + 1); op = op.substr (0, colon); }
         std::printf ("> %s%s%s\n", op.c_str(), arg.empty() ? "" : " ", arg.c_str());
-        msCounter += 40;
+        if (op == "repaint") msCounter += 40;                     // (a frame; 'wait:ms' moves the clock on between touches)
 
         if (op == "init") call ("initialise/v");
         else if (op == "repaint") call ("repaint/v");
+        else if (op == "wait") msCounter += std::stoi (arg);
         else if (op == "msg")  { auto v = nums (arg); call ("handleMessage/viii", (int32) v[0], (int32) v[1], (int32) v[2]); }
         else if (op == "midi") { auto v = nums (arg); call ("handleMIDI/viii", (int32) v[0], (int32) v[1], (int32) v[2]); }
         else if (op == "btn")  call ("handleButtonDown/vi", (int32) std::stoi (arg));

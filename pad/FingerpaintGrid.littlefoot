@@ -25,6 +25,9 @@
                                         strike or a trail can be, in percent
          'GLOW' gain, floor             touch trails: gain 8..96 (64: a firm press about as bright as ROLI's drum
                                         grid at full), floor 0..100: the least a trail glows, in percent (40)
+         'SOFT' window ms, below %      a soft landing (strike under below %, 0..30: the pad says about 0 when a finger
+                                        lands before any pressure) waits up to window ms (0..30; 0 = never) and takes
+                                        its strike from the most pressure it reached by then (12, 6)
          'BTNM' 1 or 0, 0               1: the side button also cycles the grid (as ROLI's); 0: it only reports
          'PING' n, 0                    reply 'PONG', n, version
     Config items as ROLI's (4 octave, 5 transpose, 20 grid size, 22 scale, 23 hide) are read every frame.
@@ -37,7 +40,7 @@
 
 #include "NoteGridBase.littlefoot"
 
-const int version = 3;
+const int version = 4;
 const int Heap_pad = 124;     // int x 25: each pad's own colour and look (0xTTRRGGBB, see above)
 const int Heap_gen = 224;     // the host's redraw count
 
@@ -52,6 +55,11 @@ float trailGain, trailFloor;  // 'GLOW'
 int sweepDir, sweepLeft;      // a screen change: direction, frames to go
 int frame;
 int lastGen;
+int softWindow;               // 'SOFT': ms a soft landing waits for its strike (0: it never waits)
+float softBelow;              // a strike under this is a soft landing
+int softPend;                 // a bit a touch: landed soft, its note not started yet
+int softT0[16];               // when it landed (ms)
+float softZ[16];              // the most pressure it reached since
 
 //==============================================================================
 void initialise()
@@ -82,6 +90,8 @@ void initialise()
     floorLevel = 0.25;
     trailGain = 64.0;
     trailFloor = 0.4;
+    softWindow = 12;
+    softBelow = 0.06;
 
     for (int i = 0; i < 25; ++i)
         setHeapInt (Heap_pad + i * 4, 0);
@@ -164,19 +174,51 @@ float bend (float v, float least)
     return v < least ? least : v;
 }
 
-void trail (int touchIndex, float x, float y, float z)
+void trailPad (int pad, float x, float y, float z)
 {
-    int pad = NoteGridBase_Touch_getPad (touchIndex);
-
-    if (pad == 0xff)
+    if (pad < 0 || pad >= NoteGridBase_size * NoteGridBase_size)
         return;
 
     float level = z < trailFloor ? trailFloor : z;
     addPressurePoint (NoteGridBase_getTrailColour (NoteGridBase_padColour[pad]), x, y, level * trailGain);
 }
 
+void trail (int touchIndex, float x, float y, float z)
+{
+    int pad = NoteGridBase_Touch_getPad (touchIndex);
+
+    if (pad != 0xff)
+        trailPad (pad, x, y, z);
+}
+
+// A soft landing: the pad reports the touch before any pressure, with a strike of about 0, so every soft tap would play
+// at the floor (run 2 and 3 on Evan's pad: 104 of 168 strikes). It waits up to softWindow ms (the trail lights at
+// once) and its strike is the most pressure it reached by then, bent like the rest: soft taps get their own range,
+// from the floor (25 %) to about 75 %.
+float softStrike (int index)
+{
+    float v = softZ[index] * 1.25;
+    return bend (v > 0.3 ? 0.3 : v, floorLevel);
+}
+
+void softStart (int index, float x, float y, float z)
+{
+    softPend = softPend & ~(1 << index);
+    NoteGridBase_touchStart (index, x, y, bend (z, 0.0), softStrike (index));
+    trail (index, x, y, bend (z, 0.0));
+}
+
 void touchStart (int index, float x, float y, float z, float vz)
 {
+    if (softWindow > 0 && vz < softBelow && index < 16)
+    {
+        softPend = softPend | (1 << index);
+        softT0[index] = getMillisecondCounter();
+        softZ[index] = z;
+        trailPad (NoteGridBase_getTouchedPad (x, y), x, y, bend (z, 0.0));
+        return;
+    }
+
     float zz = bend (z, 0.0);
     NoteGridBase_touchStart (index, x, y, zz, bend (vz, floorLevel));   // (NOISE: the lightest tap at about 25 %)
     trail (index, x, y, zz > vz ? zz : bend (vz, 0.0));
@@ -184,6 +226,21 @@ void touchStart (int index, float x, float y, float z, float vz)
 
 void touchMove (int index, float x, float y, float z, float vz)
 {
+    if (index < 16 && (softPend & (1 << index)) != 0)
+    {
+        if (z > softZ[index])
+            softZ[index] = z;
+
+        if (getMillisecondCounter() - softT0[index] < softWindow && z < 0.3)
+        {
+            trailPad (NoteGridBase_getTouchedPad (x, y), x, y, bend (z, 0.0));
+            return;
+        }
+
+        softStart (index, x, y, z);
+        return;
+    }
+
     float zz = bend (z, 0.0);
     NoteGridBase_touchMove (index, x, y, zz, vz);
     trail (index, x, y, zz);
@@ -191,6 +248,9 @@ void touchMove (int index, float x, float y, float z, float vz)
 
 void touchEnd (int index, float x, float y, float z, float vz)
 {
+    if (index < 16 && (softPend & (1 << index)) != 0)
+        softStart (index, x, y, softZ[index]);   // (lifted before the wait was over: its note, then at once its end)
+
     NoteGridBase_touchEnd (index, x, y, z, bend (vz, 0.0));
 }
 
@@ -371,6 +431,11 @@ void handleMessage (int p1, int p2, int p3)
     {
         trailGain = float (p2 < 8 ? 8 : (p2 > 96 ? 96 : p2));
         trailFloor = float (p3 < 0 ? 0 : (p3 > 100 ? 100 : p3)) / 100.0;
+    }
+    else if (p1 == 0x534F4654)                   // 'SOFT'
+    {
+        softWindow = p2 < 0 ? 0 : (p2 > 30 ? 30 : p2);
+        softBelow = float (p3 < 0 ? 0 : (p3 > 30 ? 30 : p3)) / 100.0;
     }
     else if (p1 == 0x42544E4D)                   // 'BTNM'
     {

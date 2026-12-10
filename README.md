@@ -43,7 +43,8 @@ starts, nothing sounds different, the demo included:
   links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
   ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
   by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
-  pad. The lightest tap plays (at about a quarter, as NOISE) and glows; light touches count for more. The side button
+  pad. The lightest tap plays (at about a quarter, as NOISE) and glows; light touches count for more, and a soft landing
+  takes its strike from how fast the pressure rises in its first 12 ms (the pad itself reads it as no strike at all). The side button
   is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
   harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
   works as in 1.3.
