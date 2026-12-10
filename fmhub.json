@@ -1,6 +1,5 @@
 {
   "what": "A synth for your fingers that loops what they do: every touch keeps its pressure, slide and glide. It sets up a ROLI Lightpad itself, and MIDI OUT sends it all as MPE. Four parts, a FIELD of painted notes, 30 sounds, 16 punch-in effects. No pad? Drag on the stage or press PLAY.",
-  "displayname": "FINGERPAINT",
   "author": "Evan",
   "kinds": [
     "synth"
