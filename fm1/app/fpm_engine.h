@@ -103,6 +103,14 @@ typedef struct {
 } fp_state_t;
 extern fp_state_t fp_st;
 
+/* ---- keeping the loops (the FM-1, 1.4: SAVE held writes them to the flash, a power-on reads them back) ------------ */
+/* Kept: every part's layers (their touches, laps and DENSITY) and the first loop's length; not the fields, not what
+   could still be redone. The main loop calls these with the audio locked out (plat_lock), the loops stopped. */
+int fp_keep_size(void);                                      /* the bytes the loops take, kept (a header alone: no loop) */
+int fp_keep_read(uint32_t off, uint8_t *dst, int n);         /* the kept bytes from off: n of them (fewer at the end) */
+int fp_keep_load(const uint8_t *src, int n);                 /* the loops from kept bytes, in place of any (1 = done,
+                                                                0 = not loops this version reads: none then) */
+
 /* ---- the block -------------------------------------------------------------------------------------------------- */
 void fp_engine_init(float sr);
 void fp_block_begin(int frames);                            /* first core: commands and loops become each voice's list */

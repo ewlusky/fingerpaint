@@ -10,21 +10,30 @@ play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.2, installed and played on a real FM-1** (7 December 2026, from a PC with the install page, 14 minutes on
-Windows: it starts, a loop records and plays, an effect punches in, PLAY stops and starts it again; nothing crashed,
-the sound timer was never more than 0.1 ms late, and the USB output was clean, no clipping and no dropouts). Its
-sound engine and player are also tested on a bench (`fm1/test/check.py`: 178 checks listen to what they play, and
-hold everything 0.9 could do to how 1.3 plays it), the whole firmware in fm1-base's host simulator (ten scripts
-press the buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is
-built on GitHub. Three things are still to try with a pad on the hardware: how much of the chip's time eight voices
-and the effects take, whether the pad pairs over Bluetooth, and whether it shows up on the USB port behind a powered
-hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
+**Status: 1.3 is the release, installed on a real FM-1** (8 to 10 December 2026: it starts, PAD CHECK opens, the
+panel's keys sound over USB audio, and it installs from and back to the other firmwares and M-VAVE's own; 1.2 was
+played there for 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts).
+Its sound engine and player are also tested on a bench (`fm1/test/check.py`: 207 checks listen to what they play),
+the whole firmware in fm1-base's host simulator (eleven scripts press the buttons and keys and send the pad's MIDI,
+with a picture of the screen at every step), and its package is built on GitHub. Three things are still to try with
+the Lightpad on the hardware: how much of the chip's time eight voices and the effects take, whether the pad pairs
+over Bluetooth, and whether it shows up on the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
 "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
 ## Coming in 1.4 (in development: 1.3 is the release, and the one on the install page)
+
+**Your loops survive a power-off.** Hold **SAVE** (more than half a second): every part's loops, with all their
+layers, are kept on the FM-1 together with the settings, and at the next power-on they are back, stopped, until PLAY
+plays them. The loops pause for the moment it takes and play on. Two copies are kept, so switching off in the middle
+of a save leaves the loops kept before. A tap of SAVE keeps the settings alone, as before; holding SAVE with nothing
+recorded forgets the kept loops. The fields are not kept (they are played again from the dice). FMLOOP's saved song
+lives elsewhere in the flash, so an FM-1 that has both keeps both.
+
+**The chip's load moved to SETUP** (the bottom line of the main page shows the pad's link only, and MAX 6 when the
+chip ran out of time and plays fewer voices).
 
 Every knob does something on every sound now. A knob audit (each knob at 0 against 1) found some that did next to
 nothing. In the middle, where they start, nothing sounds different.
@@ -202,7 +211,7 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 
 | | |
 | --- | --- |
-| Keys | Play the selected part (a kit: the lowest key is its first drum). They feel velocity and pressure: leaning on a held key presses harder. |
+| Keys | Play the selected part (a kit: the lowest key is its first drum). The twenty from F3 to C5 feel velocity and pressure: leaning on a held key presses harder. The seven of the top row (C#5 to G5) feel velocity only. |
 | OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
@@ -216,7 +225,7 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
 | The pad's side button | The next part (a Lightpad set up by FINGERPAINT). |
 | GLO | PAD LINK, then SETUP, then back. **HOME** goes back at once. |
-| SAVE | Keeps the settings (it is lit while something has changed). On PAD LINK: links the picked pad, or lets the linked one go. |
+| SAVE | Tapped: keeps the settings (it is lit while something has changed). Held: keeps the loops too, through a power-off (1.4). On PAD LINK: links the picked pad, or lets the linked one go. |
 | MASTER | The volume. |
 
 The knobs' pages:
@@ -256,8 +265,8 @@ dot for every note that sounds, as big as it is pressed, moved by its glide, in 
 leaves; a frame round every note of a field, as bright as the note is heavy. The four parts are beside it: sound,
 what the part does (EMPTY, REC, LOOP x3, LAYER 4, FIELD, LOOP + FIELD, MUTED), where the loop or the field's phrase
 is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the tempo and the
-keys' octave; the pad's link and how much of the chip's time the sound takes. When the chip runs out of time the
-firmware plays fewer voices at once (MAX 6) and gives them back when there is room.
+keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
+time the firmware plays fewer voices at once (MAX 6) and gives them back when there is room.
 
 A screen reader ([fm1-reader](https://github.com/charlesvestal/fm1-reader)) hears the pages, the knobs and the
 messages.

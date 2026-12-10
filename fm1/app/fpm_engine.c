@@ -1303,6 +1303,117 @@ static void play_from(uint32_t off)
   }
 }
 
+#ifndef FP_HOST                                      /* (the FM-1's: the VIBE's host keeps its own state) */
+/* ---- keeping the loops (fpm_engine.h): a header, then each part with a layer: its length and its top, its layers,
+   its laps (where each sits against the first loop's start) and its touches as they are in memory ---- */
+static void tempo_set(void);
+#define KEEP_MAGIC 0x4B504631u                       /* "1FPK" */
+#define KEEP_VER 1u                                  /* the events' format and these records: another one is not read */
+typedef struct { uint32_t magic, ver, M, parts; } keep_head;                  /* parts: bit i = part i follows */
+typedef struct { int32_t L, ntakes, nlaps, nev; uint32_t top; } keep_part;   /* top: from the first loop's start, < L */
+typedef struct { int32_t start, count; uint32_t at, take; } keep_lap;        /* at: its round's start, from there, < L */
+static uint32_t keep_phase(uint32_t t, int32_t L) { int32_t d = (int32_t)(t - origin) % L; return (uint32_t)(d < 0 ? d + L : d); }
+static int keep_has(int pi) { return PP[pi].ntakes > 0 && PP[pi].L > 0 && !rec_open(&PP[pi]); }
+/* the kept bytes as pieces: piece k of part pi (0 its record, 1 its layers, 2 its laps, 3.. its events a chunk each);
+   a record that is made, not in memory, goes through tmp */
+static int keep_piece(int pi, int k, const uint8_t **src, uint8_t *tmp)
+{
+  const part_t *p = &PP[pi];
+  if (k == 0) {
+    keep_part *r = (keep_part *)(void *)tmp;
+    r->L = p->L; r->ntakes = p->ntakes; r->nlaps = p->nlaps; r->nev = p->nev; r->top = keep_phase(p->top, p->L);
+    *src = tmp; return (int)sizeof *r;
+  }
+  if (k == 1) { *src = (const uint8_t *)p->takes; return p->ntakes * (int)sizeof(take_t); }
+  if (k == 2) return p->nlaps * (int)sizeof(keep_lap);                  /* (made a lap at a time: keep_read) */
+  int c = k - 3, n = p->nev - c * FP_EV_CHUNK;
+  if (c < 0 || n <= 0) return -1;
+  *src = (const uint8_t *)EVP[p->chunk[c]];
+  return (n > FP_EV_CHUNK ? FP_EV_CHUNK : n) * (int)sizeof(fp_ev);
+}
+int fp_keep_size(void)
+{
+  int n = (int)sizeof(keep_head);
+  for (int i = 0; i < FP_PARTS; i++)
+    if (keep_has(i)) n += (int)sizeof(keep_part) + PP[i].ntakes * (int)sizeof(take_t) + PP[i].nlaps * (int)sizeof(keep_lap) + PP[i].nev * (int)sizeof(fp_ev);
+  return n;
+}
+int fp_keep_read(uint32_t off, uint8_t *dst, int n)
+{
+  union { keep_head h; keep_part r; keep_lap l; uint32_t w[8]; } u;
+  uint32_t at = 0; int got = 0;
+  keep_head h = { KEEP_MAGIC, KEEP_VER, (uint32_t)M, 0 };
+  for (int i = 0; i < FP_PARTS; i++) if (keep_has(i)) h.parts |= 1u << i;
+#define KEEP_COPY(SRC, LEN) do { const uint8_t *s_ = (const uint8_t *)(SRC); uint32_t l_ = (uint32_t)(LEN);              \
+    if (off < at + l_ && got < n) { uint32_t a_ = off > at ? off - at : 0; while (a_ < l_ && got < n) dst[got++] = s_[a_++]; off = at + a_; } \
+    at += l_; } while (0)
+  KEEP_COPY(&h, sizeof h);
+  for (int i = 0; i < FP_PARTS && got < n; i++) {
+    if (!(h.parts >> i & 1u)) continue;
+    const part_t *p = &PP[i];
+    for (int k = 0; got < n; k++) {
+      const uint8_t *src = 0; int len;
+      if (k == 2) {                                  /* the laps, a record each */
+        for (int j = 0; j < p->nlaps && got < n; j++) {
+          const lap_t *lp = &p->laps[j];
+          u.l.start = lp->start; u.l.count = lp->count; u.l.at = keep_phase(lp->cs, p->L); u.l.take = lp->take;
+          KEEP_COPY(&u.l, sizeof u.l);
+        }
+        continue;
+      }
+      len = keep_piece(i, k, &src, (uint8_t *)&u);
+      if (len < 0) break;
+      if (len) KEEP_COPY(src, len);
+    }
+  }
+#undef KEEP_COPY
+  return got;
+}
+int fp_keep_load(const uint8_t *src, int n)
+{
+  keep_head h; int at = (int)sizeof h, ok = 1;
+  for (int i = 0; i < FP_PARTS; i++) part_clear(i);
+  M = 0; running = 0;                                /* (they come back stopped: PLAY plays them) */
+  voices_off_where(-1, -1, 1);
+  if (n < at) return 0;
+  memcpy(&h, src, sizeof h);
+  if (h.magic != KEEP_MAGIC || h.ver != KEEP_VER || h.parts > 15u || (h.parts && (h.M < 64u || h.M > 0xFFFFF0u))) return 0;
+  origin = clk;
+  for (int i = 0; i < FP_PARTS && ok; i++) {
+    if (!(h.parts >> i & 1u)) continue;
+    part_t *p = &PP[i]; keep_part r;
+    if (at + (int)sizeof r > n) { ok = 0; break; }
+    memcpy(&r, src + at, sizeof r); at += (int)sizeof r;
+    int need = (r.nev + FP_EV_CHUNK - 1) / FP_EV_CHUNK;
+    if (r.L < (int32_t)h.M || r.L > 0xFFFFF0 || r.L % (int32_t)h.M || r.ntakes < 1 || r.ntakes > FP_TAKES || r.nlaps < 1 || r.nlaps > FP_LAPS
+        || r.nev < 0 || r.nev > FP_EVMAX || need > ch_nfree || r.top >= (uint32_t)r.L
+        || at + r.ntakes * (int)sizeof(take_t) + r.nlaps * (int)sizeof(keep_lap) + r.nev * (int)sizeof(fp_ev) > n) { ok = 0; break; }
+    memcpy(p->takes, src + at, (size_t)r.ntakes * sizeof(take_t)); at += r.ntakes * (int)sizeof(take_t);
+    for (int t = 0; t < r.ntakes; t++) {
+      const take_t *tk = &p->takes[t];
+      if (tk->lap0 < 0 || tk->nlaps < 1 || tk->lap0 + tk->nlaps > r.nlaps || tk->ev0 < 0 || tk->nev < 0 || tk->ev0 + tk->nev > r.nev) ok = 0;
+    }
+    for (int j = 0; j < r.nlaps; j++) {
+      keep_lap l; lap_t *lp = &p->laps[j];
+      memcpy(&l, src + at, sizeof l); at += (int)sizeof l;
+      if (l.start < 0 || l.count < 0 || l.start + l.count > r.nev || l.at >= (uint32_t)r.L || l.take >= (uint32_t)r.ntakes) ok = 0;
+      lp->start = l.start; lp->count = l.count; lp->cur = 0; lp->open = 0; lp->take = (uint8_t)l.take; lp->round = 0;
+      lp->cs = origin + l.at;                        /* (its round's start, before the clock: play finds the round) */
+    }
+    if (!ok) break;
+    for (int c = 0; c < need; c++) p->chunk[p->nchunk++] = ch_free[--ch_nfree];
+    for (int e = 0; e < r.nev; e++) { memcpy(eva(i, e), src + at, sizeof(fp_ev)); at += (int)sizeof(fp_ev); }
+    p->L = p->Lsave = r.L; p->ntakes = r.ntakes; p->nlaps = r.nlaps; p->nev = r.nev; p->nredo = 0; p->target = 0;
+    p->top = origin + r.top - (uint32_t)r.L;         /* (a loop before the clock, as a top always is: fp_block_end keeps it up) */
+    p->serial = 0; p->state = PS_PLAY;
+  }
+  if (ok && h.parts) M = (int)h.M;
+  if (!ok) { for (int i = 0; i < FP_PARTS; i++) part_clear(i); M = 0; return 0; }
+  tempo_set();
+  return 1;
+}
+#endif
+
 /* a lap boundary while a layer is written; a first layer that waits for its length */
 static void rec_tick(void)
 {

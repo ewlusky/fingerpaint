@@ -35,6 +35,8 @@ typedef struct {
 } fa_set_t;
 static fa_set_t fa_set;
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
+static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once the keys' readings are set up; not while the
+                                            loops are written to the flash) */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N, FA_PG_CHECK = FA_PG_N };   /* (PAD CHECK: HOME held) */
 enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
@@ -61,6 +63,8 @@ static struct {
     uint32_t side_n;                     /* the pad's side button presses passed on to the player */
     uint32_t home_t, arp_t;              /* when HOME, ARP went down (0: not held) */
     uint8_t home_long, arp_long;         /* held long enough: PAD CHECK opened, SUSTAIN on */
+    uint32_t save_t;                     /* when SAVE went down (0: not held) */
+    uint8_t save_long;                   /* held long enough: the loops are kept too */
     uint32_t h_head, h_pad, h_knob, h_sta, h_stb, h_tile[FP_PARTS], h_row[FA_ROWS];   /* what each strip shows */
 } fa_ui;
 
@@ -374,12 +378,162 @@ static int fa_store(void)                /* 0 = saved (a save stops the sound fo
 
 int fa_ble_off(void) { return fa_set.ble_off; }
 
+/* ------------------------------------------------------------ the loops kept --- */
+/* SAVE held: the settings, and every part's loops (fpm_engine.h fp_keep_*: their layers, laps, touches, DENSITY). The
+ * loops go to the flash's data area as two copies, A and B, and the newer whole one counts: its header (the size, a
+ * CRC-32 of the bytes, a number one higher each time) is written last, after the bytes were read back and checked, so
+ * a power cut while one is written leaves the one before. Their own place: above FMLOOP's song (0x97000..0xB2FFF, so
+ * a unit that has had both keeps both) and below the store's objects (OBJ_PANEL at 0xDC000). The loops stop while
+ * they are written (an erase silences the sound for 8-17 ms) and play on after. At power-on they come back, stopped:
+ * PLAY plays them. SAVE held with nothing recorded keeps nothing: the loops kept before are forgotten */
+#define FA_KEEP_A 0xB3000u
+#define FA_KEEP_B 0xC7000u
+#define FA_KEEP_N 0x14000u                       /* a copy: 20 sectors, 80 KiB (the loops' memory is 77 KB at most) */
+#define FA_KEEP_HEAD 32u                         /* the header's room before the bytes */
+#define FA_KEEP_MAGIC 0x4B4C5046u                /* "FPLK" */
+#define FA_KEEP_HOLD 600u                        /* ms SAVE is held for the loops */
+typedef struct {
+    uint32_t magic, seq, len, crc, hcrc;         /* hcrc: of the four before it */
+} fa_keep_t;
+static struct {
+    uint8_t step, was;                           /* 1: the loops asked to stop, kept when they have; they played */
+    uint8_t back;                                /* the loops came back at power-on: said once the screen is up */
+    uint32_t t, last;                            /* when it was asked; the last result (0 kept, else the error) */
+} fa_kp;
+
+static uint32_t fa_crc(uint32_t c, const uint8_t *p, uint32_t n)   /* zlib's CRC-32 (chains: fa_crc(fa_crc(0, a), b)) */
+{
+    uint32_t k;
+    c = ~c;
+    while (n--) {
+        c ^= *p++;
+        for (k = 0; k < 8u; k++)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+static const fa_keep_t *fa_keep_whole(uint32_t base)     /* the copy at base: its header when it is whole, else 0 */
+{
+    const fa_keep_t *h = (const fa_keep_t *)(const void *)plat_data(base);
+    const uint8_t *d = plat_data(base + FA_KEEP_HEAD);
+    if (!h || !d || h->magic != FA_KEEP_MAGIC || h->len > FA_KEEP_N - FA_KEEP_HEAD ||
+        h->hcrc != fa_crc(0, (const uint8_t *)h, 16u) || fa_crc(0, d, h->len) != h->crc)
+        return 0;
+    return h;
+}
+
+static uint32_t fa_keep_now(const fa_keep_t **hp)        /* the newer whole copy: where it is (0: none) */
+{
+    const fa_keep_t *a = fa_keep_whole(FA_KEEP_A), *b = fa_keep_whole(FA_KEEP_B);
+    if (a && (!b || (int32_t)(a->seq - b->seq) > 0)) {
+        *hp = a;
+        return FA_KEEP_A;
+    }
+    *hp = b;
+    return b ? FA_KEEP_B : 0u;
+}
+
+static int fa_keep_write(void)           /* the loops into the older copy: 0 = kept, 1 = they changed meanwhile, 2 = the
+                                          * flash refused, 3 = too big (main loop, the loops stopped) */
+{
+    static uint8_t buf[256];             /* (a page of the flash at a time) */
+    const fa_keep_t *h;
+    fa_keep_t nh;
+    uint32_t cur = fa_keep_now(&h), at = cur == FA_KEEP_A ? FA_KEEP_B : FA_KEEP_A, end = at, off, crc = 0, lk;
+    uint32_t seq = cur ? h->seq + 1u : 1u;
+    int size, n;
+    lk = plat_lock();
+    size = fp_keep_size();
+    plat_unlock(lk);
+    if (size <= 0 || (uint32_t)size > FA_KEEP_N - FA_KEEP_HEAD)
+        return 3;
+    for (off = 0; off < (uint32_t)size; off += (uint32_t)n) {
+        lk = plat_lock();                /* (the audio interrupt owns the loops: a page of them at a time, it waits) */
+        n = fp_keep_read(off, buf, (int)sizeof buf);
+        plat_unlock(lk);
+        if (n <= 0 || off + (uint32_t)n > (uint32_t)size)
+            return 1;
+        while (end < at + FA_KEEP_HEAD + off + (uint32_t)n) {    /* the sectors erased as the bytes reach them */
+            if (plat_data_erase(end))
+                return 2;
+            end += 0x1000u;
+        }
+        if (plat_data_write(at + FA_KEEP_HEAD + off, buf, (uint32_t)n))
+            return 2;
+        crc = fa_crc(crc, buf, (uint32_t)n);
+    }
+    lk = plat_lock();
+    n = fp_keep_size();
+    plat_unlock(lk);
+    if (n != size)
+        return 1;
+    if (!plat_data(at + FA_KEEP_HEAD) || fa_crc(0, plat_data(at + FA_KEEP_HEAD), (uint32_t)size) != crc)
+        return 2;                        /* (read back: what the flash holds) */
+    nh.magic = FA_KEEP_MAGIC;
+    nh.seq = seq;
+    nh.len = (uint32_t)size;
+    nh.crc = crc;
+    nh.hcrc = fa_crc(0, (const uint8_t *)&nh, 16u);
+    if (plat_data_write(at, &nh, sizeof nh) || !fa_keep_whole(at))
+        return 2;
+    return 0;
+}
+
+static void fa_keep_ask(uint32_t now)    /* SAVE held: the loops stop, and are kept at the next frame that finds them stopped */
+{
+    if (fa_kp.step)
+        return;
+    fa_kp.step = 1;
+    fa_kp.t = now;
+    fa_kp.was = fp_st.running && fp_st.master_len > 0;
+    fp_send(C_STOP, 0, 0, 0, 0.0f, 0.0f);   /* (what is being recorded closes: kept too) */
+    app_say("KEEPING", "THE LOOPS");
+}
+
+static void fa_keep_tick(uint32_t now)
+{
+    int rc, st;
+    if (!fa_kp.step || (fp_st.running && now - fa_kp.t < 500u))
+        return;
+    fa_kp.step = 0;
+    if (fp_st.running) {                 /* (PLAY again before they stopped: not now) */
+        app_say("LOOPS NOT KEPT", "THEY PLAY");
+        return;
+    }
+    fa_tick_on = 0;                      /* (nothing starts a layer while they are written: the keys wait) */
+    st = fa_store();
+    rc = fa_keep_write();
+    fa_tick_on = 1;
+    fa_kp.last = (uint32_t)rc;
+    if (fa_kp.was)
+        fp_send(C_PLAY, 0, 0, 0, 0.0f, 0.0f);
+    if (rc == 0 && st == 0)
+        app_say(fp_st.master_len > 0 ? "LOOPS KEPT" : "NO LOOPS KEPT", fp_st.master_len > 0 ? "+ SETTINGS" : "SETTINGS SAVED");
+    else
+        app_say("KEEP FAILED", rc == 3 ? "TOO BIG" : rc == 1 ? "TRY AGAIN" : "FLASH");
+}
+
+static void fa_keep_load(void)           /* power-on: the newer whole copy's loops, stopped */
+{
+    const fa_keep_t *h;
+    uint32_t at = fa_keep_now(&h), lk;
+    int ok;
+    if (!at)
+        return;
+    lk = plat_lock();
+    ok = fp_keep_load(plat_data(at + FA_KEEP_HEAD), (int)h->len);
+    plat_unlock(lk);
+    fa_kp.back = (uint8_t)(ok && fp_keep_size() > 16);
+}
+
 void app_init(void)
 {
     fp_engine_init(44100.0f);
     fa_load();
     fa_apply();
     fpp_init(44100.0f);
+    fa_keep_load();                                  /* the loops kept with SAVE held, stopped */
     if (plat_cpu2_set(1) == 0)
         fa_two = 1;                                  /* else one core does it all */
 }
@@ -1130,7 +1284,6 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
  * loop: on the FM-1 a frame of the screen takes up to ~77 ms and the main loop stalls 26 ms a second without USB, so
  * a note, or the REC press that sets a loop's length, read there came late by that much, each time by another
  * amount. The buttons before the keys: FX then a key a moment later is FX's key, as it was played */
-static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once the keys' readings are set up) */
 static uint32_t fa_tick_btn;             /* the player's buttons held at the last tick */
 #define FA_TICK_BTNS (1u << B_FX | 1u << B_SEL | 1u << B_ENV | 1u << B_LFO | 1u << B_EDIT | 1u << B_REC | 1u << B_PLAY \
                       | 1u << B_SEQ)
@@ -1214,17 +1367,23 @@ static void fa_input(uint32_t now)
             }
             if (!down)
                 fa_ui.home_t = fa_ui.home_long = 0;
+        } else if (k == B_SAVE) {                    /* tapped: the settings. Held: the loops too (fa_keep_ask). LINK: link */
+            if (down && fa_ui.page == FA_PG_LINK)
+                fa_link_save();
+            else if (down)
+                fa_ui.save_t = now | 1u;
+            else if (fa_ui.save_t && !fa_ui.save_long) {
+                if (fa_store() == 0)
+                    app_say("SAVED", "HOLD: + LOOPS");
+                else
+                    app_say("SAVE", "FAILED");
+            }
+            if (!down)
+                fa_ui.save_t = fa_ui.save_long = 0;
         } else if (!down) {
             continue;
         } else if (k == B_GLO) {
             fa_page((fa_ui.page + 1) % FA_PG_N);
-        } else if (k == B_SAVE) {
-            if (fa_ui.page == FA_PG_LINK)
-                fa_link_save();
-            else if (fa_store() == 0)
-                app_say("SAVED", "");
-            else
-                app_say("SAVE", "FAILED");
         } else if (k == B_OCTDN) {
             fa_octave(-1, btn);
         } else if (k == B_OCTUP) {
@@ -1234,6 +1393,10 @@ static void fa_input(uint32_t now)
     if (fa_ui.arp_t && !fa_ui.arp_long && (int32_t)(now - fa_ui.arp_t) >= 250) {   /* ARP held: what lets go rings on (signed: the mark is now | 1) */
         fa_ui.arp_long = 1;
         fa_post(PE_SUSTAIN, 1, 0);
+    }
+    if (fa_ui.save_t && !fa_ui.save_long && (int32_t)(now - fa_ui.save_t) >= (int32_t)FA_KEEP_HOLD) {   /* SAVE held */
+        fa_ui.save_long = 1;
+        fa_keep_ask(now);
     }
     if (fa_ui.home_t && !fa_ui.home_long && (int32_t)(now - fa_ui.home_t) >= 600) {   /* HOME held: what the pad sends, as it sends it */
         fa_ui.home_long = 1;
@@ -1582,8 +1745,10 @@ static void fa_draw_status(uint32_t now, int all)
         fa_ti(&c, fp_voice_limit);
         fa_ts(&c, "  ");
     }
-    fa_ts(&c, "CPU ");
-    fa_ti(&c, (int32_t)cpu);
+    if (fa_ui.page == FA_PG_SETUP) {     /* the load: on SETUP, not over the playing */
+        fa_ts(&c, "CPU ");
+        fa_ti(&c, (int32_t)cpu);
+    }
     h = fa_hs(fa_hs(2166136261u, a.t), c.t);
     if (all || h != fa_ui.h_stb) {
         int linked = plat_usb_host_state() == USBH_CONNECTED || (FM1B_BLE_CENTRAL && btdev_ready()) || fa_surf(now);
@@ -1838,6 +2003,8 @@ void app_ui_init(void)
         if (fa_set.usb_host)
             fa_usb_host(1);
         fa_hunt(plat_ms());
+        if (fa_kp.back)
+            app_say("LOOPS BACK", "PLAY PLAYS THEM");
     }
 }
 
@@ -1848,6 +2015,7 @@ void app_frame(void)
     fa_link(now);
     fa_pad(now);
     fa_player_says();
+    fa_keep_tick(now);
     fa_speak(now);
     if (now - fa_ui.calm_t >= 3000u) {   /* voices shed under load come back when there is room */
         fa_ui.calm_t = now;
@@ -1862,10 +2030,12 @@ void app_frame(void)
 void app_host_reboot(void)               /* the script's "reboot": what the panel and the screen kept in RAM is forgotten */
 {
     memset(&fa_ui, 0, sizeof fa_ui);
+    fa_ui.say_n = fpp_st.say_n;          /* (the player's last word is not news after a power-on) */
     fa_tick_btn = 0;
     memset(fa_pi, 0, sizeof fa_pi);
     fa_dirty = 0;
     fa_gain = 0.0f;
+    memset(&fa_kp, 0, sizeof fa_kp);
 }
 
 int app_expect(const char *what, int *got)
@@ -2022,6 +2192,26 @@ int app_expect(const char *what, int *got)
         *got = fa_set.grid_oct;
     else if (!strcmp(what, "key"))
         *got = fa_set.key;
+    else if (!strcmp(what, "kept")) {                /* the bytes of the loops kept (-1: none) */
+        const fa_keep_t *h;
+        *got = fa_keep_now(&h) ? (int)h->len : -1;
+    } else if (!strcmp(what, "keepseq")) {
+        const fa_keep_t *h;
+        *got = fa_keep_now(&h) ? (int)h->seq : 0;
+    } else if (!strcmp(what, "keepsame")) {          /* the loops now, kept, are byte for byte the copy kept (1) */
+        const fa_keep_t *h;
+        uint8_t buf[256];
+        uint32_t off = 0, crc = 0;
+        int n, size = fp_keep_size();
+        while ((n = fp_keep_read(off, buf, (int)sizeof buf)) > 0) {
+            crc = fa_crc(crc, buf, (uint32_t)n);
+            off += (uint32_t)n;
+        }
+        *got = fa_keep_now(&h) && h->len == (uint32_t)size && off == (uint32_t)size && h->crc == crc;
+    } else if (!strcmp(what, "keeprc"))
+        *got = (int)fa_kp.last;
+    else if (!strcmp(what, "back"))
+        *got = fa_kp.back;
     else if (!strcmp(what, "cuts"))                  /* canvases asked taller than the canvas is (gfx.c): none */
         *got = (int)cv_cuts;
     else
