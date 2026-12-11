@@ -1172,7 +1172,7 @@ void vibe_on_init(float sample_rate)
   vibe_editor_control(P_CVOUT, VIBE_CTL_MENU);
   vibe_param_help(P_CVOUT, "CV and GATE OUT play a modular from the selected part, loops too: its newest note's PITCH (1 V/oct), PRESS or SLIDE.");
   vibe_param_help(P_MODE, "DUO: pad + keys play. PAINT: keys loop, punch. SHAPE: pad shapes the keys. SHAPE FX: pad punches. FIELD: notes paint in.");
-  vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own.");
+  vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own. A DAW, a MIDI clock or CLK IN leads it.");
   vibe_param_help(P_MPE, "AUTO: MIDI channel 1 is the keyboard, channels 2-16 the surface (MPE). ALL: every channel is the surface. OFF: none.");
   vibe_param_help(P_BEND, "Semitones a full pitch bend means: the surface's own setting. Most MPE pads and keyboards use 48.");
   vibe_param_help(P_SLIDEMODE, "RELATIVE: slide counts from where the finger landed. ABSOLUTE: from the middle of the pad.");
@@ -1310,6 +1310,7 @@ void vibe_on_event(const vibe_event *e)
   case VIBE_EV_TRANSPORT:
     if (e->id == VIBE_TRANSPORT_PLAY && !vibe_transport()->has) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);   /* (with its place: fp_host.c) */
     break;
+  case VIBE_EV_CLOCK: fpv_clock(e->value); break;   /* 1.7: CLK IN (fp_host.c leads with it) */
   case VIBE_EV_SAVE: save_state(); break;
   case VIBE_EV_MEDIA: pk_media_event(e->id); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
@@ -1381,9 +1382,26 @@ static void pack_watch(void)
   if (pk.lmsg_seq != live_said) { live_said = pk.lmsg_seq; say(pk.lmsg); }   /* what LIVE says, once */
 }
 
+/* 1.7: what CLK IN does, said once as it changes (the header shows its tempo all along) */
+static void clk_watch(void)
+{
+  static int was;
+  int c = fpv_clk;
+  if (c == was) return;
+  char b[48], t[12];
+  b[0] = 0;
+  if (c == 3) { cat(b, "CLK IN AT ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, ": THE LOOPS KEEP THEIR TEMPO", 48); }
+  else if (c && !was) { cat(b, "CLK IN LEADS: ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " BPM", 48); }
+  else if (c && was == 3) cat(b, "THE LOOPS FOLLOW CLK IN AGAIN", 48);
+  else if (!c && !demo_on() && !vibe_transport()->has) cat(b, "CLK IN STOPPED: PLAYING ON", 48);
+  if (b[0]) say(b);
+  was = c;
+}
+
 void vibe_on_draw(uint16_t *fb)
 {
   pad_tick();
+  clk_watch();
   pack_watch();
   if (toast_t > 0) toast_t--;
   hold_tick();
