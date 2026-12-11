@@ -604,6 +604,14 @@ static void fa_speak(uint32_t now)
         fa_part_text(&t, sel);
         fa_ts(&t, " ");
         fa_ts(&t, fp_sound_name(fa_set.part[sel].sound));
+        if (fp_voice_limit < FP_VOICES) {            /* (what the bottom line shows: voices shed, and on SETUP the load) */
+            fa_ts(&t, ". MAX ");
+            fa_ti(&t, fp_voice_limit);
+        }
+        if (fa_ui.page == FA_PG_SETUP) {
+            fa_ts(&t, ". CPU ");
+            fa_ti(&t, (int32_t)plat_cpu_pct());
+        }
         ann_say(t.t, 0, ANN_NOW);
     }
     ann_tick(now);

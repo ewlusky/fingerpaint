@@ -44,8 +44,13 @@ in the headphone jack the FM-1 sends one channel, the same on both sides: what i
 repeats, are heard too. Headphones in: stereo again. A computer recording over USB with nothing in the jack gets that
 one channel as well.
 
+**BOWED and DRONE as loud as the other held sounds.** They were about 5.5 LU louder than every other held sound, so a
+chord of them pressed the output's ceiling (measured on Evan's FM-1: eight notes sat flat on the ceiling). Now BOWED
+is about 2 LU over the middle of the sounds and DRONE about 1, and an eight-note chord of either has the headroom
+the other pads have. (The VIBE edition's two get the same change.)
+
 **The chip's load moved to SETUP** (the bottom line of the main page shows the pad's link only, and MAX 6 when the
-chip ran out of time and plays fewer voices).
+chip ran out of time and plays fewer voices). A screen reader hears the load too, on SETUP.
 
 Every knob does something on every sound now. A knob audit (each knob at 0 against 1) found some that did next to
 nothing. In the middle, where they start, nothing sounds different.
