@@ -30,12 +30,22 @@ void fpv_send(int cmd, int a, int b, int c, float v, float w)
   VIBE_RELEASE();
   cqw = wi + 1;
 }
+static int ci_land_ok;                               /* (1.7, CLK IN below: PLAY may land where its bars are) */
+static void ci_land(void);
 static void cmds_in(void)                            /* into the engine's own queue for this block (it takes 160 at most) */
 {
   uint32_t w = cqw;
   VIBE_ACQUIRE();
   uint32_t r = cqr;
-  for (int n = 0; r != w && n < 144; n++, r++) { const fp_cmd *x = &cq[r % CQN]; fp_send_audio(x->cmd, x->a, x->b, x->c, x->v, x->w); }
+  for (int n = 0; r != w && n < 144; n++, r++) {
+    const fp_cmd *x = &cq[r % CQN];
+    if (ci_land_ok && ((x->cmd == C_PLAY && x->b == 0) || (x->cmd == C_REC && !running))) {   /* 1.7: CLK IN leads: the
+                                                        loops start where its bars are (a REC from a stop too) */
+      ci_land();
+      if (x->cmd == C_PLAY) continue;
+    }
+    fp_send_audio(x->cmd, x->a, x->b, x->c, x->v, x->w);
+  }
   VIBE_RELEASE();
   cqr = r;
 }
@@ -78,14 +88,19 @@ static void params_in(int pend)
 static int h_play;
 static double h_next;
 static int fin_d(double v) { union { double d; uint64_t u; } b; b.d = v; return ((b.u >> 52) & 2047u) != 2047u; }   /* (-ffast-math: by the bits) */                                /* where the host should be at the next block, in quarter notes */
+static void clk_pulses(void), clk_host(int n), clk_quiet(void);
 static void host_in(int n)
 {
   const vibe_transport_info *ti = vibe_transport();
+  clk_pulses();                                      /* (1.7: CLK IN's pulses since the last block, whoever leads) */
   if (!ti || !ti->has || !fin_d(ti->bpm) || !(ti->bpm > 1.0f) || !(ti->bpm < 1000.0f)) {
     fp_prm.host_on = 0; fp_prm.host_bpm = 0; fp_prm.host_pre = 0; fp_prm.host_pos = 0;
     if (h_play && ti && ti->has) fp_send_audio(C_STOP, 0, 0, 0, 0, 0);
-    h_play = 0; return;
+    h_play = 0;
+    if (!ti || !ti->has) clk_host(n); else clk_quiet();   /* no DAW and no MIDI clock: CLK IN may lead */
+    return;
   }
+  clk_quiet();                                       /* (a DAW or a MIDI clock leads: CLK IN waits) */
   double fpb = (double)SR * 60.0 / (double)ti->bpm, beat = ti->beat, pre = beat - ti->bar_start;
   if (!fin_d(beat) || beat < -1e9 || beat > 1e9) beat = 0;   /* (never a NaN into the clock) */
   if (!fin_d(pre) || pre < 0 || pre > 64) pre = 0;
@@ -98,6 +113,199 @@ static void host_in(int n)
   else if (!ti->playing && h_play) fp_send_audio(C_STOP, 0, 0, 0, 0, 0);
   h_play = ti->playing != 0;
   h_next = beat + (double)n / fpb;
+}
+
+/* ================================================================ CLK IN (1.7) ================================= */
+/* The rear's CLK IN leads where neither a DAW nor a MIDI clock does: its pulses are the host above. Closer than 45 ms
+   apart they are a clock of 24 a quarter, closer than 230 ms sixteenths, farther than 270 ms apart quarter notes (a
+   hand's taps); between, what they were. The tempo is the straight line through the last pulses (four bars of them; a
+   step of more than 6 %, 20 % for taps, starts it anew), and a run's first pulse is a bar's first beat. Before a loop the
+   fields play at its tempo and on its beats; REC lays a first loop that begins on the bar it came in and is 1, 2, 4 or
+   8 bars long; from then on the loops are held on the pulses, a frame in 32 at most (3 %), so nothing jumps and no
+   note is cut: a clock that wanders is followed, one turned more than 3 % away from the loops' tempo is not (they keep
+   theirs, and are held again when it comes back). A loop laid without the clock is held too where it is 1, 2, 4,
+   8 ... of the clock's beats long, to 3 % (taken where it plays, onto the nearest pulse). PLAY, and REC from a stop, start the
+   loops where the clock's bars are. No pulse for a second (or for two and a half of them): everything plays on, the
+   fields at the clock's last tempo until TEMPO is turned. The demo plays as it always did and is held once it is
+   done. Where the pulses are heard: the block's own place plus what the host still has to play out (its latency). */
+#define KQN 64
+static uint32_t kq[KQN];                             /* the pulses, microseconds after the one before (0: the first) */
+static volatile uint32_t kqw, kqr;
+void fpv_clock(float s)                              /* control flow: a pulse (VIBE_EV_CLOCK's value: seconds since the last) */
+{
+  uint32_t wi = kqw;
+  if (wi - kqr >= KQN) return;
+  kq[wi % KQN] = s > 0.0f && s < 3600.0f ? (uint32_t)(s * 1e6f + 0.5f) : 0u;
+  VIBE_RELEASE();
+  kqw = wi + 1;
+}
+volatile int32_t fpv_clk;                            /* for the screen: 0 CLK IN leads nothing, 1 it leads, 2 it holds the
+                                                        loops, 3 the loops keep their own tempo (it is more than 3 % away) */
+volatile float fpv_clk_bpm;
+static int ci_st, ci_div = 4, ci_n, ci_w, ci_run, ci_seen, ci_lock, ci_flock, ci_lpm, ci_fix, ci_oh, ci_keept;
+static float ci_bpm, ci_keep;                        /* ci_st: 0 none, 1 a run's first pulse, 2 it gives a tempo */
+#define CI_W 96
+static double ci_T[CI_W], ci_sp;                     /* the last pulses' times, seconds; the time a pulse they make */
+static int64_t ci_cnt;                               /* pulses since the run's first */
+static uint64_t ci_now, ci_at;                       /* frames made so far; the block the last pulse came in */
+static double ci_org, ci_acc, ci_I, ci_d, ci_rate;         /* the pulse the loops' top is on; the hold's fraction of a frame; where
+                                                        PLAY lands now (frames into the loops); their tempo against theirs */
+static int32_t ci_M;                                 /* the first loop ci_lpm (its length in pulses) was found for */
+static inline double d_floor(double x) { return __builtin_floor(x); }
+static inline double d_abs(double x) { return __builtin_fabs(x); }
+static void ci_fit(void)                             /* the time a pulse: the straight line through the window's pulses
+                                                        (least squares: a pulse that jitters moves it a little, where the
+                                                        mean of the gaps moves by all of the first's and the last's) */
+{
+  int n = ci_n;
+  double t0 = ci_T[(ci_w - n + CI_W) % CI_W], sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (int i = 0; i < n; i++) { double y = ci_T[(ci_w - n + i + CI_W) % CI_W] - t0; sx += i; sy += y; sxx += (double)i * i; sxy += (double)i * y; }
+  double den = (double)n * sxx - sx * sx;
+  if (n >= 2 && den > 0.0) ci_sp = ((double)n * sxy - sx * sy) / den;
+}
+static void ci_pulse(uint32_t us)
+{
+  float s = (float)us * 1e-6f;
+  if (!ci_st || !us || (ci_st == 1 && s > 2.0f)) {   /* a run's first pulse (the first, or after a pause): no tempo from it */
+    ci_st = 1; ci_cnt = 0; ci_at = ci_now; ci_run++;
+    ci_T[ci_w] = 0.0; ci_w = (ci_w + 1) % CI_W; ci_n = 1;
+    return;
+  }
+  ci_at = ci_now; ci_cnt++;
+  double t = ci_T[(ci_w + CI_W - 1) % CI_W] + (double)s;
+  ci_T[ci_w] = t; ci_w = (ci_w + 1) % CI_W;
+  if (s > 2.0f) { ci_n = 1; return; }                /* (a late one while it leads: counted; the line starts again from it) */
+  int d = s < 0.045f ? 24 : s < 0.230f ? 4 : s > 0.270f ? 1 : ci_div;
+  if (d != ci_div) {
+    ci_div = d; ci_n = 1; ci_lpm = 0;
+    if (ci_st == 2) { ci_cnt = 0; ci_run++; }        /* another kind of pulse while it leads: a run of its own from here */
+  }
+  float tol = ci_div == 1 ? 0.20f : 0.06f;           /* another tempo (6 % away, 20 % for taps): from the pulse before on */
+  if (ci_n >= 2 && ((double)s > ci_sp * (1.0 + (double)tol) || (double)s < ci_sp * (1.0 - (double)tol))) ci_n = 1;
+  int W = ci_div == 1 ? 16 : ci_div == 4 ? 64 : CI_W;   /* (four bars of taps or of sixteenths; a bar of 24 a quarter) */
+  if (ci_n < W) ci_n++;
+  if (ci_n == 2) ci_sp = (double)s; else ci_fit();
+  ci_bpm = (float)(60.0 / (ci_sp * (double)ci_div));
+  ci_st = 2;
+}
+static void clk_pulses(void)                         /* audio flow, once a block: the pulses that came */
+{
+  ci_land_ok = 0;
+  uint32_t w = kqw;
+  VIBE_ACQUIRE();
+  uint32_t r = kqr;
+  for (; r != w; r++) ci_pulse(kq[r % KQN]);
+  VIBE_RELEASE();
+  kqr = r;
+}
+static void clk_quiet(void) { ci_lock = ci_flock = 0; fpv_clk = 0; }
+static void ci_hold(uint32_t *c, double e, int n)    /* moves the clock c toward where the pulses are, e frames away: half a
+                                                        second's pull, and what it learns over two (a loop a little longer
+                                                        or shorter than the pulses keeps up without lagging); a frame in
+                                                        32 at most */
+{
+  const double cap = 1.0 / (double)FP_SUB, tp = 0.5 * (double)SR, ti = 2.0 * (double)SR;
+  ci_I += e * (double)n / (tp * ti);
+  if (ci_I > cap) ci_I = cap; else if (ci_I < -cap) ci_I = -cap;
+  double u = e / tp + ci_I;
+  if (u > cap) u = cap; else if (u < -cap) u = -cap;
+  ci_acc += u * (double)n;
+  int adj = (int)ci_acc;
+  ci_acc -= (double)adj;
+  *c += (uint32_t)adj;
+}
+static void clk_host(int n)                          /* audio flow, once a block, where no DAW and no MIDI clock leads */
+{
+  int demo = dm_run || dm_want;
+  if (ci_st) {                                       /* no pulse for a second, or for 2.5 of them: it stopped */
+    float per = ci_st == 2 ? 60.0f / (ci_bpm * (float)ci_div) : 0.8f, quiet = (float)(int64_t)(ci_now - ci_at) * ISR;
+    if (quiet > (per * 2.5f > 1.0f ? per * 2.5f : 1.0f)) {
+      if (fpv_clk) { ci_keep = ci_bpm; ci_keept = pvi(P_TEMPO); }
+      ci_st = 0;
+    }
+  }
+  int lead = ci_st == 2 && ci_bpm >= 20.0f && ci_bpm <= 400.0f && !demo;
+  if (!lead) {
+    clk_quiet();
+    if (ci_keep > 0.0f && !demo) { if (pvi(P_TEMPO) != ci_keept) ci_keep = 0.0f; else fp_prm.host_bpm = ci_keep; }   /* the fields keep its tempo */
+    return;
+  }
+  ci_keep = 0.0f;
+  double pf = (double)SR * 60.0 / ((double)ci_bpm * (double)ci_div);   /* frames a pulse */
+  double frac = (double)(int64_t)(ci_now - ci_at) / pf;
+  int still = frac > 1.5;                            /* (a pulse half a pulse late: perhaps the last one; nothing is moved) */
+  if (frac < 0.0) frac = 0.0; else if (frac > 1.0) frac = 1.0;          /* (a late pulse: the clock waits for it, never runs past) */
+  double P = (double)ci_cnt + frac, bp = 4.0 * (double)ci_div, pre = P - bp * d_floor(P / bp);
+  fp_prm.host_on = 1; fp_prm.host_bpm = ci_bpm;
+  fp_prm.host_pre = (int32_t)(pre * pf + 0.5);
+  fp_prm.host_pos = (int64_t)(P * pf + 0.5);
+  double Ph = P + (double)fp_prm.latency / pf;        /* where the clock is when this block is heard */
+  if (ci_seen != ci_run) { ci_seen = ci_run; ci_lock = ci_flock = 0; ci_org = 0.0; ci_I = 0.0; }   /* a new run: its first pulse is the loops' top
+                                                        (stopped), or they are taken where they play */
+  int state = 1;
+  if (M > 0) {
+    int Lmax = 0;
+    ci_flock = 0;
+    for (int i = 0; i < FP_PARTS; i++) if (PP[i].L > Lmax) Lmax = PP[i].L;
+    double r = (double)M / pf;                       /* the first loop, in pulses now */
+    if (M != ci_M) { ci_M = M; ci_lpm = 0; ci_lock = 0; ci_I = 0.0; }
+    if (!ci_lpm) {                                   /* 1, 2, 4, 8 ... of the clock's beats (or a half, a quarter ...), to 3 % */
+      int c = ci_div;
+      while (!(c & 1) && (double)c * 0.7071 > r) c >>= 1;
+      while (c < (1 << 20) && (double)c * 1.4142 < r) c <<= 1;
+      if (d_abs(r / (double)c - 1.0) <= 0.03) ci_lpm = c;
+    }
+    if (!ci_lpm || d_abs(r / (double)ci_lpm - 1.0) > 0.03) { ci_lock = 0; state = 3; }
+    else if (Lmax > 0) {
+      double fpp = (double)M / (double)ci_lpm, Lp = (double)Lmax / fpp;   /* the loops' frames a pulse; all of them, in pulses */
+      int64_t c = (int64_t)(int32_t)(clk - origin) % (int64_t)Lmax;
+      double ph = (double)(c < 0 ? c + Lmax : c), t;  /* where they are */
+      if (running) {
+        if (!ci_lock) { ci_org = d_floor(Ph - ph / fpp + 0.5); ci_lock = 1; ci_acc = 0.0; }   /* taken where they play */
+        t = Ph - ci_org; t -= Lp * d_floor(t / Lp);
+        double e = t * fpp - ph;
+        if (e > 0.5 * Lmax) e -= Lmax; else if (e < -0.5 * Lmax) e += Lmax;
+        if (d_abs(e) > 0.5 * fpp) {                  /* (it slipped more than half a pulse: held again where it is) */
+          ci_org = d_floor(Ph - ph / fpp + 0.5); ci_acc = 0.0;
+          t = Ph - ci_org; t -= Lp * d_floor(t / Lp);
+          e = t * fpp - ph;
+          if (e > 0.5 * Lmax) e -= Lmax; else if (e < -0.5 * Lmax) e += Lmax;
+        }
+        if (!still) ci_hold(&clk, e, n);
+        ci_rate = fpp / pf;
+        state = 2;
+      } else ci_lock = 0;
+      t = Ph - ci_org; t -= Lp * d_floor(t / Lp);
+      ci_d = t * fpp; if (!(ci_d >= 0.0) || ci_d >= (double)Lmax) ci_d = 0.0;
+      ci_land_ok = 1;                                /* PLAY lands there */
+    }
+  } else if (!running) {                             /* no loop yet: the fields' phrase on the pulses */
+    tempo_set();                                     /* (this block's beat, as the engine works it out) */
+    uint32_t len = 8u * (uint32_t)(int32_t)beat_len;
+    int k = (int)((double)len / pf + 0.5);
+    if (len >= 64u && k >= 1) {
+      double fpp = (double)len / (double)k, t = Ph - (double)k * d_floor(Ph / (double)k), e = t * fpp - (double)(freeclk % len);
+      if (e > 0.5 * len) e -= len; else if (e < -0.5 * len) e += len;
+      if (!ci_flock || d_abs(e) > 0.5 * fpp) { freeclk += (uint32_t)(int32_t)d_floor(e + 0.5); ci_flock = 1; ci_acc = ci_I = 0.0; }   /* (onto its beat) */
+      else if (!still) ci_hold(&freeclk, e, n);
+    }
+  } else ci_flock = 0;
+  if (state != 2) ci_lock = 0;
+  fpv_clk_bpm = ci_bpm; fpv_clk = state;
+}
+static void ci_land(void)                            /* PLAY, or REC from a stop, while CLK IN leads: where its bars are */
+{
+  fp_prm.host_pos = org_song + (int64_t)ci_d;
+  if (!ci_fix) { ci_oh = org_host; ci_fix = 1; }     /* (given back after the block: a DAW's start keeps its own) */
+  org_host = 1;
+  ci_lock = 0;
+  fp_send_audio(C_PLAY, 0, 1, 0, 0, 0);
+}
+static void clk_after(int n)                         /* after the block's beginning */
+{
+  if (ci_fix) { org_host = ci_oh; ci_fix = 0; }
+  if (ci_lock) fp_st.bpm *= (float)ci_rate;          /* (the tempo the loops play at now: the clock's) */
+  ci_now += (uint64_t)n;
 }
 
 /* ================================================================ MIDI OUT: what sounds, as MPE (1.3.1) ========= */
@@ -278,6 +486,7 @@ static void render(int want, int pend, int at)
   demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
   cmds_in();
   fp_block_begin(n);
+  clk_after(n);
   vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */
   fp_block_voices(0, FP_VSPLIT, 0);
   vibe_jobs_wait();

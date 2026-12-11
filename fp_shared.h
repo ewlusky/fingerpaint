@@ -55,6 +55,12 @@ void fpv_audio(float *l, float *r, int frames, int at);          /* audio flow: 
                                                                     in the host's block, for MIDI OUT's stamps) */
 void fpv_rear(void);                                             /* audio flow, once a host block after the sound: CV OUT
                                                                     and GATE OUT from the selected part (1.6) */
+void fpv_clock(float s);                                         /* control flow: a pulse on CLK IN, s seconds after the
+                                                                    one before (VIBE_EV_CLOCK; 1.7) */
+extern volatile int32_t fpv_clk;                                 /* what CLK IN does now: 0 nothing (it leads nothing), 1 it
+                                                                    leads, 2 it holds the loops, 3 the loops keep their own
+                                                                    tempo (it is more than 3 % away from it) */
+extern volatile float fpv_clk_bpm;                               /* its tempo */
 /* the MIDI queue has one writer at a time: MIDI OUT's notes go from the audio flow, the Lightpad's SysEx from the control
    flow. Each takes the queue only for the moment it writes, and neither ever waits: refused, it tries again later. */
 int  fpv_midi_take(void);                                        /* 1: the queue is this flow's until fpv_midi_give */

@@ -25,6 +25,12 @@
  *                            part 1 and is taken; its region lies inside the slot's part of the pool, its loop inside
  *                            it; it is found at 220 Hz; A3 plays it with no broken numbers, under full level
  *
+ *   clk <Hz> <block>         CLK IN (1.7): pulses that are no number, infinite, negative, 0, huge and a thousand in one
+ *                            block first (nothing leads after them); then sixteenths at 120 lead at 120, a loop of keys is
+ *                            held on them (through STOP and PLAY, and a clock 0.4 % faster), one 25 % faster is not followed,
+ *                            CLEAR ALL, 24 a quarter at 400 BPM and taps at 30 lead at their tempo, and with no pulse for
+ *                            a while nothing leads: no broken number, nothing over full level
+ *
  * One case a process (a firmware starts once). test/host_test.sh builds and runs them; the vibe-build workflow calls it.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
 #include <stdio.h>
@@ -276,6 +282,77 @@ static int t_nan(int n)
   return 0;
 }
 
+/* ---- clk (1.7) ---- */
+static double ck_t, ck_next, ck_last = -1.0;
+static void clock_run(double secs, double per, int n)  /* blocks of n frames, a pulse on CLK IN every per seconds (0: none) */
+{
+  double end = ck_t + secs, draw = ck_t;
+  while (ck_t < end) {
+    while (per > 0.0 && ck_t >= ck_next) {           /* (each pulse due in this block, with its own gap) */
+      float v = ck_last < 0.0 ? 0.0f : (float)(ck_next - ck_last);
+      vibe_wasm_event(VIBE_EV_CLOCK, 0, 1, v, 0);
+      ck_last = ck_next; ck_next += per;
+    }
+    block(n); ck_t += (double)n / rate;
+    if (ck_t >= draw) { vibe_wasm_draw(); vibe_wasm_stage_draw(); draw += 1.0 / 30.0; }   /* (the picture 30 times a second) */
+  }
+  if (per <= 0.0) { ck_last = -1.0; ck_next = ck_t; }
+}
+static int t_clk(int n)
+{
+  union { uint32_t u; float f; } qn = { 0x7FC00000u }, inf = { 0x7F800000u }, ninf = { 0xFF800000u };
+  const float BAD[] = { qn.f, inf.f, ninf.f, -1.0f, 0.0f, 1e30f, -1e30f, 1e-30f, 5000.0f, 1e-7f };
+  for (int k = 0; k < 10; k++) { vibe_wasm_event(VIBE_EV_CLOCK, 0, 1, BAD[k], 0); clock_run(0.02, 0, n); }
+  for (int k = 0; k < 1000; k++) vibe_wasm_event(VIBE_EV_CLOCK, 0, 1, 0.001f, 0);   /* a flood: more than the ring holds */
+  clock_run(3.0, 0, n);                              /* (it stops: nothing leads) */
+  int quiet0 = fpv_clk;
+  ck_next = ck_t;
+  clock_run(2.0, 0.125, n);                          /* sixteenths at 120 */
+  int lead = fpv_clk; float bpm16 = fpv_clk_bpm;
+  button(VB_REC, n);                                 /* a loop of keys, on the clock */
+  for (int k = 0; k < 8; k++) { vibe_wasm_event(VIBE_EV_KEY, k % 5, 1, 0.8f, 0); clock_run(0.12, 0.125, n); vibe_wasm_event(VIBE_EV_KEY, k % 5, 0, 0.0f, 0); clock_run(0.13, 0.125, n); }
+  button(VB_REC, n);
+  clock_run(4.0, 0.125, n);
+  int held = fpv_clk;
+  button(VB_STOP, n); clock_run(1.0, 0.125, n); button(VB_PLAY, n); clock_run(2.0, 0.125, n);
+  int held2 = fpv_clk;
+  clock_run(3.0, 0.1245, n);                         /* a little faster: still held */
+  int held3 = fpv_clk;
+  clock_run(3.0, 0.100, n);                          /* 25 % faster: the loops keep their tempo */
+  int far = fpv_clk;
+  vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); button(VB_STOP, n); button(VB_STOP, n); vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0);
+  clock_run(1.0, 0.100, n);                          /* every loop cleared: it leads again */
+  int lead2 = fpv_clk;
+  clock_run(2.0, 60.0 / 400.0 / 24.0, n);            /* 24 a quarter at 400 BPM */
+  float bpm24 = fpv_clk_bpm;
+  clock_run(9.0, 2.0, n);                            /* taps at 30 BPM */
+  float bpm30 = fpv_clk_bpm;
+  clock_run(6.0, 0, n);                              /* it stops */
+  int quiet1 = fpv_clk;
+  button(VB_REC, n);                                 /* a loop laid without the clock: 4 s, 8 beats at 120 */
+  for (int k = 0; k < 8; k++) { vibe_wasm_event(VIBE_EV_KEY, k % 5, 1, 0.8f, 0); clock_run(0.25, 0, n); vibe_wasm_event(VIBE_EV_KEY, k % 5, 0, 0.0f, 0); clock_run(0.25, 0, n); }
+  button(VB_REC, n);
+  clock_run(1.0, 0, n);
+  double lb = M > 0 && fp_st.beats > 0 ? (double)M / rate / (double)fp_st.beats : 0.5;   /* its beat, as the blocks made it */
+  ck_next = ck_t;
+  clock_run(3.0, lb / 4.0 * 1.2, n);                 /* sixteenths 20 % slower: 6.7 of its beats, not followed */
+  int far2 = fpv_clk;
+  clock_run(3.0, lb / 4.0 * 1.004, n);               /* 0.4 % slower: 8 beats, held */
+  int held4 = fpv_clk;
+  clock_run(3.0, 0, n);
+  printf("clk %d: led %d/%d at %.2f BPM, held %d/%d/%d, far %d, 24 a quarter %.2f, taps %.2f, stopped %d/%d, a loop laid before at %.1f: a clock 20 %% slower %d, 0.4 %% slower %d, peak %.3f, samples that are no number %ld\n",
+         n, lead, lead2, (double)bpm16, held, held2, held3, far, (double)bpm24, (double)bpm30, quiet0, quiet1, 60.0 / lb, far2, held4, (double)peak, bad_samples);
+  if (bad_samples) return fail("CLK IN brought a broken number into the sound");
+  if (peak >= 1.0f) return fail("over full level");
+  if (quiet0 || quiet1) return fail("CLK IN leads with no pulses");
+  if (lead != 1 || lead2 != 1 || fabsf(bpm16 - 120.0f) > 0.5f) return fail("sixteenths at 120 do not lead at 120");
+  if (held != 2 || held2 != 2 || held3 != 2) return fail("the loop is not held on the pulses");
+  if (far != 3) return fail("a clock 25 % away is followed");
+  if (far2 != 3 || held4 != 2) return fail("a loop laid before the clock: held at the wrong tempo, or not at its own");
+  if (fabsf(bpm24 - 400.0f) > 4.0f || fabsf(bpm30 - 30.0f) > 0.5f) return fail("24 a quarter at 400 or taps at 30: the wrong tempo");
+  return 0;
+}
+
 /* ---- sysex ---- */
 static uint32_t xs = 0x2545F491u;
 static uint32_t rnd(void) { xs ^= xs << 13; xs ^= xs >> 17; xs ^= xs << 5; return xs; }
@@ -410,7 +487,8 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "midiout") && argc > 3) { vibe_wasm_init(rate); r = t_midiout(atoi(argv[2]), atoi(argv[3])); }
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block>\n");
+  else if (!strcmp(what, "clk") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_clk(atoi(argv[3])); }
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block>\n");
   if (!r && rear_bad) r = fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");   /* (every case: 1.6's rear) */
   return r;
 }

@@ -606,9 +606,14 @@ void view_draw(uint16_t *fb)
     vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
     if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
     else if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
-    else if (fp_st.master_len) { b[0] = 0; cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, fp_st.running ? TEXT : DIM, VG_RIGHT); }
-    else if (fp_st.f_n[0] + fp_st.f_n[1] + fp_st.f_n[2] + fp_st.f_n[3] > 0) { b[0] = 0; cat(b, vg_itoa((int)(pget(P_TEMPO) + 0.5f), t), 48); cat(b, " BPM FIELD", 48); vg_text(b, 468, 21, VG_SMALL, VIOLET, VG_RIGHT); }
+    else if (fp_st.master_len && fpv_clk == 3) {   /* 1.7: CLK IN is too far from the loops' tempo: both */
+      b[0] = 0; cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " · LOOPS ", 48);
+      cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); vg_text(b, 468, 21, VG_SMALL, ORANGE, VG_RIGHT);
+    }
+    else if (fp_st.master_len) { b[0] = 0; if (fpv_clk) cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, fp_st.running ? TEXT : DIM, VG_RIGHT); }
+    else if (fp_st.f_n[0] + fp_st.f_n[1] + fp_st.f_n[2] + fp_st.f_n[3] > 0) { b[0] = 0; if (fpv_clk) cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM FIELD", 48); vg_text(b, 468, 21, VG_SMALL, VIOLET, VG_RIGHT); }
     else if (blank()) vg_text("PLAY = A DEMO", 468, 21, VG_SMALL, PINK, VG_RIGHT);   /* a first visit: where the sound is */
+    else if (fpv_clk) { b[0] = 0; cat(b, "CLK IN ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, TEXT, VG_RIGHT); }
     else vg_text("NO LOOP YET", 468, 21, VG_SMALL, DIM, VG_RIGHT);
   }
   /* tabs */
@@ -911,7 +916,12 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
   /* ---- the right column ---------------------------------------------------------------------------------------- */
   int tw = vg_text("FINGER", RP_X, 4, VG_BIG | VG_X2, PINK, VG_LEFT); tw += vg_text("PAINT", RP_X + tw, 4, VG_BIG | VG_X2, TEXT, VG_LEFT);
   (void)tw;
-  if (fp_st.master_len) { vg_text(vg_itoa((int)(fp_st.bpm + 0.5f), u8), 940, 8, VG_BIG, fp_st.running ? TEXT : DIM, VG_RIGHT); vg_text("BPM", 940, 32, VG_SMALL, DIM, VG_RIGHT); }
+  if (fp_st.master_len || fpv_clk) {               /* the tempo; 1.7: CLK IN's, where it leads */
+    float bpm = fp_st.master_len ? fp_st.bpm : fpv_clk_bpm;
+    vg_text(vg_itoa((int)(bpm + 0.5f), u8), 940, 8, VG_BIG, fp_st.running || fpv_clk ? TEXT : DIM, VG_RIGHT);
+    if (fpv_clk == 3) { char cb[24]; cb[0] = 0; cat(cb, "BPM · CLK IN ", 24); cat(cb, vg_itoa((int)(fpv_clk_bpm + 0.5f), u8), 24); vg_text(cb, 940, 32, VG_SMALL, ORANGE, VG_RIGHT); }
+    else vg_text(fpv_clk ? "BPM · CLK IN" : "BPM", 940, 32, VG_SMALL, fpv_clk ? GREEN : DIM, VG_RIGHT);
+  }
   /* the mode (F1) */
   static const char *const MN[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
   for (int i = 0; i < MODE_COUNT; i++) {

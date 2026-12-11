@@ -20,7 +20,15 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**What is new in 1.6.0**: **CV OUT and GATE OUT**. FINGERPAINT plays a modular from the VIBE's rear jacks: GATE
+**What is new in 1.7.0**: **CLK IN**. A modular's clock (or your taps) on the VIBE's rear CLK IN now leads
+FINGERPAINT as a DAW does: before there is a loop the fields play at its tempo and on its beats, a first loop begins on
+the bar you press REC in and is 1, 2, 4 or 8 bars of it, and from then on the loops are held on its pulses, gently
+(never more than 3 % faster or slower, so nothing jumps and no note is cut): a clock that wanders a little is followed,
+pass after pass. PLAY starts the loops where the clock's bars are. Sixteenths, quarter-note taps and a clock of 24 a
+quarter are told apart by themselves. With no pulses the sound is the same as 1.6.0's. See
+[CLK IN](#clk-in-a-modulars-clock-leads-vibe).
+
+**What is new in 1.6.0** (released 11 December 2026): **CV OUT and GATE OUT**. FINGERPAINT plays a modular from the VIBE's rear jacks: GATE
 OUT opens while a note of the selected part is held (its loop's notes too), and CV OUT follows its newest note's pitch,
 1 V an octave, with the glide and the bend your finger gives it, so a slide on the pad is a slide on the oscillator.
 **CV out** (SETUP, SHIFT, encoder 3) can send the finger's press or its slide instead. The sound is the same as
@@ -148,7 +156,8 @@ In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track 
 (4/4): before there is a loop its tempo is the DAW's, a first loop begins on the bar you press REC in and is 1, 2, 4
 or 8 whole bars long, and starting, stopping, looping or moving the DAW takes the loops along, so they land where the
 song is. (Measured in VIBE FM VST 0.9.1 at 97 BPM: every hit within 1 ms of the DAW's beat, pass after pass.) The demo
-on PLAY waits until the DAW is stopped.
+on PLAY waits until the DAW is stopped. A MIDI clock into the VIBE or the web player leads the same way, and so does a
+modular's clock on CLK IN (below).
 
 ## The first minute
 
@@ -499,6 +508,34 @@ the selected part (encoder A): its fingers and its loop alike, the demo's and a 
   parts at the same time.
 - The Playground's rear panel shows both jacks: CV OUT's voltage and the GATE light.
 
+## CLK IN: a modular's clock leads (VIBE)
+
+The VIBE's rear **CLK IN** (3.5 mm) takes a clock: a modular's, a drum machine's sync out, or your taps (the web
+player's rear panel has a **Pulse** button for them, and can turn a MIDI clock into pulses). Where no DAW and no MIDI
+clock leads, its pulses do, as a DAW would:
+
+- **What a pulse is** it works out by itself: closer than 45 ms apart, a clock of 24 a quarter; closer than 230 ms,
+  sixteenths; farther than 270 ms, quarter notes (taps). The first pulse is the first beat of a bar.
+- **The tempo** is the straight line through the last pulses (four bars of them), so a pulse that comes a few
+  milliseconds early or late hardly moves it. A step of more than 6 % (20 % for taps) starts it anew. The header says
+  **CLK 120 BPM**, the stage **BPM · CLK IN**.
+- **Before there is a loop** the fields play at its tempo and on its beats (TEMPO waits).
+- **A first loop** begins on the bar you press REC in and is 1, 2, 4 or 8 bars of the clock's tempo.
+- **The loops are held on the pulses**: where they drift from the clock, they play a little faster or slower until
+  they are back, half a second's pull and never more than 3 %, so nothing jumps and no note is cut. A clock that
+  wanders is followed pass after pass. A loop laid before the clock came is held too, where it is 1, 2, 4, 8 … of the
+  clock's beats long (to 3 %); it is taken where it plays and moved onto the nearest pulse.
+- A clock turned **more than 3 % away** from the loops' tempo is not followed: the loops keep theirs (the header says
+  **CLK 90 · LOOPS 120** in orange) and are held again when it comes back.
+- **PLAY**, and REC from a stop, start the loops where the clock's bars are. STOP stops them; the clock keeps time.
+- **No pulse** for a second (or for two and a half of them): everything plays on, the fields at the clock's last tempo
+  until TEMPO is turned. Pulses that come again are a new run: the loops are taken where they play.
+- The demo plays as it always did (it was made at 120) and is held once it is done, if the clock is near 120.
+
+Measured with the test bench: a loop laid on sixteenths at 120 stays within 1.4 ms of them, and within 0.7 ms after
+the clock runs 0.4 % faster; taps and PLAY land exactly on the beat; a clock that jitters 4 ms either way, with a pulse
+lost, leaves the hits within 1.7 ms (RMS), 3.6 ms at most.
+
 ## With an FM-1
 
 With **VIBE FM Link** an FM-1 is the VIBE's hands: its keys, pads, knobs and buttons play FINGERPAINT, and its screen
@@ -541,7 +578,11 @@ vibrato, A3 and E4 in tune, E4 held 3 s through the loop with no click, a noise 
 40 ms tap, no IN 1 said and called off, both takes back after `S.restart()`, the stage's LIVE button into part 4),
 `s_cv` (CV OUT and GATE OUT, as `S.rear` records them after each block: C4 at 2 V gliding up, a new note's one-block
 drop, back to a note still held without one, another part's notes change nothing, a loop's notes, PRESS rising and
-back to 0 V, SLIDE, OFF, a kit's hit). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+back to 0 V, SLIDE, OFF, a kit's hit), `s_clk` (CLK IN: sixteenths at 120, a loop on its bar, held on the pulses
+when the clock runs 0.4 % faster, playing on when they stop), `s_clk2` (taps at 100: two bars of them, STOP and PLAY
+landing on the clock's bars, taps 20 % slower not followed, back 0.2 s off the old beats and moved onto them),
+`s_clk3` (a clock that jitters 4 ms either way and loses a pulse), `s_clk4` (24 a quarter at 128: a FIELD on its
+eighths before a loop, then the loop it wrote). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -552,7 +593,10 @@ every length, ROLI's header on noise; and MIDI OUT switched off and on every few
 host must hold exactly the notes FINGERPAINT believes it sent; and the pack loader (`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
 `.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
-infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played. Every case reads CV OUT and
+infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played; and CLK IN (`clk`) at 8 kHz to
+192 kHz: pulses that are no number, infinite, negative or a thousand in one block, then sixteenths at 120 that lead
+and hold a loop, a clock 25 % away not followed, 24 a quarter at 400 BPM, taps at 30, and a loop laid before the
+clock: not followed by a clock 20 % slower, held by one 0.4 % slower. Every case reads CV OUT and
 GATE OUT after each block too: never outside 0 to 5 V, never a broken number, and the rate cases see them move. GitHub runs it, the build, vibe-check and every
 scenario on each push (`.github/workflows/vibe-build.yml`).
 
