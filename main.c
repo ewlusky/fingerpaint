@@ -385,7 +385,7 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
 /* ---- the demo (fp_demo.h) ------------------------------------------------------------------------------------- */
 /* PLAY with nothing recorded and no field: FINGERPAINT plays itself in, a part at a time, and what it plays is kept as
    loops. It sets the four parts' sounds and the few values it needs (it says so); a note played, REC, STOP, CLEAR or
-   F1 takes over at once (a take it had half made goes), and the loops it made stay. */
+   F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. */
 static int dm_shown = -1;
 static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != 4; }
 static void demo_slots(int keep)                     /* its slots: held while it plays, so no touch of ours takes one */
@@ -1356,7 +1356,8 @@ void vibe_on_event(const vibe_event *e)
 
 /* a sound that came in from a pack or LIVE: its part plays it (part k's pack slot is k) */
 static int pack_busy; static uint32_t live_said;
-void live_pressed(void) { pk_live_toggle(sel); }   /* ENTER on the LIVE tab; the stage's LIVE */
+void live_pressed(void) { demo_end(0); pk_live_toggle(sel); }   /* ENTER on the LIVE tab; the stage's LIVE (the demo stops:
+                                                        the take goes into the part you see) */
 static void pack_watch(void)
 {
   pk_tick();
