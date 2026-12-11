@@ -14,7 +14,7 @@ play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3").
 panel's keys sound over USB audio, and it installs from and back to the other firmwares and M-VAVE's own; 1.2 was
 played there for 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts).
 Its sound engine and player are also tested on a bench (`fm1/test/check.py`: 207 checks listen to what they play),
-the whole firmware in fm1-base's host simulator (eleven scripts press the buttons and keys and send the pad's MIDI,
+the whole firmware in fm1-base's host simulator (thirteen scripts press the buttons and keys and send the pad's MIDI,
 with a picture of the screen at every step), and its package is built on GitHub. Three things are still to try with
 the Lightpad on the hardware: how much of the chip's time eight voices and the effects take, whether the pad pairs
 over Bluetooth, and whether it shows up on the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
@@ -48,6 +48,14 @@ one channel as well.
 chord of them pressed the output's ceiling (measured on Evan's FM-1: eight notes sat flat on the ceiling). Now BOWED
 is about 2 LU over the middle of the sounds and DRONE about 1, and an eight-note chord of either has the headroom
 the other pads have. (The VIBE edition's two get the same change.)
+
+**The kits balanced.** Every drum was measured on a loudness meter, in all three kits: the CRASH was about 8 LU
+louder than the KICK, the SNARE 5 and the CLAP 8 quieter, the toms as loud as the kick. Each drum now has its place
+in the kit, as a drum machine's mix: KICK, then SNARE, CLAP and the toms a little under it, the CRASH, CONGA and OPEN
+HAT further down, RIM and COWBELL lower, the hats and SHAKER lowest. (The VIBE edition's kits get the same.)
+
+**The Lightpad's colours follow KEY and SCALE.** A KEY or SCALE change recoloured nothing until something else
+changed (the part, the sound, the grid); now the pads change colour where they are as soon as the notes under them do.
 
 **The chip's load moved to SETUP** (the bottom line of the main page shows the pad's link only, and MAX 6 when the
 chip ran out of time and plays fewer voices). A screen reader hears the load too, on SETUP.

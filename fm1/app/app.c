@@ -737,7 +737,7 @@ static void fa_sysex_send(const uint8_t *m, int n, uint32_t to)     /* F0 .. F7 
  * changes, and the side button the player's (PE_SIDE_HOLD): held, the pad is the sixteen effects. As the VIBE edition. */
 static const uint32_t FA_PCOL[FP_PARTS] = { 0xFF4FA3, 0x35D0FF, 0xFFD23F, 0x5BE37A };
 static const uint32_t FA_FXCOL[4] = { 0x35D0FF, 0xFF9838, 0xFF4FA3, 0xA98BFF };   /* the effects, four to a colour */
-static uint32_t fa_grid_key = 0xFFFFFFFFu, fa_grid_down, fa_grid_up;
+static uint32_t fa_grid_key = 0xFFFFFFFFu, fa_grid_h, fa_grid_down, fa_grid_up, fa_grid_n;   /* (n: screens sent) */
 static int fa_grid_feel = -1;
 static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
 {
@@ -752,8 +752,8 @@ static void fa_grid(uint32_t now)
 {
     static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
     static const int8_t CURVE[3] = { 3, 1, 0 }, FLOOR[3] = { 25, 10, 0 }, GLOWF[3] = { 40, 25, 15 };
-    uint32_t w[25], key, pc;
-    int i, g, sel, fx, drums, sweep, was_fx, was_sel, f;
+    uint32_t w[25], key, pc, h;
+    int i, n, g, sel, fx, drums, sweep, was_fx, was_sel, f;
     if (fgrid.state != FGRID_ON) {
         fa_grid_key = 0xFFFFFFFFu;
         fa_grid_feel = -1;
@@ -777,7 +777,37 @@ static void fa_grid(uint32_t now)
     drums = fp_sound_is_drums(fp_prm.part[sel].sound);
     g = fpp_grid_n();
     key = (uint32_t)fx << 20 | (uint32_t)sel << 16 | (uint32_t)(fp_prm.part[sel].sound & 0xFFF) << 4 | (uint32_t)g;
-    if (key == fa_grid_key)
+    /* the screen, worked out every pass and sent when it differs: a KEY, a SCALE or a layout that moves the notes
+       changes the colours without changing the part, the sound or the grid's size (the key above then says which way
+       to sweep: none, the colours change where they are) */
+    pc = FA_PCOL[sel];
+    for (i = 0; i < 25; i++)
+        w[i] = 0;
+    if (fx) {
+        n = 16;
+        for (i = 0; i < 16; i++)
+            w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | FA_FXCOL[i >> 2];
+    } else if (drums) {
+        n = g * g;
+        for (i = 0; i < n; i++) {
+            uint32_t c = i % g == 0 ? pc : KIT[(i % g) & 3];
+            if (i / g == g - 1 && g > 1)
+                c = fa_mix(c, 0xFFFFFFu, 90);
+            w[fa_grid_pad(i, g)] = FGRID_OWN | c;
+        }
+    } else {                             /* melodic, as NOISE: a two-colour gradient by the note's place in the octave, the
+                                            root white, the notes outside the scale a dim slate */
+        uint32_t c2 = FA_PCOL[(sel + 1) & (FP_PARTS - 1)];
+        n = g * g;
+        for (i = 0; i < n; i++) {
+            int nt = fpp_grid_note(sel, i % g, i / g), pcl = ((nt - (int)fa_set.key) % 12 + 12) % 12;
+            w[fa_grid_pad(i, g)] = FGRID_OWN | (fpp_is_root(nt) ? 0xFFFFFFu : fpp_in_scale(nt) ? fa_mix(pc, c2, pcl * 256 / 12) : 0x373744u);
+        }
+    }
+    h = 2166136261u;
+    for (i = 0; i < n; i++)
+        h = (h ^ w[i]) * 16777619u;
+    if (key == fa_grid_key && h == fa_grid_h)
         return;
     was_fx = (int)(fa_grid_key >> 20) & 1;
     was_sel = (int)(fa_grid_key >> 16) & 15;
@@ -785,31 +815,11 @@ static void fa_grid(uint32_t now)
           : sel != was_sel ? (sel == ((was_sel + 1) & (FP_PARTS - 1)) ? FGRID_RIGHT : FGRID_LEFT)
           : !fx && was_fx ? FGRID_DOWN : FGRID_NONE;
     fa_grid_key = key;
-    pc = FA_PCOL[sel];
-    for (i = 0; i < 25; i++)
-        w[i] = 0;
-    if (fx) {
-        for (i = 0; i < 16; i++)
-            w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | FA_FXCOL[i >> 2];
-        fgrid_screen(w, 16, sweep);
-    } else if (drums) {
-        for (i = 0; i < g * g; i++) {
-            uint32_t c = i % g == 0 ? pc : KIT[(i % g) & 3];
-            if (i / g == g - 1 && g > 1)
-                c = fa_mix(c, 0xFFFFFFu, 90);
-            w[fa_grid_pad(i, g)] = FGRID_OWN | c;
-        }
-        fgrid_screen(w, g * g, sweep);
-    } else {                             /* melodic, as NOISE: a two-colour gradient by the note's place in the octave, the
-                                            root white, the notes outside the scale a dim slate */
-        uint32_t c2 = FA_PCOL[(sel + 1) & (FP_PARTS - 1)];
-        for (i = 0; i < g * g; i++) {
-            int n = fpp_grid_note(sel, i % g, i / g), pcl = ((n - (int)fa_set.key) % 12 + 12) % 12;
-            w[fa_grid_pad(i, g)] = FGRID_OWN | (fpp_is_root(n) ? 0xFFFFFFu : fpp_in_scale(n) ? fa_mix(pc, c2, pcl * 256 / 12) : 0x373744u);
-        }
+    fa_grid_h = h;
+    fa_grid_n++;
+    if (!fx && !drums)
         fgrid_colours(0xFFFFFFu, pc, 0x373744u);
-        fgrid_screen(w, g * g, sweep);
-    }
+    fgrid_screen(w, n, sweep);
 }
 
 static void fa_pad(uint32_t now)
@@ -2085,6 +2095,17 @@ void app_host_reboot(void)               /* the script's "reboot": what the pane
     memset(&fa_kp, 0, sizeof fa_kp);
 }
 
+int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+    if (!strcmp(cmd, "gridon")) {        /* FINGERPAINT GRID running in the linked pad, as if loaded and answering (the
+                                            upload itself is fm1/test/gridtest.c's): what FINGERPAINT shows on it */
+        fgrid.state = FGRID_ON;
+        return 1;
+    }
+    return 0;
+}
+
 int app_expect(const char *what, int *got)
 {
     int i = what[0] && what[1] ? what[strlen(what) - 1] - '0' : 0;   /* a name that ends in a part's number, from 0 */
@@ -2115,6 +2136,10 @@ int app_expect(const char *what, int *got)
         *got = fa_set.scale;
     else if (!strcmp(what, "grid"))
         *got = fa_set.grid;
+    else if (!strcmp(what, "gridon"))               /* FINGERPAINT GRID runs in the pad */
+        *got = fgrid.state == FGRID_ON;
+    else if (!strcmp(what, "gridsent"))             /* screens sent to it */
+        *got = (int)fa_grid_n;
     else if (!strcmp(what, "after"))
         *got = fa_set.after;
     else if (!strcmp(what, "ble_off"))

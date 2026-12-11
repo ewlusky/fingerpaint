@@ -2,7 +2,8 @@
 // NOISE drove the pad: never saved as its default; the pad runs it (PING -> PONG); the side button is FINGERPAINT's and
 // light touches count (BTNM, SENS); every part its own screen (a kit: a colour a pad in the pad's memory; a melodic
 // part: NOISE's gradient by pitch class, the root white) with a sweep when the part changes; a quick press of the side button is the next part; held, the
-// pad is the sixteen effects (its own screen, 4 x 4) while a note rings on; unplugged and back, it is loaded again.
+// pad is the sixteen effects (its own screen, 4 x 4) while a note rings on; a SCALE change recolours it; unplugged
+// and back, it is loaded again.
 export const seconds = 20;
 export default (S) => {
   const lp = S.lightpad({ grid: true });
@@ -19,6 +20,10 @@ export default (S) => {
   S.touch(7.3, 2, 36 + 10, 1.0, { press: 0.95 });     // the square of LOWPASS (from the bottom left), pressed hard
   S.lpButton(8.6, false);
   snap(9.2, 'after', () => ({ sel: S.value('mix_select') }));
+  const words = () => ({ words: Array.from({ length: 25 }, (_, i) => S.lpHeapWord(i)) });
+  snap(9.6, 'pre_scale', words);
+  S.param(9.7, 'scale', 0);                           // SCALE: the pads' notes change, and their colours where they are
+  snap(10.6, 'scale', words);
   S.at(11.0, () => { lp.mute = true; });              // unplugged
   snap(15.4, 'gone');
   S.at(15.5, () => { lp.mute = false; lp.cfg[2] = 1; lp.cfg[0] = 1; lp.cfg[1] = 1; lp.mem.fill(0); lp.ran = false; lp.api = 0; });
@@ -47,5 +52,7 @@ export function check({ S, L, R, sr }) {
     lowpass_while_held: +(bLow / bOpen).toFixed(3), lowpass_heard: bLow < bOpen * 0.7,
     let_go_back_same_part: af.sel === 2 && (af.cfg || {})[20] === 5 && evs('SCRN', 8.6, 9.2).some((e) => e.b === 1),
     back_loaded_again: b.ran === true && b.begun >= 2,
+    // a SCALE (or KEY) change recolours the pads where they are: no sweep (it used to stay on the old scale)
+    scale_recolours: (a.pre_scale || {}).words && a.scale.words.some((w, i) => w !== a.pre_scale.words[i]) && evs('SCRN', 9.7, 10.6).length === 0,
   };
 }

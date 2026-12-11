@@ -822,7 +822,7 @@ static void pad_sysex(const uint8_t *b, int n)
    its own screen (a kit's pads each their colour, a melodic part in the part's colour with its root lit), a sweep across
    when the part changes, and the side button FINGERPAINT's: held, the pad is the sixteen effects (a square each, harder
    = deeper), let go it plays again; a quick press (no effect touched) is the next part, as before. */
-static uint32_t grid_down_n, grid_up_n, grid_key = 0xffffffffu;
+static uint32_t grid_down_n, grid_up_n, grid_key = 0xffffffffu, grid_h;
 static int grid_feel = -1;
 static uint32_t rgb_mix(uint32_t a, uint32_t b, float t)
 {
@@ -843,46 +843,50 @@ static void grid_looks(uint32_t ms)
   }
   int g = grid_n(), snd = sound_of(sel), drums = fp_sound_is_drums(snd), pks = snd >= FP_SOUNDS ? snd - FP_SOUNDS : -1;
   uint32_t key = (uint32_t)fx_layer << 20 | (uint32_t)sel << 16 | (uint32_t)snd << 4 | (uint32_t)g | (pks >= 0 ? pk_gen(pks) << 24 : 0u);
-  if (key == grid_key) return;
+  /* the screen, worked out every time and sent when it differs: a KEY, a SCALE or a layout that moves the notes changes
+     the colours without changing the part, the sound or the grid's size (the key above then says which way to sweep:
+     none, the colours change where they are) */
+  uint32_t w[25] = { 0 }, pc = PCOL[sel] & 0xffffffu;
+  int n = g * g, melodic = 0;
+  if (fx_layer) {                                    /* the effects, in their order from the bottom left, in their colours */
+    n = 16;
+    for (int i = 0; i < 16; i++) w[grid_pad_of(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | (FXCOL[i] & 0xffffffu);
+  } else if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= 4 && g == 4) {
+                                                     /* a pack's kit: its own colours, as NOISE put them (fp_pack.c turned its list,
+                                                        from the top left, into squares from the bottom left; a 2 x 2 kit in quarters) */
+    n = 16;
+    for (int sq = 0; sq < 16; sq++) w[grid_pad_of(sq, 4)] = FGRID_OWN | pk.sqcol[pks][sq];
+  } else {
+    if (pks >= 0 && !drums && pk.sncol[pks] >= 2) pc = pk.scol[pks][0] & 0xffffffu;   /* a pack's melodic sound: its two colours */
+    if (drums) {                                     /* a kit: NOISE's way, a colour a column (the part's own first), the top row lit */
+      static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
+      for (int sq = 0; sq < n; sq++) {
+        int col = sq % g, row = sq / g;
+        uint32_t c = col == 0 ? pc : KIT[col & 3];
+        if (row == g - 1 && g > 1) c = rgb_mix(c, 0xffffff, 0.35f);
+        w[grid_pad_of(sq, g)] = FGRID_OWN | c;
+      }
+    } else {                                         /* melodic, as NOISE: a two-colour gradient by the note's place in the
+                                                        octave, the root white, the notes outside the scale a dim slate */
+      uint32_t c2 = pks >= 0 && pk.sncol[pks] >= 2 ? pk.scol[pks][1] & 0xffffffu : PCOL[(sel + 1) % FP_PARTS] & 0xffffffu;
+      int root = pint(P_KEY);
+      melodic = 1;
+      for (int sq = 0; sq < n; sq++) {
+        int nt = grid_note(sel, sq % g, sq / g), pcl = ((nt - root) % 12 + 12) % 12;
+        uint32_t c = pcl == 0 ? 0xffffff : in_scale(nt) ? rgb_mix(pc, c2, (float)pcl / 12.0f) : 0x373744;
+        w[grid_pad_of(sq, g)] = FGRID_OWN | c;
+      }
+    }
+  }
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < n; i++) h = (h ^ w[i]) * 16777619u;
+  if (key == grid_key && h == grid_h) return;
   int was_fx = (grid_key >> 20) & 1, was_sel = (int)((grid_key >> 16) & 15), first = grid_key == 0xffffffffu;
   int sweep = first ? FGRID_DOWN : fx_layer && !was_fx ? FGRID_UP                     /* (the next part: to the right) */
             : sel != was_sel ? (sel == (was_sel + 1) % FP_PARTS ? FGRID_RIGHT : FGRID_LEFT) : !fx_layer && was_fx ? FGRID_DOWN : FGRID_NONE;
-  grid_key = key;
-  uint32_t w[25] = { 0 }, pc = PCOL[sel] & 0xffffffu;
-  if (fx_layer) {                                    /* the effects, in their order from the bottom left, in their colours */
-    for (int i = 0; i < 16; i++) w[grid_pad_of(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | (FXCOL[i] & 0xffffffu);
-    fgrid_screen(w, 16, sweep);
-    return;
-  }
-  if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= 4 && g == 4) {
-                                                     /* a pack's kit: its own colours, as NOISE put them (fp_pack.c turned its list,
-                                                        from the top left, into squares from the bottom left; a 2 x 2 kit in quarters) */
-    for (int sq = 0; sq < 16; sq++) w[grid_pad_of(sq, 4)] = FGRID_OWN | pk.sqcol[pks][sq];
-    fgrid_screen(w, 16, sweep);
-    return;
-  }
-  if (pks >= 0 && !drums && pk.sncol[pks] >= 2) pc = pk.scol[pks][0] & 0xffffffu;   /* a pack's melodic sound: its two colours */
-  if (drums) {                                       /* a kit: NOISE's way, a colour a column (the part's own first), the top row lit */
-    static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
-    for (int sq = 0; sq < g * g; sq++) {
-      int col = sq % g, row = sq / g;
-      uint32_t c = col == 0 ? pc : KIT[col & 3];
-      if (row == g - 1 && g > 1) c = rgb_mix(c, 0xffffff, 0.35f);
-      w[grid_pad_of(sq, g)] = FGRID_OWN | c;
-    }
-    fgrid_screen(w, g * g, sweep);
-  } else {                                           /* melodic, as NOISE: a two-colour gradient by the note's place in the
-                                                        octave, the root white, the notes outside the scale a dim slate */
-    uint32_t c2 = pks >= 0 && pk.sncol[pks] >= 2 ? pk.scol[pks][1] & 0xffffffu : PCOL[(sel + 1) % FP_PARTS] & 0xffffffu;
-    int root = pint(P_KEY);
-    for (int sq = 0; sq < g * g; sq++) {
-      int n = grid_note(sel, sq % g, sq / g), pcl = ((n - root) % 12 + 12) % 12;
-      uint32_t c = pcl == 0 ? 0xffffff : in_scale(n) ? rgb_mix(pc, c2, (float)pcl / 12.0f) : 0x373744;
-      w[grid_pad_of(sq, g)] = FGRID_OWN | c;
-    }
-    fgrid_colours(0xffffff, pc, 0x373744);
-    fgrid_screen(w, g * g, sweep);
-  }
+  grid_key = key; grid_h = h;
+  if (melodic) fgrid_colours(0xffffff, pc, 0x373744);
+  fgrid_screen(w, n, sweep);
 }
 static void surface_reset_fx(void)                   /* the effects the pad's squares held let go (not SHAPE FX's own) */
 {

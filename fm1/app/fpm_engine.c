@@ -228,6 +228,14 @@ static const drumdef DRUMS[16] = {
   { "SHAKER",   0,   0,    0.01f,  0.01f, 0.0f, 1.0f,  7500, 0.07f, 0, 0, 1 },
   { "ZAP",      160, 14.0f, 0.045f, 0.22f, 0.9f, 0.0f, 3000, 0.02f, 0, 0, 0 },
 };
+/* each drum's level in the kit (12-11, measured on a BS.1770 meter: four hits at velocity 100, half a second apart,
+   the three kits averaged, against the KICK): the CRASH was 7.9 LU over the kick, the SNARE 5.2 and the CLAP 7.6
+   under it, the toms level with it. Trimmed to a drum machine's mix: KICK 0, SNARE -1.5, SNARE 2 -2, CLAP -2.5, toms
+   -2 to -3, CONGA -4, ZAP -2, CRASH -4, OPEN HAT -6, RIM and COWBELL -7, HAT -9, SHAKER -9, HAT 2 -10 (each within
+   about 1 LU of that after the trim). In dB: 0, +3.9, +4.2, +5.6, +2.3, -2.3, +3.5, -2.4, +5.0, -2.2, -1.3, -2.6, +1.2,
+   -12.9, -1.2, -2.0 */
+static const float DRUM_LVL[16] = { 1.000f, 1.567f, 1.622f, 1.905f, 1.303f, 0.767f, 1.496f, 0.759f, 1.778f, 0.776f, 0.861f,
+                                    0.741f, 1.148f, 0.226f, 0.871f, 0.794f };
 typedef struct { float pitch, decay, noise, sweep, crush; } kitdef;
 static const kitdef KITS[3] = { { 1.0f, 1.0f, 1.0f, 1.0f, 0 }, { 1.4f, 0.55f, 1.25f, 0.7f, 0 }, { 0.75f, 0.7f, 1.0f, 2.6f, 1 } };
 static int drum_of(int note) { int d = (note - 36) % 16; return d < 0 ? d + 16 : d; }
@@ -624,6 +632,7 @@ static void voice_render(vrender *v, int idx, float *out)
     }
     float ic1 = v->f.ic1, ic2 = v->f.ic2, d_ta = v->d_ta, d_na = v->d_na, d_ph = v->d_ph; uint32_t nz = v->nz;
     int nm = d->metal == 1 ? 4 : 2, clapn = (int)(0.011f * SR);
+    float dg = s->gain * DRUM_LVL[v->drum];          /* (the drum's place in the kit's mix) */
     for (int i = 0; i < n; i++) {
       float o = 0;
       if (d_ta > 0.0002f) { d_ph += f0 * (1.0f + swv); if (d_ph >= 1) d_ph -= 1; o += fsin(d_ph) * d_ta; d_ta *= tco; swv *= swc; }
@@ -637,7 +646,7 @@ static void voice_render(vrender *v, int idx, float *out)
       }
       if (kt->crush > 0) { v->d_hold += 0.16f; if (v->d_hold >= 1) { v->d_hold -= 1; v->fbz = (float)(int)(o * 12.0f) * (1.0f / 12.0f); } o = v->fbz; }
       if (p->dat != 0.0f) o *= drum_atk(v->d_t + (float)i * ISR, p->dat);
-      out[i] = o * s->gain;
+      out[i] = o * dg;
     }
     v->f.ic1 = snap0(ic1); v->f.ic2 = snap0(ic2); v->d_ta = d_ta; v->d_na = d_na; v->d_ph = d_ph; v->nz = nz;
     v->d_t += dts;
