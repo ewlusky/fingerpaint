@@ -137,6 +137,9 @@ static float fa_l[APP_BLOCK], fa_r[APP_BLOCK];
 static float fa_gain;                    /* glides to MASTER: no step at a block's edge */
 static uint8_t fa_two;                   /* the second core runs */
 static volatile uint32_t fa_over_n;      /* blocks that took too long */
+static volatile uint8_t fa_speaker;      /* nothing in the headphone jack: the built-in speaker plays, and it plays the left
+                                            channel only (measured 12-10: PAN R50 silent, PAN C as loud as L50), so the
+                                            render goes out as one channel, both sides the same (the USB recording too) */
 
 static void fa_job(uint32_t arg)         /* the second core's share: five voices, into a bus of their own */
 {
@@ -187,7 +190,7 @@ static void fa_sx_in(uint32_t pkt, uint32_t cin)
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t pkt, i;
-    int port, on2;
+    int port, on2, mono = fa_speaker;
     float gain = (float)master_q12 * (8300000.0f / 4096.0f);
     if (n > APP_BLOCK)
         n = APP_BLOCK;
@@ -216,6 +219,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         fa_gain += (gain - fa_gain) * 0.004f;
         l = fa_l[i] * fa_gain;
         r = fa_r[i] * fa_gain;
+        if (mono)                                    /* (the speaker: what is panned right and the echo's right repeats too) */
+            l = r = 0.5f * (l + r);
         lr[2 * i] = (int32_t)(l > 8388000.0f ? 8388000.0f : l < -8388000.0f ? -8388000.0f : l);
         lr[2 * i + 1] = (int32_t)(r > 8388000.0f ? 8388000.0f : r < -8388000.0f ? -8388000.0f : r);
     }
@@ -2038,6 +2043,7 @@ void app_ui_init(void)
 void app_frame(void)
 {
     uint32_t now = plat_ms();
+    fa_speaker = (uint8_t)(plat_headphones() == 0);
     fa_input(now);
     fa_link(now);
     fa_pad(now);
@@ -2111,6 +2117,8 @@ int app_expect(const char *what, int *got)
         *got = fa_set.mode;
     else if (!strcmp(what, "playmode"))             /* the way to play now (no pad: DUO for one that needs it) */
         *got = fa_mode;
+    else if (!strcmp(what, "speaker"))              /* nothing in the jack: one channel out */
+        *got = fa_speaker;
     else if (!strcmp(what, "here"))                 /* a pad is linked or has played */
         *got = fa_here;
     else if (!strcmp(what, "page"))
