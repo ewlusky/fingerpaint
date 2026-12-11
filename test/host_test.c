@@ -6,9 +6,11 @@
  *   rate <Hz> <block>        the demo and held notes at that sample rate and block size: the sound is there, whole
  *                            numbers only, under full level; the room's eight lines lie inside its memory (above
  *                            209 kHz the engine's own layout does not fit: fp_host.c lays them again), and up to
- *                            192 kHz they are the engine's own
+ *                            192 kHz they are the engine's own; CV OUT moves and GATE OUT opens with the selected
+ *                            part's notes (1.6), never outside 0..5 V
  *   nan                      a host's broken numbers: a note, a key and a pad with a NaN and an infinite velocity,
- *                            the same on an encoder, the pedal and the wheel: the next note sounds as it should
+ *                            the same on an encoder, the pedal and the wheel: the next note sounds as it should, and
+ *                            CV OUT and GATE OUT stay numbers inside 0..5 V
  *   sysex                    SysEx of every length the SDK can hand over, ROLI's header on noise, and lengths no
  *                            host should say: nothing is read outside the SDK's buffer
  *   midiout <block> <every>  MIDI OUT switched off and on every <every> blocks while the demo plays (each "on" sends
@@ -43,6 +45,7 @@ void vibe_wasm_param_set(int i, float v);
 void *vibe_wasm_midi_out(void);
 uint8_t *vibe_wasm_sysex_buf(void);
 void vibe_wasm_sysex_in(int n);
+void *vibe_wasm_rear(void);
 
 /* ---- the host: nothing stored; media only for "packs": one source, "card", a folder ---- */
 #include <dirent.h>
@@ -123,6 +126,8 @@ static float peak;
 static double sum2;
 static uint8_t held[16][128];                         /* MIDI out, as a host hears it: the notes that are on */
 static long midi_msgs;
+static long rear_bad, gate_blocks;                    /* 1.6: CV OUT and GATE OUT as a host reads them after a block */
+static float cv_lo = 9.0f, cv_hi = -9.0f;
 static void block(int n)
 {
   float *io = vibe_wasm_io();
@@ -145,6 +150,9 @@ static void block(int n)
     else if ((hi == 0x80 || hi == 0x90) && held[c][q[3]]) held[c][q[3]]--;
   }
   memcpy(base + 4, &w, 4);
+  const float *rr = vibe_wasm_rear();                 /* cv_out, gate_out, ... (vibe_sdk.c) */
+  if (!(rr[0] == rr[0]) || rr[0] < 0.0f || rr[0] > 5.0f || (rr[1] != 0.0f && rr[1] != 5.0f)) rear_bad++;
+  else { if (rr[0] < cv_lo) cv_lo = rr[0]; if (rr[0] > cv_hi) cv_hi = rr[0]; gate_blocks += rr[1] > 2.5f; }
   frames_done += n;
 }
 static void run(double secs, int n) { long k = (long)(secs * rate / n + 0.5); while (k-- > 0) { block(n); if (!(k & 3)) { vibe_wasm_draw(); vibe_wasm_stage_draw(); } } }
@@ -222,8 +230,10 @@ static int t_rate(int n)
   for (int k = 0; k < 5; k++) note(1 + k, 48 + 4 * k, 0, 0.5f);
   run(1.0, n);
   double r = rms();
-  printf("rate %.0f, blocks of %d: peak %.3f, rms %.4f, room %d of %d samples%s\n", (double)rate, n, (double)peak, r, end, FP_ROOM_N, own ? "" : " (laid out again: the engine's own does not fit)");
+  printf("rate %.0f, blocks of %d: peak %.3f, rms %.4f, room %d of %d samples%s; CV OUT %.2f to %.2f V, GATE high %ld blocks\n", (double)rate, n, (double)peak, r, end, FP_ROOM_N, own ? "" : " (laid out again: the engine's own does not fit)", (double)cv_lo, (double)cv_hi, gate_blocks);
   if (bad_samples) return fail("a sample that is no number");
+  if (rear_bad) return fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");
+  if (!gate_blocks || cv_hi <= cv_lo) return fail("the selected part's notes did not reach CV OUT and GATE OUT");
   if (peak > 1.0f) return fail("over full level");
   if (r < 0.01) return fail("no sound");
   return 0;
@@ -261,6 +271,7 @@ static int t_nan(int n)
   double after = rms();
   printf("nan: a note before %.4f rms, the same note after the broken numbers %.4f rms, samples that are no number %ld\n", before, after, bad_samples);
   if (bad_samples || was_bad) return fail("a host's NaN or infinity reached the sound");
+  if (rear_bad) return fail("a host's NaN or infinity reached CV OUT or GATE OUT");
   if (after < 0.5 * before || before < 0.01) return fail("the note after the broken numbers does not sound as before");
   return 0;
 }
@@ -400,5 +411,6 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
   else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block>\n");
+  if (!r && rear_bad) r = fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");   /* (every case: 1.6's rear) */
   return r;
 }

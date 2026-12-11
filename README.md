@@ -20,7 +20,13 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**What is new in 1.5.1**: the kits are balanced drum by drum, so the crash no longer drowns the kick and the snare
+**What is new in 1.6.0**: **CV OUT and GATE OUT**. FINGERPAINT plays a modular from the VIBE's rear jacks: GATE
+OUT opens while a note of the selected part is held (its loop's notes too), and CV OUT follows its newest note's pitch,
+1 V an octave, with the glide and the bend your finger gives it, so a slide on the pad is a slide on the oscillator.
+**CV out** (SETUP, SHIFT, encoder 3) can send the finger's press or its slide instead. The sound is the same as
+1.5.1's. See [CV OUT and GATE OUT](#cv-out-and-gate-out-vibe).
+
+**What is new in 1.5.1** (released 11 December 2026): the kits are balanced drum by drum, so the crash no longer drowns the kick and the snare
 and clap sit up in the mix (each drum within about 1 LU of where a drum machine puts it, the kick unchanged); and a
 Lightpad's colours follow KEY and SCALE as you change them.
 
@@ -402,7 +408,7 @@ Every value is on one knob of one page, and nowhere else. The part's values are 
 | **FX** | Depth | Echo | Reverb | Drive |
 | SHIFT: MASTER | Volume | After rec | Dice | |
 | **SETUP** | Way to play | Keys play | MPE | Tempo (before a loop) |
-| SHIFT | Pad feel | MIDI out | | |
+| SHIFT | Pad feel | MIDI out | CV out | |
 
 The sound is on **B**, the part on **A**, the effect F5 punches on **DATA**. On the FX page F1 to F5 are REPEAT 1/2,
 REPEAT 1/4, REVERSE, TAPE STOP and LOWPASS, F6 the picked one.
@@ -473,6 +479,26 @@ Any other MPE pad, or a Lightpad FINGERPAINT cannot reach:
 - In the plugin it is the plugin's MIDI output (a DAW track); in the web player the MIDI port chosen as output; on the
   VIBE its USB MIDI and MIDI OUT. A Lightpad on the same port is still set up: the two take turns, neither waits.
 
+## CV OUT and GATE OUT (VIBE)
+
+The VIBE's rear has a **CV OUT** and a **GATE OUT** (3.5 mm, 0 to 5 V). FINGERPAINT plays a modular from them, from
+the selected part (encoder A): its fingers and its loop alike, the demo's and a FIELD's notes too.
+
+- **GATE OUT** is 5 V while one of the part's notes is held. A new note while it is high takes it to 0 V for one
+  audio block (2.7 ms in blocks of 128 at 48 kHz) so an envelope starts again. A mono sound's finger moving on to its next note (a glide), and a
+  note let go while an older one is still held, keep it high.
+- **CV OUT** follows the newest of those notes, as a mono synth with last-note priority does: a note let go hands it
+  back to the newest one still held. **CV out** (SETUP, SHIFT, encoder 3) says what it carries:
+  - **PITCH** (as it starts): the note's pitch, 1 V an octave, 0 V at C2 (the pad's grid starts at C3, 1 V), with the
+    glide and the bend the finger gives it, so the modular's oscillator moves as the voice does. A bass part sends
+    where it sounds, an octave under what is played. Between notes it holds.
+  - **PRESS**: the finger's pressure, 0 to 5 V, back to 0 V when the note is let go: into a VCA or a filter.
+  - **SLIDE**: the finger's slide, 0 to 5 V, 2.5 V in the middle (where MIDI OUT's controller 74 is 64). It holds.
+  - **OFF**: both jacks at 0 V.
+- Another part's notes leave both alone: select the part that should play the modular. MIDI OUT can send the other
+  parts at the same time.
+- The Playground's rear panel shows both jacks: CV OUT's voltage and the GATE light.
+
 ## With an FM-1
 
 With **VIBE FM Link** an FM-1 is the VIBE's hands: its keys, pads, knobs and buttons play FINGERPAINT, and its screen
@@ -512,7 +538,10 @@ and a missing set refused, a 4 x 4 kit with its velocity layers and colours, a 2
 too big fitted with a fade at the cut), `s_restore` (the packs back after a restart), `s_live` (LIVE: a made-up
 singer on IN 1, `input()` in the scenario: no take on the room's hiss alone, the take into part 1 at 220 Hz with
 vibrato, A3 and E4 in tune, E4 held 3 s through the loop with no click, a noise hit into part 2 played whole by a
-40 ms tap, no IN 1 said and called off, both takes back after `S.restart()`, the stage's LIVE button into part 4). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+40 ms tap, no IN 1 said and called off, both takes back after `S.restart()`, the stage's LIVE button into part 4),
+`s_cv` (CV OUT and GATE OUT, as `S.rear` records them after each block: C4 at 2 V gliding up, a new note's one-block
+drop, back to a note still held without one, another part's notes change nothing, a loop's notes, PRESS rising and
+back to 0 V, SLIDE, OFF, a kit's hit). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -523,7 +552,8 @@ every length, ROLI's header on noise; and MIDI OUT switched off and on every few
 host must hold exactly the notes FINGERPAINT believes it sent; and the pack loader (`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
 `.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
-infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played. GitHub runs it, the build, vibe-check and every
+infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played. Every case reads CV OUT and
+GATE OUT after each block too: never outside 0 to 5 V, never a broken number, and the rate cases see them move. GitHub runs it, the build, vibe-check and every
 scenario on each push (`.github/workflows/vibe-build.yml`).
 
 ## Good to know
