@@ -4,6 +4,15 @@
 # back: the saved way to play, SLIDE as how much a finger's slide does.
 wait 700
 master 4096
+# nothing in the headphone jack: the built-in speaker plays the left channel only, so one channel goes out (both
+# sides the same); headphones in: stereo again
+expect speaker 1
+jack in
+wait 20
+expect speaker 0
+jack out
+wait 20
+expect speaker 1
 expect here 0
 expect playmode 0
 tap ARP

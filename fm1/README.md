@@ -39,6 +39,11 @@ NEEDS A PAD and DUO plays until a pad links or plays, then it is back. SLIDE (PL
 from the middle, left darker, right brighter, because the keys cannot slide; with a pad it is again how much a
 finger's slide does. BEND (SOUND's knob 3) is the reach of a finger's glide, so it is greyed until a pad is there.
 
+**The built-in speaker gets everything.** It plays the left channel only (measured on Evan's FM-1), so with nothing
+in the headphone jack the FM-1 sends one channel, the same on both sides: what is panned right, and the echo's right
+repeats, are heard too. Headphones in: stereo again. A computer recording over USB with nothing in the jack gets that
+one channel as well.
+
 **The chip's load moved to SETUP** (the bottom line of the main page shows the pad's link only, and MAX 6 when the
 chip ran out of time and plays fewer voices).
 
