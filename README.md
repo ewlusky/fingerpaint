@@ -20,6 +20,13 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
+**What is new in 1.5.0**: **LIVE**. Sing, whistle or play one note into IN 1 and FINGERPAINT turns it into the
+selected part's sound: every key, every pad and grid square, and every loop that part already has, plays your note
+at its own pitch, with pressure, slide and glide on it. It hears where your note begins, stops when you stop, finds
+its pitch and, when you held one note, loops it so a held key holds it. The take is kept: after a restart it is
+still there. On the SOUND page it is the seventh tab, **LIVE** (K2 three times), and on the stage the **LIVE** button
+beside the sound. See [LIVE](#live-sing-or-play-into-in-1-vibe).
+
 **What is new in 1.4.0** (released 10 December 2026): your own sample packs, FINGERPAINT's own program on the
 Lightpad, a PAD FEEL that runs the right way, and every knob with a job.
 
@@ -325,6 +332,30 @@ firmware. DATA walks the list, ENTER opens a folder or a pack and loads a sound 
   samples load and sound, 78 of them fitted, the slowest in about 5 s; 92 are synth only and 23 name samples their
   pack doesn't have. Kits' SampIndex is the file's number in all 22 sample kits.
 
+## LIVE: sing or play into IN 1 (VIBE)
+
+The SOUND page's seventh tab, **LIVE** (K2 three times: SOUND, PACKS, LIVE), takes a note from **IN 1** and makes it
+the **selected part's sound**. ENTER (or a tap on the tab, or the stage's **LIVE** button) and it listens:
+
+1. It waits for you: the take begins when IN 1 rises well over what the room sounded like (and over -38 dBFS), with
+   the 60 ms from just before, so the start of your note is in it. The bar shows IN 1's level and the line it has to
+   cross.
+2. It stops when you stop (0.6 s under -28 dB of your loudest), at 8 seconds, or on ENTER.
+3. It finds the note's pitch (YIN, the median of up to eight windows that agree) and tunes the take to it: sing an
+   A a little flat and the A key plays a true A. When you held one note, it loops a whole number of its periods in
+   the steady middle with a cross-fade baked in, so a key held for ten seconds sounds for ten seconds. A phrase that
+   moves plays while held; a short hit with no pitch (a clap, a beatbox kick) plays whole however short the tap.
+4. The part plays it at once on the pad, the keys, the grid and in its loops, with the part's ATTACK, RELEASE,
+   OCTAVE, PRESS, SLIDE and the effects on it. The tab shows the take's outline with its loop lit.
+
+DATA on the LIVE tab says what is plugged into IN 1: **MIC** (the start), **LINE** or **GUITAR** (the VIBE's input
+stage; the browser and the plugin take what they get). In the browser the first take asks for the microphone; until it
+is allowed the tab says **NO INPUT YET**. In the plugin IN 1 is the instrument's sidechain input.
+
+Each part has its own slot (the same four slots as PACKS): a take replaces a pack's sound there and the other way
+round. A take is kept in the store (`fingerpaint.live1` to `live4`, up to 8 s at up to 64 kHz) and comes back with
+its part after a restart, with no card or folder needed.
+
 ## Controls
 
 | Control | Does |
@@ -343,7 +374,8 @@ firmware. DATA walks the list, ENTER opens a folder or a pack and loads a sound 
 | **◀ ▶** | previous / next part |
 | **Encoders 1 to 4** | the four values on the page (SHIFT: the second row; the header says which) |
 | **DATA** | pick the effect for F5. **DATA push / ENTER**: latch it |
-| **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY). **MENU**: SETUP |
+| **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY; SOUND: its PACKS tab, then LIVE). **MENU**: SETUP |
+| **ENTER on LIVE** | listen for a take from IN 1 into the selected part · again: stop it (or call it off). DATA: MIC · LINE · GUITAR |
 | **RETURN · HOME** | back to PLAY · what every control does on this page |
 | **Pedal** | switch: the selected part's loop button (hold 1 s: undo) · expression: effect depth |
 | **Touch / click on the display** | a tab opens it, the grid plays, a part's tile is its loop button, a value drags, the header's right end changes the mode |
@@ -383,7 +415,8 @@ beat. Everything on it is a control you also have on the device:
   hold = lean in, wheel = press harder; let go while still = it rings on, flick off = it stops short)
 - with nothing recorded: **PLAY THE DEMO** (or SPACE)
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
-- `<` `>`: the selected part's sound
+- `<` `>`: the selected part's sound · **LIVE** beside it: the LIVE tab's ENTER (a take from IN 1 into the selected
+  part; it shows the level and turns into STOP while it listens or takes)
 - an effect's tile: punch it while held · **ALL OFF** (while any is latched): SHIFT + F5
 - DUO · PAINT · SHAPE · SHAPE FX · FIELD: the mode
 
@@ -471,7 +504,10 @@ glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lig
 (a made-up pack in NOISE's layout, `test/packs/TestPack` made by `tools/packs/make_testpack.py`, read through the SDK's
 own media host emulator: an Equator preset's set at the right pitch from a FLAC and a looped 24-bit WAV, a synth-only
 and a missing set refused, a 4 x 4 kit with its velocity layers and colours, a 2 x 2 kit in quarters, a set four times
-too big fitted with a fade at the cut), `s_restore` (the packs back after a restart). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+too big fitted with a fade at the cut), `s_restore` (the packs back after a restart), `s_live` (LIVE: a made-up
+singer on IN 1, `input()` in the scenario: no take on the room's hiss alone, the take into part 1 at 220 Hz with
+vibrato, A3 and E4 in tune, E4 held 3 s through the loop with no click, a noise hit into part 2 played whole by a
+40 ms tap, no IN 1 said and called off, both takes back after `S.restart()`, the stage's LIVE button into part 4). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -481,7 +517,8 @@ sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held 
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
 host must hold exactly the notes FINGERPAINT believes it sent; and the pack loader (`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
-`.sfz` and XML, too many regions and sounds). GitHub runs it, the build, vibe-check and every
+`.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
+infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played. GitHub runs it, the build, vibe-check and every
 scenario on each push (`.github/workflows/vibe-build.yml`).
 
 ## Good to know
@@ -490,7 +527,7 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
   itself and the display says so.
 - A note's end comes without its speed on this platform, so LIFT is read from the pressure just before the finger left.
 - Loops and fields are not saved with the project yet; the sounds, levels and settings are (by name, so a later
-  version still finds them; a damaged file is not read at all).
+  version still finds them; a damaged file is not read at all), and so are LIVE's takes.
 - Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
   half the voices go to a second core where the host has one. Above 192 kHz it plays too: the room is smaller there
   and long echo times halve (the engine's lines are 192 kHz long).

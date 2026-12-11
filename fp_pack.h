@@ -50,10 +50,18 @@ typedef struct {
   int ksize[4];                        /* a kit's own grid: 4 (4 x 4) or 2 (2 x 2, each sound a quarter of the pad); 0 melodic */
   uint32_t sqcol[4][16];               /* a kit: each square's colour, square 0 = bottom left (NOISE's list starts top left) */
   char fit[4][48];                     /* what the slot had to give up to fit ("" = nothing) */
+  /* LIVE (1.5): a slot that holds a take from IN 1 */
+  int live[4];                         /* 1: the slot's sound is a LIVE take */
+  float lroot[4], lsecs[4];            /* its pitch (a MIDI note; 0 = none found) and length */
+  int lloop[4];                        /* PL_CONT (one note, looped), PL_NONE, PL_ONESHOT (a short hit) */
+  float lls[4], lle[4];                /* the loop's start and end, 0..1 of the take (lloop PL_CONT) */
+  uint8_t lwave[4][112];               /* its outline for the screen: a peak a column, 0..255 */
+  char lmsg[48]; uint32_t lmsg_seq;    /* what LIVE last had to say (the toast shows each once) */
+  int lkind;                           /* IN 1 is a LINE, a MIC or a GUITAR (the VIBE's input stage; DATA on the LIVE tab) */
 } pk_state;
 extern pk_state pk;
 
-void pk_init(void);                    /* vibe_on_init: asks the host for its sources */
+void pk_init(float sample_rate);       /* vibe_on_init: asks the host for its sources, brings LIVE takes back */
 void pk_tick(void);                    /* vibe_on_draw (and the media event): reads, decodes, steps the browser */
 void pk_media_event(int id);           /* VIBE_EV_MEDIA */
 void pk_enter(int row);                /* the browser: open a folder or a pack, or go up */
@@ -62,5 +70,21 @@ int  pk_load(int slot, int preset);    /* a sound of the open pack into a slot (
 int  pk_load_sfz(int slot, int row);   /* a plain .sfz of the folder shown */
 uint32_t pk_gen(int slot);             /* changes when a slot's sound changes (the screen and the Lightpad redraw) */
 int  pk_saved_slot(int slot);          /* the slot had a sound when FINGERPAINT last ran (it loads again once its card is there) */
+
+/* LIVE (1.5): sing, whistle or play one note into IN 1 and the part plays it on every key and pad. The audio flow
+ * listens and takes; the control flow finds the take's pitch and, where it holds one note, a loop of whole periods,
+ * then puts it into the slot as a pack's sound goes in. A take is kept in the store (fingerpaint.live1-4). */
+enum { LV_OFF, LV_LISTEN, LV_TAKE, LV_WORK };
+#define LV_SECS 8                      /* the longest take */
+void  pk_live_audio(const float *in, int frames);   /* vibe_on_audio, first: IN 1 (NULL while it is off) */
+int   pk_live_toggle(int slot);        /* ENTER on the LIVE tab, the stage's LIVE: listen for a take into slot, stop it,
+                                          or call it off; 1 = it did one of those */
+int   pk_live_state(void);             /* LV_*: what LIVE is doing now */
+int   pk_live_slot(void);              /* the slot it listens for */
+float pk_live_level(void);             /* IN 1 now: a peak meter, 0..1 */
+float pk_live_line(void);              /* the level a take begins at */
+float pk_live_secs(void);              /* how long the take is so far */
+int   pk_live_noinput(void);           /* it listens, and the host gives no IN 1 (the browser waits for its permission) */
+void  pk_live_kind(int d);             /* LINE, MIC, GUITAR: one on or back */
 
 #endif

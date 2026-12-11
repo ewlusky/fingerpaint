@@ -19,6 +19,9 @@
  *                            into slot 1 while the audio runs, a few notes played: each slot's regions inside its part
  *                            of the pool, loops inside their samples, no broken numbers (test/host_test.sh gives it the
  *                            test pack and a pack of broken files: cut FLACs, lying WAV headers, odd .sfz and XML)
+ *   live <Hz> <block>        LIVE (1.5) at that rate: IN 1 sings a 220 Hz note (a NaN and an infinity in it too) into
+ *                            part 1 and is taken; its region lies inside the slot's part of the pool, its loop inside
+ *                            it; it is found at 220 Hz; A3 plays it with no broken numbers, under full level
  *
  * One case a process (a firmware starts once). test/host_test.sh builds and runs them; the vibe-build workflow calls it.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
@@ -46,6 +49,7 @@ void vibe_wasm_sysex_in(int n);
 #include <sys/stat.h>
 #include <strings.h>
 #include "../fp_pack.h"
+int live_shown(void);                                /* (fp_view.c) */
 void vibe_host_log(const char *s, int len) { (void)s; (void)len; }
 void vibe_host_request(int what) { (void)what; }
 static const char *media_dir;
@@ -154,6 +158,47 @@ static int param(const char *id)
   printf("no parameter %s\n", id); exit(2);
 }
 static int fail(const char *what) { printf("FAILED: %s\n", what); return 1; }
+
+/* ---- live ---- */
+static double lv_ph;
+static void block_in(int n, double t)                 /* a block with IN 1: a 220 Hz voice from 0.3 s to 1.5 s */
+{
+  float *io = vibe_wasm_io();
+  for (int i = 0; i < n; i++) {
+    double tt = t + (double)i / rate, a = tt >= 0.3 && tt < 1.5 ? 0.3 : 0.0;
+    lv_ph += 220.0 / rate; if (lv_ph >= 1.0) lv_ph -= 1.0;
+    io[i] = (float)(a * (sin(6.283185307 * lv_ph) + 0.5 * sin(12.56637061 * lv_ph) + 0.25 * sin(18.84955592 * lv_ph)));
+  }
+  union { uint32_t u; float f; } qn = { 0x7FC00000u }, inf = { 0x7F800000u };
+  if (t > 0.8 && t < 0.8 + (double)n / rate) { io[0] = qn.f; io[n - 1] = inf.f; }   /* (a host's broken numbers) */
+  vibe_wasm_audio(n, 1);
+  float *o = io + 256;
+  for (int i = 0; i < n; i++) if (!(o[i] == o[i]) || o[i] > 1e30f || o[i] < -1e30f) bad_samples++;
+}
+static int t_live(int n)
+{
+  run(0.1, n);
+  button(VB_K2, n); button(VB_K2, n); button(VB_K2, n);   /* SOUND, PACKS, LIVE */
+  if (!live_shown()) return fail("K2 three times is not the LIVE tab");
+  button(VB_ENTER, n);
+  double t = 0.0; long k = 0;
+  while (t < 3.2) { block_in(n, t); t += (double)n / rate; if (!(k++ & 3)) { vibe_wasm_draw(); vibe_wasm_stage_draw(); } }
+  for (int i = 0; i < 400 && pk_live_state() != LV_OFF; i++) { block(n); vibe_wasm_draw(); }
+  if (!pk.live[0] || !pk.loaded[0]) return fail("no take in part 1's slot");
+  const fp_preg *g = &fp_pk[0].r[0];
+  int slotn = 16 * 1024 * 1024 / FP_PACKS;
+  printf("live %.0f, blocks of %d: %s, root %.2f, %.2f s, loop %d (%d-%d of %d), rate %.0f\n", (double)rate, n, pk.sname[0], (double)pk.lroot[0],
+         (double)pk.lsecs[0], g->loop, g->loop0, g->loop1, g->len, (double)g->rate);
+  if (fp_pk[0].n != 1 || g->off != 0 || g->len <= 0 || g->len > slotn) return fail("the take lies outside its slot");
+  if (g->loop == PL_CONT && (g->loop0 < 0 || g->loop1 <= g->loop0 + 4 || g->loop1 > g->len)) return fail("the loop lies outside the take");
+  if (fabsf(pk.lroot[0] - 57.0f) > 0.15f) return fail("not found at 220 Hz (A3)");
+  meter0(); note(1, 57, 1, 0.8f); run(1.0, n); note(1, 57, 0, 0.5f); run(0.5, n);
+  printf("  A3 played: peak %.3f, rms %.4f\n", (double)peak, rms());
+  if (bad_samples) return fail("a sample that is no number");
+  if (peak > 1.0f) return fail("over full level");
+  if (rms() < 0.01) return fail("no sound");
+  return 0;
+}
 
 /* ---- rate ---- */
 static int t_rate(int n)
@@ -353,6 +398,7 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "sysex")) { vibe_wasm_init(rate); r = t_sysex(128); }
   else if (!strcmp(what, "midiout") && argc > 3) { vibe_wasm_init(rate); r = t_midiout(atoi(argv[2]), atoi(argv[3])); }
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir>\n");
+  else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block>\n");
   return r;
 }
