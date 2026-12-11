@@ -143,3 +143,9 @@ tap GLO
 wait 50
 said PAD LINK
 expect cuts 0
+# on SETUP it hears the load too (the bottom line's CPU figure)
+tap GLO
+wait 50
+said SETUP
+where
+said SUB PRESS. CPU 0
