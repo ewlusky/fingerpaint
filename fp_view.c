@@ -346,7 +346,7 @@ static void live_status(char *t, int n, int stage)   /* what LIVE does now, in a
 {
   int st = pk_live_state(); char u[16];
   t[0] = 0;
-  if (st == LV_LISTEN) cat(t, pk_live_noinput() ? (stage ? "NO INPUT YET: ALLOW THE MIC" : "NO INPUT YET: ALLOW THE MIC, OR SEND AUDIO TO IN 1") : stage ? "LISTENING: SING OR PLAY A NOTE" : "LISTENING: SING OR PLAY ONE NOTE", n);
+  if (st == LV_LISTEN) cat(t, pk_live_noinput() ? (stage ? "NO INPUT: PRESS AUDIO INPUT" : "NO INPUT YET: PRESS AUDIO INPUT, OR SEND AUDIO TO IN 1") : stage ? "LISTENING: SING OR PLAY A NOTE" : "LISTENING: SING OR PLAY ONE NOTE", n);
   else if (st == LV_TAKE) { cat(t, "TAKING ", n); secs_text(u, pk_live_secs(), sizeof u); cat(t, u, n); if (!stage) cat(t, " · ENTER: STOP", n); }
   else if (st == LV_WORK) cat(t, "FINDING ITS PITCH AND A LOOP", n);
 }
@@ -389,7 +389,7 @@ static void draw_live(void)
     vg_text("IN 1 NOW", bx + bw / 2, by + 6, VG_SMALL, DIM, VG_CENTER);
   } else vg_text("NOTHING TAKEN YET", bx + bw / 2, by + 14, VG_SMALL, 0x5A5880, VG_CENTER);
   /* what to do */
-  if (st == LV_LISTEN) { vg_text("it starts when it hears you, with what came just before", 240, 165, VG_SMALL, DIM, VG_CENTER); vg_text("ENTER: CALL IT OFF", 240, 182, VG_SMALL, TEXT, VG_CENTER); }
+  if (st == LV_LISTEN) { vg_text(pk_live_noinput() ? "in the browser: Audio input at the top · in a DAW: the sidechain" : "it starts when it hears you, with what came just before", 240, 165, VG_SMALL, DIM, VG_CENTER); vg_text("ENTER: CALL IT OFF", 240, 182, VG_SMALL, TEXT, VG_CENTER); }
   else if (st == LV_TAKE) { vg_text("it stops when you stop, or at 8 s", 240, 165, VG_SMALL, DIM, VG_CENTER); vg_text("ENTER: STOP NOW", 240, 182, VG_SMALL, TEXT, VG_CENTER); }
   else if (st == LV_WORK) vg_text("one held note gets a loop, so a held key holds it", 240, 165, VG_SMALL, DIM, VG_CENTER);
   else if (took) {

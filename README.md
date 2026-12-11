@@ -349,8 +349,9 @@ the **selected part's sound**. ENTER (or a tap on the tab, or the stage's **LIVE
    OCTAVE, PRESS, SLIDE and the effects on it. The tab shows the take's outline with its loop lit.
 
 DATA on the LIVE tab says what is plugged into IN 1: **MIC** (the start), **LINE** or **GUITAR** (the VIBE's input
-stage; the browser and the plugin take what they get). In the browser the first take asks for the microphone; until it
-is allowed the tab says **NO INPUT YET**. In the plugin IN 1 is the instrument's sidechain input.
+stage; the browser and the plugin take what they get). In the browser IN 1 is the microphone or your audio interface:
+press **Audio input** at the top (the player asks first, because a laptop's own microphone hears its speakers: use
+headphones); until then the tab says **NO INPUT YET**. In the plugin IN 1 is the instrument's sidechain input.
 
 Each part has its own slot (the same four slots as PACKS): a take replaces a pack's sound there and the other way
 round. A take is kept in the store (`fingerpaint.live1` to `live4`, up to 8 s at up to 64 kHz) and comes back with
