@@ -385,7 +385,7 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
 /* ---- the demo (fp_demo.h) ------------------------------------------------------------------------------------- */
 /* PLAY with nothing recorded and no field: FINGERPAINT plays itself in, a part at a time, and what it plays is kept as
    loops. It sets the four parts' sounds and the few values it needs (it says so); a note played, REC, STOP, CLEAR or
-   F1 takes over at once (a take it had half made goes), and the loops it made stay. */
+   F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. */
 static int dm_shown = -1;
 static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != 4; }
 static void demo_slots(int keep)                     /* its slots: held while it plays, so no touch of ours takes one */
@@ -1119,6 +1119,7 @@ static void load_state(void)
 }
 
 /* ================================================================ init =========================================== */
+static uint32_t pack_seen[FP_PACKS];                /* each slot's sound as its part last took it (pack_watch) */
 void vibe_on_init(float sample_rate)
 {
   SR = sample_rate > 1000.0f ? sample_rate : 48000.0f;
@@ -1177,7 +1178,9 @@ void vibe_on_init(float sample_rate)
   fpv_engine_init(SR);
   fp_fx_live = -1.0f;
   view_init(SR);
-  pk_init();
+  pk_init(SR);
+  for (int k = 0; k < FP_PACKS; k++) pack_seen[k] = pk_gen(k);   /* (LIVE takes back from the store: each part keeps the
+                                                        sound it was saved with) */
   load_state();
   for (int t = 0; t < FP_PARTS; t++)                 /* a part on a pack slot nothing will load into: its own sound back */
     if (sound_of(t) >= FP_SOUNDS && !pk_saved_slot(sound_of(t) - FP_SOUNDS)) sound_set(t, DEF_SOUND[t]);
@@ -1248,7 +1251,7 @@ void vibe_on_event(const vibe_event *e)
                                                         note's velocity it went into the voice's filter, and from
                                                         there into every line that feeds itself: no sound until the
                                                         firmware was loaded again */
-  vf_enable(!packs_shown());                         /* (the PACKS list takes DATA and ENTER itself) */
+  vf_enable(!packs_shown() && !live_shown());        /* (the PACKS list and the LIVE tab take DATA and ENTER themselves) */
   int id, r = vf_event(e, &id);
   if (r != VF_NO) return;
   switch (e->type) {
@@ -1287,6 +1290,7 @@ void vibe_on_event(const vibe_event *e)
     else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); state_dirty = 1; } }
     else if (e->id == VE_DATA && help) { if (v > 0) help_pg = 1; else if (v < 0) help_pg = 0; }   /* the controls' pages */
     else if (e->id == VE_DATA && packs_shown()) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; packs_data(k); } }
+    else if (e->id == VE_DATA && live_shown()) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; pk_live_kind(k); } }   /* LIVE: LINE, MIC, GUITAR */
     else if (e->id == VE_DATA) {
       static float acc; acc += v; int k = (int)acc; if (!k) break; acc -= k;
       uint32_t old = 1u << fx_pick();
@@ -1319,9 +1323,10 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_HOME) { help = !help; help_pg = 0; break; }
     if (help && (b == VB_LEFT || b == VB_RIGHT || b == VB_DATA_PUSH)) { help_pg ^= 1; break; }   /* the controls' other page */
     if (b == VB_RETURN) { if (help) help = 0; else open_page(PG_PLAY); break; }
-    if (b >= VB_K1 && b <= VB_K6) {                  /* a page's key; again: PLAY (SOUND's twice: its PACKS tab first) */
+    if (b >= VB_K1 && b <= VB_K6) {                  /* a page's key; again: PLAY (SOUND's: its PACKS tab, then LIVE, first) */
       int p = b - VB_K1;
-      if (p == PG_SOUND && page == PG_SOUND && !packs_shown()) { packs_show(1); break; }
+      if (p == PG_SOUND && page == PG_SOUND && !packs_shown() && !live_shown()) { packs_show(1); break; }
+      if (p == PG_SOUND && page == PG_SOUND && packs_shown()) { live_show(1); break; }
       if (page == p) packs_show(0);
       open_page(page == p ? PG_PLAY : p); break;
     }
@@ -1339,6 +1344,7 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_DATA_PUSH || b == VB_ENTER) {
       if (shift) { fx_drop_all(); break; }           /* SHIFT + ENTER: every latched effect lets go */
       if (packs_shown()) { packs_enter(); break; }   /* the PACKS list: open, or load into the selected part's slot */
+      if (live_shown()) { live_pressed(); break; }   /* LIVE: listen for a take, stop it, or call it off */
       uint32_t m = 1u << fx_pick(); fx_latch ^= m; fx_publish(); say(fx_latch & m ? "FX LATCHED (PRESS AGAIN TO DROP)" : "FX OFF");
       break;
     }
@@ -1348,8 +1354,10 @@ void vibe_on_event(const vibe_event *e)
   pad_tick();
 }
 
-/* a sound that came in from a pack: its part plays it (part k's pack slot is k) */
-static uint32_t pack_seen[FP_PACKS]; static int pack_busy;
+/* a sound that came in from a pack or LIVE: its part plays it (part k's pack slot is k) */
+static int pack_busy; static uint32_t live_said;
+void live_pressed(void) { demo_end(0); pk_live_toggle(sel); }   /* ENTER on the LIVE tab; the stage's LIVE (the demo stops:
+                                                        the take goes into the part you see) */
 static void pack_watch(void)
 {
   pk_tick();
@@ -1359,8 +1367,10 @@ static void pack_watch(void)
     pack_seen[k] = g;
     if (g && pk.loaded[k]) { sound_set(k, FP_SOUNDS + k); state_dirty = 1; }
   }
-  if (pack_busy && !pk.busy && pk.msg[0]) say(pk.msg);
-  pack_busy = pk.busy;
+  int pb = pk.busy && pk_live_state() != LV_WORK;   /* (a pack's load: LIVE's own work says its own) */
+  if (pack_busy && !pb && pk.msg[0]) say(pk.msg);
+  pack_busy = pb;
+  if (pk.lmsg_seq != live_said) { live_said = pk.lmsg_seq; say(pk.lmsg); }   /* what LIVE says, once */
 }
 
 void vibe_on_draw(uint16_t *fb)
@@ -1376,8 +1386,8 @@ void vibe_on_draw(uint16_t *fb)
 
 void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 {
-  (void)in;
   if (frames <= 0) return;
+  pk_live_audio(in, frames);                         /* LIVE: IN 1 listened to, a take kept (fp_pack.c) */
   if (out_r && out_r != out_l) { fpv_audio(out_l, out_r, frames, 0); return; }
   float rr[256];                                     /* (one output: both sides into it) */
   for (int done = 0; done < frames; ) {

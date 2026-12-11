@@ -4,6 +4,9 @@
 // A scenario exports default (S) => { ... } and uses S.* to lay events on a timeline, and `seconds`. It may export
 // check({ L, R, sr, S }) -> { name: true/false or a value }: printed with the result; any false makes the exit code 1.
 // store() -> { name: bytes }: the firmware's store as a last run left it (read when the firmware starts).
+// input(t, frames, sr) -> Float32Array | null: IN 1 for the block at time t (null: the host gives none, as before the
+// browser's permission). S.restart(t): the firmware starts afresh there, with the store as it is (as after a power-off).
+// S.requests: what the firmware asked the host for (vibe_request: 2 = IN 1/IN 2 on).
 import fs from 'fs';
 import zlib from 'zlib';
 import { pathToFileURL } from 'url';
@@ -15,19 +18,25 @@ const files = new Map();
 const scen = await import(pathToFileURL(fs.realpathSync(scenFile)).href);   // (first: its store() is there before the firmware starts)
 if (scen.store) for (const [k, v] of Object.entries(scen.store())) files.set(k, Buffer.from(v));   // what a last run left in the store
 const media = new MediaHost({ fw: 'fingerpaint', sources: {}, pending: 1 });   // SDK 13 media: S.media(t, key, { dir } | { files })
-let inst;
-inst = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasmFile)), { env: {
-  vibe_host_log: () => {}, vibe_host_request: () => {},
+let inst, e;
+const requests = [];
+const wmod = new WebAssembly.Module(fs.readFileSync(wasmFile));
+function boot() {
+inst = new WebAssembly.Instance(wmod, { env: {
+  vibe_host_log: () => {}, vibe_host_request: (what) => { requests.push(what); },
   vibe_host_store: (op, np, nl, dp, len) => {
     if (op >= 6 && op <= 12) return media.store(op, inst.exports.memory.buffer, np, nl, dp, len);
     const name = Buffer.from(inst.exports.memory.buffer, np, nl).toString(), f = files.get(name);
     if (op === 0) { if (!f) return -1; const n = Math.min(len, f.length); new Uint8Array(inst.exports.memory.buffer, dp, n).set(f.subarray(0, n)); return n; }
     if (op === 1) { files.set(name, Buffer.from(new Uint8Array(inst.exports.memory.buffer, dp, len))); return 0; }
     if (op === 2) return f ? f.length : -1;
+    if (op === 3) { const had = files.delete(name); return had ? 0 : -1; }
     return -1;
   } } });
-const e = inst.exports;
+e = inst.exports;
 e.vibe_wasm_init(sr);
+}
+boot();
 const steps = [];
 // the parameters by their ids (README "Parameters"): S.param(t, 'p1_sound', 12)
 const pid = {};
@@ -36,7 +45,9 @@ const pid = {};
 const EV = { PAD: 1, KEY: 2, BUTTON: 3, ENCODER: 4, MIDI: 5, PEDAL: 6, TOUCH: 16, STAGE: 19 };
 const VB = { F1: 0, F2: 1, F3: 2, F4: 3, F5: 4, F6: 5, SHIFT: 6, ENTER: 9, K1: 10, K2: 11, K3: 12, K4: 13, K5: 14, K6: 15, RETURN: 16, HOME: 17, LEFT: 18, MENU: 19, RIGHT: 20, REC: 21, STOP: 22, PLAY: 23, DATA: 24 };
 const S = {
-  sr, EV, VB, mediaHost: media,
+  sr, EV, VB, mediaHost: media, requests, files,
+  restart: (t) => steps.push({ t, restart: true }),
+  packReport: () => { if (!e.fp_pack_report) return ''; const m = new Uint8Array(e.memory.buffer); let q = e.fp_pack_report(), r = ''; while (m[q]) r += String.fromCharCode(m[q++]); return r; },
   media: (t, key, src) => steps.push({ t, fn: () => media.add(key, src) }),   // a source comes (a stick, a folder picked)
   ev: (t, type, id, down, value = 0, midi = 0) => steps.push({ t, ev: [type, id, down, value, midi] }),
   midi: (t, st, d1 = 0, d2 = 0) => S.ev(t, EV.MIDI, 0, 0, 0, st | (d1 << 8) | (d2 << 16)),
@@ -213,10 +224,13 @@ for (let b = 0; b < total; b++) {
     if (s.sshot) sshots.push(s.sshot);
     if (s.mark) marks.push({ name: s.mark, frame: b * block });
     if (s.fn) s.fn(S);
+    if (s.restart) { boot(); e.vibe_wasm_event(19, 8, 0, 0, 0); }
   }
   lpSpeak();
   for (const m of media.events()) e.vibe_wasm_event(12, m.id, m.down, m.value, 0);   // VIBE_EV_MEDIA
-  const t0 = performance.now(); e.vibe_wasm_audio(block, 0); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
+  let hasIn = 0;
+  if (scen.input) { const x = scen.input(t, block, sr); if (x) { new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256).set(x.subarray(0, block)); hasIn = 1; } }
+  const t0 = performance.now(); e.vibe_wasm_audio(block, hasIn); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
   midiDrain(t);
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
   L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);

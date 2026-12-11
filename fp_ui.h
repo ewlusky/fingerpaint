@@ -94,6 +94,9 @@ int  packs_shown(void);                               /* the SOUND page shows it
 void packs_show(int on);
 void packs_data(int k);
 int  packs_enter(void);                               /* a load began: its slot, else -1 */
+int  live_shown(void);                                /* the SOUND page shows its LIVE tab (1.5: DATA and ENTER are its own) */
+void live_show(int on);
+void live_pressed(void);                              /* ENTER on the LIVE tab, the stage's LIVE: a take from IN 1 (main.c) */
 void view_touch(int id, int x, int y);
 void view_stage_event(const vibe_event *e);
 

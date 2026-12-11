@@ -266,16 +266,21 @@ static void draw_play(void)
 static int scmp(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
 static void scpy_v(char *d, const char *a, int n) { int i = 0; for (; a[i] && i < n - 1; i++) d[i] = a[i]; d[i] = 0; }
 #define CAT_PACKS CAT_COUNT                          /* the sixth tab: packs from a folder (fp_pack.c) */
+#define CAT_LIVE (CAT_COUNT + 1)                     /* the seventh (1.5): a take from IN 1 */
+static int slot_cat(int s) { return s >= FP_SOUNDS ? (pk.live[s - FP_SOUNDS] ? CAT_LIVE : CAT_PACKS) : -1; }
 static int shown_cat(void)
 {
   static int sel_last = -1;
   int cur = sound_of(sel);
-  if (sel != sel_last) { sel_last = sel; if (snd_cat == CAT_PACKS) snd_last = cur; }   /* another part while browsing packs: the list stays */
-  if (cur != snd_last) { snd_last = cur; snd_cat = cur >= FP_SOUNDS ? CAT_PACKS : -1; }   /* B or a knob moved the sound: its kind shows */
+  if (sel != sel_last) { sel_last = sel; if (snd_cat == CAT_PACKS || snd_cat == CAT_LIVE) snd_last = cur; }   /* another part while browsing
+                                                        packs or on LIVE: the tab stays */
+  if (cur != snd_last) { snd_last = cur; snd_cat = slot_cat(cur); }   /* B or a knob moved the sound: its kind shows */
   return snd_cat >= 0 ? snd_cat : cat_of(cur);
 }
 int packs_shown(void) { return page == PG_SOUND && !help && shown_cat() == CAT_PACKS; }
 void packs_show(int on) { snd_cat = on ? CAT_PACKS : -1; snd_last = sound_of(sel); }
+int live_shown(void) { return page == PG_SOUND && !help && shown_cat() == CAT_LIVE; }
+void live_show(int on) { snd_cat = on ? CAT_LIVE : -1; snd_last = sound_of(sel); }
 
 /* the PACKS tab: a folder's packs and sounds, or the open pack's sounds with NOISE's colours; DATA walks, ENTER opens
    or loads into the selected part (each part has a pack slot of its own) */
@@ -333,16 +338,82 @@ static void draw_packs(void)
     }
   }
 }
+/* the LIVE tab (1.5): IN 1 into the selected part, played by your fingers. ENTER takes (again: stops), DATA: what is
+   plugged into IN 1. The box shows IN 1's level while it listens, then the take's outline, its loop lit */
+static float meter_x(float a) { return a > 1e-5f ? vd_clamp(1.0f + 20.0f * 0.30103f * vd_log2(a) / 60.0f, 0.0f, 1.0f) : 0.0f; }   /* -60..0 dBFS */
+static void secs_text(char *b, float s, int n) { char u[12]; int d = (int)(s * 10.0f + 0.5f); b[0] = 0; cat(b, vg_itoa(d / 10, u), n); cat(b, ".", n); cat(b, vg_itoa(d % 10, u), n); cat(b, " s", n); }
+static void live_status(char *t, int n, int stage)   /* what LIVE does now, in a line (the stage's sound line too: its STOP is beside it) */
+{
+  int st = pk_live_state(); char u[16];
+  t[0] = 0;
+  if (st == LV_LISTEN) cat(t, pk_live_noinput() ? (stage ? "NO INPUT: PRESS AUDIO INPUT" : "NO INPUT YET: PRESS AUDIO INPUT, OR SEND AUDIO TO IN 1") : stage ? "LISTENING: SING OR PLAY A NOTE" : "LISTENING: SING OR PLAY ONE NOTE", n);
+  else if (st == LV_TAKE) { cat(t, "TAKING ", n); secs_text(u, pk_live_secs(), sizeof u); cat(t, u, n); if (!stage) cat(t, " · ENTER: STOP", n); }
+  else if (st == LV_WORK) cat(t, "FINDING ITS PITCH AND A LOOP", n);
+}
+static void draw_live(void)
+{
+  static const char *const KIND[3] = { "LINE", "MIC", "GUITAR" };
+  char t[64], u[16];
+  int st = pk_live_state(), sl = st == LV_OFF ? sel : pk_live_slot();
+  uint32_t pc = PCOL[sl];
+  vg_round(11, 98, 458, 18, 4, PANEL);
+  scpy_v(t, "LIVE · IN 1 INTO PART ", sizeof t); cat(t, vg_itoa(sl + 1, u), sizeof t);
+  fit_text(t, 18, 100, VG_SMALL, pc, 240, VG_LEFT);
+  scpy_v(t, "IN 1 IS A ", sizeof t); cat(t, KIND[pk.lkind % 3], sizeof t); cat(t, " (DATA)", sizeof t);
+  vg_text(t, 462, 100, VG_SMALL, DIM, VG_RIGHT);
+  const int bx = 11, by = 119, bw = 458, bh = 40;
+  vg_round(bx, by, bw, bh, 4, PANEL);
+  float lv = pk_live_level();
+  int took = pk.live[sl] && pk.loaded[sl];
+  if (st == LV_LISTEN || st == LV_TAKE || st == LV_WORK) {
+    live_status(t, sizeof t, 0);
+    fit_text(t, bx + bw / 2, by + 5, VG_SMALL, st == LV_TAKE ? RED : st == LV_WORK ? YELLOW : TEXT, bw - 12, VG_CENTER);
+    if (st != LV_WORK) {
+      int m = (int)(meter_x(lv) * (float)(bw - 8)), th = (int)(meter_x(pk_live_line()) * (float)(bw - 8));
+      vg_rect(bx + 4, by + 26, bw - 8, 9, BG);
+      vg_rect(bx + 4, by + 26, m, 9, lv > 0.9f ? RED : st == LV_TAKE ? vg_mix(pc, RED, 0.5f) : pc);
+      vg_rect(bx + 4 + th, by + 23, 2, 15, TEXT);    /* where a take begins */
+      if (st == LV_TAKE) vg_rect(bx + 4, by + 20, (int)(vd_clamp(pk_live_secs() / (float)LV_SECS, 0.0f, 1.0f) * (float)(bw - 8)), 3, YELLOW);
+    }
+  } else if (took) {                                  /* the take: its outline, the loop that holds it lit */
+    float a = pk.lls[sl], b = pk.lle[sl];
+    for (int c = 0; c < 112; c++) {
+      int h = pk.lwave[sl][c] * (bh - 10) / 255; if (h < 1) h = 1;
+      float f = ((float)c + 0.5f) / 112.0f;
+      uint32_t col = pk.lloop[sl] == PL_CONT ? (f >= a && f <= b ? pc : vg_mix(PANEL, pc, 0.45f)) : pc;
+      vg_rect(bx + 5 + c * 4, by + bh / 2 - h / 2, 3, h, col);
+    }
+  } else if (lv > 0.0005f) {                          /* nothing taken yet, IN 1 on: its level */
+    int m = (int)(meter_x(lv) * (float)(bw - 8));
+    vg_rect(bx + 4, by + 26, bw - 8, 9, BG); vg_rect(bx + 4, by + 26, m, 9, lv > 0.9f ? RED : pc);
+    vg_text("IN 1 NOW", bx + bw / 2, by + 6, VG_SMALL, DIM, VG_CENTER);
+  } else vg_text("NOTHING TAKEN YET", bx + bw / 2, by + 14, VG_SMALL, 0x5A5880, VG_CENTER);
+  /* what to do */
+  if (st == LV_LISTEN) { vg_text(pk_live_noinput() ? "in the browser: Audio input at the top · in a DAW: the sidechain" : "it starts when it hears you, with what came just before", 240, 165, VG_SMALL, DIM, VG_CENTER); vg_text("ENTER: CALL IT OFF", 240, 182, VG_SMALL, TEXT, VG_CENTER); }
+  else if (st == LV_TAKE) { vg_text("it stops when you stop, or at 8 s", 240, 165, VG_SMALL, DIM, VG_CENTER); vg_text("ENTER: STOP NOW", 240, 182, VG_SMALL, TEXT, VG_CENTER); }
+  else if (st == LV_WORK) vg_text("one held note gets a loop, so a held key holds it", 240, 165, VG_SMALL, DIM, VG_CENTER);
+  else if (took) {
+    t[0] = 0; cat(t, pk.sname[sl], sizeof t); cat(t, " · ", sizeof t); secs_text(u, pk.lsecs[sl], sizeof u); cat(t, u, sizeof t);
+    cat(t, pk.lloop[sl] == PL_CONT ? " · LOOPED: HOLD A NOTE" : pk.lloop[sl] == PL_ONESHOT ? " · A HIT: TAP IT" : " · PLAYS WHILE HELD", sizeof t);
+    fit_text(t, 240, 165, VG_SMALL, pc, 450, VG_CENTER);
+    vg_text("the pad, the keys and the grid play it · ENTER: TAKE AGAIN", 240, 182, VG_SMALL, DIM, VG_CENTER);
+  } else {
+    vg_text("sing, whistle or play one note into IN 1: every key plays it", 240, 165, VG_SMALL, DIM, VG_CENTER);
+    vg_text("ENTER: TAKE", 240, 182, VG_SMALL, TEXT, VG_CENTER);
+  }
+}
 static void draw_sound(void)
 {
   int cur = sound_of(sel), sc = shown_cat();
   char u[8];
-  for (int c = 0; c <= CAT_COUNT; c++) {              /* the five kinds and PACKS; the sound's own marked */
-    int x = 10 + c * 77, on = c == sc, own = c == CAT_PACKS ? cur >= FP_SOUNDS : c == cat_of(cur) && cur < FP_SOUNDS;
-    vg_round(x + 1, 71, 74, 22, 5, on ? PCOL[sel] : PANEL);
-    vg_text(c == CAT_PACKS ? "PACKS" : FP_CAT_NAME[CAT_ORDER[c]], x + 38, 75, VG_BOLD, on ? 0x000000 : own ? PCOL[sel] : DIM, VG_CENTER);
+  for (int c = 0; c <= CAT_LIVE; c++) {               /* the five kinds, PACKS and LIVE; the sound's own marked */
+    int x = 10 + c * 66, on = c == sc, own = c >= CAT_PACKS ? slot_cat(cur) == c : c == cat_of(cur) && cur < FP_SOUNDS;
+    vg_round(x + 1, 71, 63, 22, 5, on ? PCOL[sel] : PANEL);
+    vg_text(c == CAT_PACKS ? "PACKS" : c == CAT_LIVE ? "LIVE" : FP_CAT_NAME[CAT_ORDER[c]], x + 32, 75, VG_BOLD, on ? 0x000000 : own ? PCOL[sel] : DIM, VG_CENTER);
+    if (c == CAT_LIVE) { int ls = pk_live_state(); vg_circle(x + 9, 82, 3, ls == LV_TAKE || (ls == LV_LISTEN && ((vibe_frames() / (uint64_t)(SR * 0.25f)) & 1)) ? RED : on ? 0x000000 : vg_mix(PANEL, RED, 0.6f)); }
   }
   if (sc == CAT_PACKS) { draw_packs(); return; }
+  if (sc == CAT_LIVE) { draw_live(); return; }
   for (int r = 0; r < cat_n[sc]; r++) {               /* its sounds, four a row */
     int s = cat_list[sc][r], x = 10 + (r % 4) * 115, y = 98 + (r / 4) * 50, on = s == cur;
     vg_round(x + 1, y, 111, 46, 6, on ? PCOL[sel] : PANEL);
@@ -424,7 +495,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.4.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.5.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -473,7 +544,8 @@ static const char *const HELP_PAGE[] = {
   "ENCODERS 1-4", "the values shown (SHIFT: second row)", "A · B", "the part · its sound",
   "PAD · KEYS", "play (F1: who plays what)", "PADS 1-16", "punch-in effects",
   "REC", "rec / play / new layer (hold: undo)", "F1-F6", "as written above them",
-  "RETURN", "back to PLAY", "TAP", "a tab opens it · a tile picks it" };
+  "RETURN", "back to PLAY", "TAP", "a tab opens it · a tile picks it",
+  "SOUND: K2 AGAIN", "PACKS, then LIVE: IN 1 played by your fingers" };
 
 /* HOME: the controls, one to a row, full width (the SDK's vg_controls puts 22 rows in two columns and cuts what does not
    fit); more than eleven rows go on two pages, ◀ ▶ (or DATA) between them. */
@@ -626,11 +698,12 @@ void view_touch(int id, int x, int y)
         break;
       case PG_SOUND: {
         int sc = shown_cat();
-        if (y < 95) { int c = (x - 10) / 77; if (x >= 10 && c <= CAT_COUNT) snd_cat = c; break; }
+        if (y < 95) { int c = (x - 10) / 66; if (x >= 10 && c <= CAT_LIVE) snd_cat = c; break; }
         if (sc == CAT_PACKS) {                       /* a row: the cursor there, and open or load it */
           if (y >= 119 && y < 199) { int r = pk_top + (y - 119) / 20; if (r < pk_rows()) { pk_cur = r; packs_enter(); } }
           break;
         }
+        if (sc == CAT_LIVE) { if (y >= 98) live_pressed(); break; }   /* LIVE: a tap is ENTER */
         int c = (x - 10) / 115, r = (y - 98) / 50, i = r * 4 + c;
         if (x >= 10 && c < 4 && y >= 98 && i < cat_n[sc]) { sound_set(sel, cat_list[sc][i]); snd_last = cat_list[sc][i]; }
         break;
@@ -665,7 +738,7 @@ void view_touch(int id, int x, int y)
 #define FX_Y  294                                    /* the effects: four rows of 36 */
 #define FX_H  36
 #define DM_Y  442                                    /* DICE and MOTION: what the selected part's dice and glide do */
-enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS };
+enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_LIVE, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS };
 static int st_ptr[16], st_shift[16];
 static int xp_on; static float xp_x, xp_y;            /* SHAPE: a pointer on the field, and where */
 /* 1.3: a first visit sees a big DEMO button in the middle of the empty grid (a judge without a pad heard 10 s of
@@ -681,7 +754,7 @@ static int stage_hit(int x, int y)
   if (x >= CV_X && x < CV_X + CV_S && y >= CV_Y && y < CV_Y + CV_S) return SH_CANVAS;
   if (x < RP_X || x >= RP_X + 400) return SH_NONE;
   if (y >= 58 && y < 88) { int m = (x - RP_X) / 80; return m < MODE_COUNT ? SH_MODE + m : SH_NONE; }
-  if (y >= 92 && y < 122) return x < RP_X + 200 ? SH_PREV : SH_NEXT;
+  if (y >= 92 && y < 122) return x >= RP_X + 320 ? SH_LIVE : x < RP_X + 158 ? SH_PREV : SH_NEXT;   /* (1.5: LIVE = the LIVE tab's ENTER) */
   if (y >= 126 && y < 286) { int c = (x - RP_X) / 204, r = (y - 126) / 84; if ((x - RP_X) % 204 < 196 && (y - 126) % 84 < 76) return SH_PART + r * 2 + c; }
   if (y >= FX_Y && y < FX_Y + 4 * FX_H) { int c = (x - RP_X) / 101, r = (y - FX_Y) / FX_H; if (c < 4 && r < 4 && (y - FX_Y) % FX_H < FX_H - 4) return SH_FX + r * 4 + c; }
   if (y >= DM_Y && y < DM_Y + 36 && x >= RP_X + 316 && fx_latch) return SH_DROP;
@@ -703,6 +776,7 @@ void view_stage_event(const vibe_event *e)
     else if (h >= SH_MODE) set_mode(h - SH_MODE);
     else if (h == SH_DROP) fx_drop_all();
     else if (h == SH_DEMO) play_pressed();
+    else if (h == SH_LIVE) live_pressed();
     else if (h == SH_PREV) sound_step(sel, -1);
     else if (h == SH_NEXT) sound_step(sel, 1);
   } else if (e->id == VIBE_STAGE_MOVE) {
@@ -844,13 +918,25 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     vg_round(RP_X + i * 80, 58, 76, 28, 8, i == mode_now ? MODE_COL[i] : PANEL);
     fit_text(MN[i], RP_X + i * 80 + 38, 64, VG_BOLD, i == mode_now ? 0x000000 : DIM, 70, VG_CENTER);
   }
-  /* the selected part's sound (B) – or what was just done */
-  vg_round(RP_X, 92, 396, 28, 8, PANEL);
-  if (toast_t > 0) fit_text(toast, RP_X + 198, 98, VG_BOLD, YELLOW, 380, VG_CENTER);
+  /* the selected part's sound (B) – or what was just done, or what LIVE does; LIVE beside it (1.5) */
+  int lst = pk_live_state(), lon = lst == LV_LISTEN || lst == LV_TAKE;
+  vg_round(RP_X, 92, 316, 28, 8, PANEL);
+  if (lon || lst == LV_WORK) {
+    char lt[64]; live_status(lt, sizeof lt, 1);
+    fit_text(lt, RP_X + 158, 97, VG_BOLD, lst == LV_TAKE ? RED : YELLOW, 300, VG_CENTER);
+    if (lon) { int m = (int)(meter_x(pk_live_level()) * 300.0f); vg_rect(RP_X + 8, 114, 300, 3, BG); vg_rect(RP_X + 8, 114, m, 3, lst == LV_TAKE ? RED : PCOL[pk_live_slot()]); }
+  } else if (toast_t > 0) fit_text(toast, RP_X + 158, 98, VG_BOLD, YELLOW, 300, VG_CENTER);
   else {
-    vg_text("<", RP_X + 12, 98, VG_BOLD, DIM, VG_LEFT); vg_text(">", RP_X + 384, 98, VG_BOLD, DIM, VG_RIGHT);
+    vg_text("<", RP_X + 12, 98, VG_BOLD, DIM, VG_LEFT); vg_text(">", RP_X + 304, 98, VG_BOLD, DIM, VG_RIGHT);
     b[0] = 0; cat(b, "PART ", 48); cat(b, vg_itoa(sel + 1, u8), 48); cat(b, "  ·  ", 48); cat(b, fp_sound_name(sound_of(sel)), 48); cat(b, "  ·  ", 48); cat(b, FP_CAT_NAME[fp_sound_cat(sound_of(sel))], 48);
-    vg_text(b, RP_X + 198, 98, VG_BOLD, PCOL[sel], VG_CENTER);
+    fit_text(b, RP_X + 158, 98, VG_BOLD, PCOL[sel], 270, VG_CENTER);
+  }
+  {                                                  /* LIVE: sing or play into IN 1 (the LIVE tab's ENTER) */
+    int blink = (int)((now / (uint64_t)(SR * 0.25f)) & 1);
+    uint32_t c = lst == LV_TAKE ? RED : lst == LV_LISTEN ? (blink ? RED : 0x5A1424) : lst == LV_WORK ? PANEL2 : PANEL;
+    vg_round(RP_X + 320, 92, 76, 28, 8, c);
+    vg_circle(RP_X + 335, 106, 5, lon ? 0xFFFFFF : RED);
+    vg_text(lon ? "STOP" : "LIVE", RP_X + 366, 98, VG_BOLD, lon ? 0xFFFFFF : TEXT, VG_CENTER);
   }
   /* the four parts (SHIFT + F1-F4; the selected one: REC) */
   for (int t = 0; t < FP_PARTS; t++) {
