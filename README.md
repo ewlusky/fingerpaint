@@ -20,7 +20,11 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**What is new in 1.5.0**: **LIVE**. Sing, whistle or play one note into IN 1 and FINGERPAINT turns it into the
+**What is new in 1.5.1**: the kits are balanced drum by drum, so the crash no longer drowns the kick and the snare
+and clap sit up in the mix (each drum within about 1 LU of where a drum machine puts it, the kick unchanged); and a
+Lightpad's colours follow KEY and SCALE as you change them.
+
+**What is new in 1.5.0** (released 11 December 2026): **LIVE**. Sing, whistle or play one note into IN 1 and FINGERPAINT turns it into the
 selected part's sound: every key, every pad and grid square, and every loop that part already has, plays your note
 at its own pitch, with pressure, slide and glide on it. It hears where your note begins, stops when you stop, finds
 its pitch and, when you held one note, loops it so a held key holds it. The take is kept: after a restart it is
