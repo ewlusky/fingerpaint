@@ -39,6 +39,7 @@ static const char *const LAYS[] = { "IN KEY", "ALL NOTES" };
 static const char *const PADGRIDS[] = { "5 x 5", "4 x 4", "2 x 2", "1 x 1" };
 static const char *const FEELS[] = { "SOFT", "MEDIUM", "FIRM" };
 static const char *const MIDIOUTS[] = { "OFF", "ALL PARTS", "NO DRUMS", "THIS PART" };
+static const char *const CVOUTS[] = { "OFF", "PITCH", "PRESS", "SLIDE" };
 static const char *SOUNDN[FP_NSND];
 static const char *const PART_SOUND[FP_PARTS] = { "P1 · SOUND", "P2 · SOUND", "P3 · SOUND", "P4 · SOUND" };
 static const char *const PART_TOUCH[FP_PARTS] = { "P1 · TOUCH", "P2 · TOUCH", "P3 · TOUCH", "P4 · TOUCH" };
@@ -117,6 +118,7 @@ static void build_params(void)
   defp(P_SELECT, "mix_select", "Part", 1, FP_PARTS, 1, "", FP_PARTS, 0, "LOOP · MIXER");
   defp(P_PADFEEL, "pad_feel", "Pad feel", 0, 2, 0, "", 3, FEELS, "SETUP · MPE");
   defp(P_MIDIOUT, "midi_out", "MIDI out", 0, 3, 0, "", 4, MIDIOUTS, "SETUP · MPE");
+  defp(P_CVOUT, "cv_out", "CV out", 0, 3, 1, "", 4, CVOUTS, "SETUP · MPE");
 }
 
 static inline int finite_f(float v) { union { float f; uint32_t u; } b; b.f = v; return ((b.u >> 23) & 255u) != 255u; }   /* (-ffast-math: by the bits) */
@@ -202,7 +204,7 @@ int enc_param(int pg, int sh, int c)
   case PG_TOUCH: { static const int K[2][4] = { { P_BEND, P_SLIDEMODE, P_KEY, P_SCALE }, { P_GRIDOCT, P_GRIDLAY, P_PADGRID, P_LINKPIC } }; return K[sh][c]; }
   case PG_LOOP: return sh ? PM_PAN(c) : PM_LEVEL(c);
   case PG_FX: { static const int K[2][4] = { { P_FXDEPTH, P_ECHO, P_REVERB, P_DRIVE }, { P_VOLUME, P_AFTER, -2, -1 } }; int p = K[sh][c]; return p == -2 ? PT(s, TK_DICE) : p; }
-  default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { P_PADFEEL, P_MIDIOUT, -1, -1 } }; return K[sh][c]; }
+  default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { P_PADFEEL, P_MIDIOUT, P_CVOUT, -1 } }; return K[sh][c]; }
   }
 }
 const char *layer_name(int pg, int sh)                 /* what a page's second row is called */
@@ -1167,6 +1169,8 @@ void vibe_on_init(float sample_rate)
   vibe_editor_control(P_GRIDLAY, VIBE_CTL_MENU); vibe_editor_control(P_PADGRID, VIBE_CTL_MENU);
   vibe_editor_control(P_MIDIOUT, VIBE_CTL_MENU);
   vibe_param_help(P_MIDIOUT, "What sounds, sent as MPE (a channel a note, 2-16): loops too. All parts, all but drums, or the one selected.");
+  vibe_editor_control(P_CVOUT, VIBE_CTL_MENU);
+  vibe_param_help(P_CVOUT, "CV and GATE OUT play a modular from the selected part, loops too: its newest note's PITCH (1 V/oct), PRESS or SLIDE.");
   vibe_param_help(P_MODE, "DUO: pad + keys play. PAINT: keys loop, punch. SHAPE: pad shapes the keys. SHAPE FX: pad punches. FIELD: notes paint in.");
   vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own.");
   vibe_param_help(P_MPE, "AUTO: MIDI channel 1 is the keyboard, channels 2-16 the surface (MPE). ALL: every channel is the surface. OFF: none.");
@@ -1392,12 +1396,15 @@ void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 {
   if (frames <= 0) return;
   pk_live_audio(in, frames);                         /* LIVE: IN 1 listened to, a take kept (fp_pack.c) */
-  if (out_r && out_r != out_l) { fpv_audio(out_l, out_r, frames, 0); return; }
-  float rr[256];                                     /* (one output: both sides into it) */
-  for (int done = 0; done < frames; ) {
-    int n = frames - done > 256 ? 256 : frames - done;
-    fpv_audio(out_l + done, rr, n, done);
-    for (int i = 0; i < n; i++) out_l[done + i] = 0.5f * (out_l[done + i] + rr[i]);
-    done += n;
+  if (out_r && out_r != out_l) fpv_audio(out_l, out_r, frames, 0);
+  else {
+    float rr[256];                                   /* (one output: both sides into it) */
+    for (int done = 0; done < frames; ) {
+      int n = frames - done > 256 ? 256 : frames - done;
+      fpv_audio(out_l + done, rr, n, done);
+      for (int i = 0; i < n; i++) out_l[done + i] = 0.5f * (out_l[done + i] + rr[i]);
+      done += n;
+    }
   }
+  fpv_rear();                                        /* 1.6: CV OUT and GATE OUT from the selected part (fp_host.c) */
 }

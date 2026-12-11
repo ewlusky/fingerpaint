@@ -225,6 +225,43 @@ static void mo_run(int n, int at)                    /* after each engine block:
   fpv_midi_give();
 }
 
+/* ================================================================ CV OUT and GATE OUT (1.6) ===================== */
+/* The rear's 3.5 mm jacks play a modular from the selected part, its fingers and its loop: GATE OUT is high (5 V) while
+   one of its notes is held, and CV OUT follows the newest of them, as a mono synth with last-note priority does (a note
+   let go hands it back to the newest still held). PITCH: that note's pitch with its glide and bend, 1 V an octave,
+   0 V = C2 (the pad's grid starts at C3, 1 V); PRESS: its pressure, 0..5 V, back to 0 V when it is let go; SLIDE: its
+   slide, 0..5 V (2.5 V in the middle). A new note while the gate is high takes the gate to 0 V for that one host block
+   (2.7 ms at 128 frames), so an envelope starts again; a finger that moves on to a new note of a mono sound (a glide)
+   and a return to a note still held keep it high. OFF: both at 0 V. Between notes PITCH and SLIDE hold their value. */
+enum { CV_OFF, CV_PITCH, CV_PRESS, CV_SLIDE };
+static int cv_slot = -1, cv_gen, cv_gate;
+static uint32_t cv_top;                              /* the newest note's age so far (vage): only a newer one is new */
+static float cv_v;
+void fpv_rear(void)
+{
+  int mode = pvi(P_CVOUT);
+  if (mode <= CV_OFF || mode > CV_SLIDE) { cv_slot = -1; cv_gate = 0; cv_v = 0.0f; vibe_gate_out(0); vibe_cv_out(0.0f); return; }
+  int best = -1, gate = 0;
+  for (int i = 0; i < FP_VOICES; i++)
+    if (mo_wants(i, MO_PART) && (best < 0 || (int32_t)(V[i].c_age - V[best].c_age) > 0)) best = i;
+  if (best >= 0) {
+    int other = best != cv_slot || vgen[best] != cv_gen, newer = (int32_t)(V[best].c_age - cv_top) > 0;
+    gate = !(other && newer && cv_gate);             /* (a new note on a gate that was high: 0 V for this block) */
+    if (newer) cv_top = V[best].c_age;
+    cv_slot = best; cv_gen = vgen[best];
+    float v = mode == CV_PITCH ? (fp_st.v_pitch[best] - 36.0f) * (1.0f / 12.0f)
+            : mode == CV_PRESS ? 5.0f * fp_st.v_press[best] : 2.5f + 2.5f * fp_st.v_slide[best];
+    union { float f; uint32_t u; } b; b.f = v;
+    if (((b.u >> 23) & 255u) != 255u) cv_v = f_clamp(v, 0.0f, 5.0f);   /* (-ffast-math: a NaN by the bits) */
+  } else {
+    cv_slot = -1;
+    if (mode == CV_PRESS) cv_v = 0.0f;
+  }
+  cv_gate = gate;
+  vibe_gate_out(gate);
+  vibe_cv_out(cv_v);
+}
+
 /* ================================================================ the block ===================================== */
 void vibe_on_job(int k, int frames) { (void)frames; if (k == 0) fp_block_voices(FP_VSPLIT, FP_VOICES, 1); }
 

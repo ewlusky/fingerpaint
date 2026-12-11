@@ -1,5 +1,5 @@
 {
-  "what": "A synth for your fingers that loops what they do: every touch keeps its pressure, slide and glide. LIVE: sing a note into IN 1 and every key plays it. Plays SFZ and NOISE packs, sets up a Lightpad itself, sends MPE. 16 punch-in effects. No pad? Drag on the stage or press PLAY.",
+  "what": "A synth for your fingers that loops what they do: every touch keeps its pressure, slide and glide. LIVE: sing a note into IN 1 and every key plays it. Plays SFZ and NOISE packs, sets up a Lightpad itself, sends MPE and CV/GATE. 16 punch-in effects. No pad? Drag on the stage or press PLAY.",
   "author": "Evan",
   "kinds": [
     "synth"

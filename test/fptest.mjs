@@ -128,6 +128,7 @@ const S = {
   side: (t) => steps.push({ t, fn: () => { const G = [1, 2, 4, 5], g = S.lp.cfg[20], i = G.indexOf(g); S.lp.cfg[20] = G[(i + 1) % 4]; } }),
   sysex_out: [],
   midi_out: [],                                       // every other message the firmware sent: { t, st, d1, d2 } (t: its frame's time)
+  rear: [],                                           // 1.6: CV OUT and GATE OUT where they changed: { t, cv, gate } (volts, after the block at t)
 };
 // ROLI's BLOCKS bit stream (roli_blocks_basics: 7 bits a byte, low bits first) and checksum, for the pretend Lightpad
 function bitsOut() { const b = []; let bits = 0; return { put(v, n) { while (n > 0) { if (!bits) b.push(0); const take = Math.min(7 - bits, n); b[b.length - 1] |= (v & ((1 << take) - 1)) << bits; v = Math.floor(v / (1 << take)); n -= take; bits += take; if (bits >= 7) bits = 0; } }, b }; }
@@ -232,6 +233,10 @@ for (let b = 0; b < total; b++) {
   if (scen.input) { const x = scen.input(t, block, sr); if (x) { new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256).set(x.subarray(0, block)); hasIn = 1; } }
   const t0 = performance.now(); e.vibe_wasm_audio(block, hasIn); const dt = performance.now() - t0; aSum += dt; if (dt > aMax) aMax = dt; times.push([dt, t]);
   midiDrain(t);
+  if (e.vibe_wasm_rear) {                              /* the rear's jacks as a host reads them after a block */
+    const rv = new Float32Array(e.memory.buffer, e.vibe_wasm_rear(), 2), last = S.rear[S.rear.length - 1];
+    if (!last || last.cv !== rv[0] || last.gate !== rv[1]) S.rear.push({ t, cv: rv[0], gate: rv[1] });
+  }
   const io = new Float32Array(e.memory.buffer, e.vibe_wasm_io(), 256 * 3);
   L.set(io.subarray(256, 256 + block), b * block); R.set(io.subarray(512, 512 + block), b * block);
   if (vOut >= 0) while (vNext / vFps < t + block / sr) {             /* this block holds the frame's moment */
