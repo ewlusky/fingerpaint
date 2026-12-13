@@ -11,9 +11,13 @@ for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effe
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.5 (the FX PAD, ten voices) is in testing**: its bench, its simulator scripts and its package on GitHub
-pass, and it has not yet been on a real FM-1. **1.4 is the release, installed on a real FM-1** (13 December 2026, in from FMLOOP 2.1: it starts and runs
-with no crash recorded). Its kept loops were tried there on 10 December: SAVE held, the FM-1 restarted, and the same
+**Status: 1.5 (the FX PAD, ten voices) is installed on a real FM-1** (13 December 2026, in from FMLOOP 2.2.1 in 1.3
+minutes, no crash recorded) and measured there with its sound at zero: idle 10 % of the time it has for
+each block of sound, ten held DRONE keys 53 %, the same with a finger in each of the four zones 62 %, with WOBBLE,
+CRUSH, DRIVE and GATE in the zones 64 %, no voice shed and no block late; let go, it is back at idle within 5 s (1.4:
+eight DRONE keys 46 %, still 46 % 3 s after). Not yet played with a Lightpad on the hardware (the zones were sent as a
+plain MPE pad's notes). **The Hub's FM-1 card is 1.4**, installed on a real FM-1 on 13 December too (in from FMLOOP
+2.1: it starts and runs with no crash recorded). Its kept loops were tried there on 10 December: SAVE held, the FM-1 restarted, and the same
 loop came back. Eight held notes on each of the seven heaviest sounds kept all eight voices there (10 December, before
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
