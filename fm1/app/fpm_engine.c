@@ -314,6 +314,8 @@ typedef struct {                                     /* what sounds: the voices'
   float pan;
   /* string */
   int dw, exc_n; float dlp, exc_lp, exc_amp, dlen, dcx;
+  float sdec;                                        /* 1.5: let go, how far its line has died away since (the envelope alone
+                                                        kept a DRONE computing some 5 s after it was heard no more) */
   /* drum */
   float d_t, d_ta, d_na, d_ph, d_mph[4], d_hold, roll; int d_cnt;
   /* a wavetable: where in its table it is; a swarm: its five; a wave that wanders: its points and where it is among them */
@@ -510,7 +512,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
     v->nz = 0x9E3779B9u ^ (o->seed * 2654435761u); if (!v->nz) v->nz = 1;
     { int w = o->note * 37, q = (int)((float)w * (1.0f / 13.0f) + 0.01f);   /* w mod 13, without an integer divide (felucca-bsp docs/CPU.md) */
       v->pan = ((float)(w - 13 * q) - 6.0f) * (0.3f / 6.0f); }
-    v->fe = 1; v->est = 1; v->pbase = -1.0f;
+    v->fe = 1; v->est = 1; v->pbase = -1.0f; v->sdec = 1.0f;
     v->g_on = o->g_on; v->gb = o->gb; v->gp = o->gp; v->gs = o->gs;
     env_setup(v, s, &PR[o->part]);
     if (s->kind == K_STR) { memset(STR[idx], 0, sizeof STR[idx]); v->exc_amp = 0.75f + 0.25f * o->vel;   /* (the strike is in the level already) */ v->exc_n = -1; }
@@ -557,7 +559,7 @@ static void op_apply(vrender *v, int idx, const vop *op)
     {                                                  /* LIFT: a quick lift ends the note short, a slow one lets it ring */
       float r = v->s->rel * PR[v->part].rel * (1.6f - 1.3f * op->v);
       v->r_coef = f_coef((r < 0.004f ? 0.004f : r) * 0.4f, SR);
-      v->est = 3;
+      v->est = 3; v->sdec = 1.0f;
     }
     break;
   case OP_KILL:
@@ -755,6 +757,7 @@ static void voice_render(vrender *v, int idx, float *out)
     float D1 = SR / freq - (1.0f - damp) / damp - 1.0f; if (D1 < 2) D1 = 2; if (D1 > STRN - 8) D1 = STRN - 8;
     float D0 = v->dlen > 0 ? v->dlen : D1, dD = (D1 - D0) * (1.0f / (float)n); v->dlen = D1;
     float t60 = v->gate ? 0.25f + s->sus * 9.0f + ph * 8.0f : 0.05f + s->rel * p->rel * (1.6f - 1.3f * v->lift);   /* (leant on, it rings on) */
+    if (est == 3) v->sdec *= f_exp2(-9.97f * (float)n * ISR / t60);   /* (let go: the line loses 60 dB in t60, at least) */
     float fbk = f_exp2(-9.97f / (freq * t60)); if (fbk > 0.9995f) fbk = 0.9995f;
     float bright = f_clamp(0.21f + s->shape * 0.8f + v->vel * 0.13f + tone * 0.3f, 0.05f, 1.0f);   /* (the strike brightens a little: its level is the level law's) */
     /* (a light touch draws the bow too; PRESS bows any string, as an e-bow does a plucked one) */
@@ -924,7 +927,9 @@ static void voice_render(vrender *v, int idx, float *out)
   v->env = env; v->est = (uint8_t)est; v->f.ic1 = snap0(ic1); v->f.ic2 = snap0(ic2);
   v->fe *= fco; if (v->fe < 1e-6f) v->fe = 0;
   /* gone when it has faded: let go, or a struck sound (no sustain) under a key or a finger that still holds it */
-  if ((v->est == 3 || (v->est == 2 && v->sus <= 0.0f && v->kind != K_STR)) && v->env < 0.0006f) v->on = 0;
+  /* (a string let go: its envelope times how far its line has died away, which is most of it) */
+  float lvl = v->kind == K_STR && v->est == 3 ? v->env * v->sdec : v->env;
+  if ((v->est == 3 || (v->est == 2 && v->sus <= 0.0f && v->kind != K_STR)) && lvl < 0.0006f) v->on = 0;
 }
 
 /* ---- the busses: what a core's voices sum into ---------------------------------------------------------------- */

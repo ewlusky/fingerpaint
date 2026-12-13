@@ -10,7 +10,7 @@ expect sound1 7
 expect sound2 12
 expect sound3 27
 expect two 1
-expect limit 8
+expect limit 10
 expect dirty 0
 shot boot.png
 # the parts: their four buttons, and SELECT

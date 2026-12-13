@@ -18,7 +18,7 @@
 
 #define FP_PARTS   4
 #ifndef FP_VOICES
-#define FP_VOICES  8                  /* voices that may sound at once (a build may give more) */
+#define FP_VOICES  10                 /* voices that may sound at once (a build may give more; 1.5: 10, was 8) */
 #endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
@@ -32,7 +32,7 @@
 #define FP_STAYS   6                  /* how long paint stays: 1, 2, 4, 8, 16 bars, always */
 #define FP_DICE    99                 /* a part's dice: a number 1..99 is always the same phrase */
 #ifndef FP_SPLIT
-#define FP_SPLIT   3                  /* voices 0..FP_SPLIT-1 are the first core's (it also runs the effects) */
+#define FP_SPLIT   4                  /* voices 0..FP_SPLIT-1 are the first core's (it also runs the effects; 1.5: 4 of 10) */
 #endif
 
 /* loop memory: one pool for the four parts, handed out in pieces (a part that plays more gets more) */
