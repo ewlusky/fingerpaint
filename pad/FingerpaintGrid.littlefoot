@@ -14,6 +14,11 @@
          heap 124 + 4 * pad: int 0xTTRRGGBB, TT = 0x80 when RRGGBB is the pad's own colour (else the grid's colour),
                              plus its look in the low 3 bits (0 gradient, 1 solid, 2 outline, 3 pulsing, 4 blinking, 5 dark)
          heap 224:           the host adds 1 after writing the pads: the program redraws them
+         The FX PAD (version 5): on the 1 x 1 grid, with heap 124 + 4 * 24 = 0x58595A01 ('XYZ', 1), the pad is four
+         XY zones of 7 x 7 lights, a dark line between them (zone 0 top left, 1 top right, 2 bottom left, 3 bottom
+         right): word z its first colour (look 3: pulsing, the zone is latched), word 8 + z its second (the zone is a
+         gradient of the two), word 4 + z where a latched zone holds (0x80000000 | X 0..255 << 8 | Y 0..255, Y up);
+         a finger's trail is its zone's colour
 
     Host -> program, program events (BLOCKS programEventMessage, three 32-bit ints, into handleMessage):
          'COLR' slot, 0xRRGGBB          slot 0 root, 1 in-scale, 2 out-of-scale (the 5x5 grid's default look)
@@ -40,9 +45,10 @@
 
 #include "NoteGridBase.littlefoot"
 
-const int version = 4;
+const int version = 5;
 const int Heap_pad = 124;     // int x 25: each pad's own colour and look (0xTTRRGGBB, see above)
 const int Heap_gen = 224;     // the host's redraw count
+const int Heap_xy = 220;      // = 0x58595A01: the FX PAD's zones (heap 124 + 4 * 24)
 
 int colRoot, colScale, colOut;
 bool buttonCyclesGrid;
@@ -174,13 +180,23 @@ float bend (float v, float least)
     return v < least ? least : v;
 }
 
+bool xyOn()
+{
+    return NoteGridBase_size == 1 && getHeapInt (Heap_xy) == 0x58595A01;
+}
+
 void trailPad (int pad, float x, float y, float z)
 {
     if (pad < 0 || pad >= NoteGridBase_size * NoteGridBase_size)
         return;
 
     float level = z < trailFloor ? trailFloor : z;
-    addPressurePoint (NoteGridBase_getTrailColour (NoteGridBase_padColour[pad]), x, y, level * trailGain);
+    int colour = NoteGridBase_padColour[pad];
+
+    if (xyOn())                                   // (the FX PAD: the zone under the finger, x and y 0..2 from the top left)
+        colour = getHeapInt (Heap_pad + ((x >= 1.0 ? 1 : 0) + (y >= 1.0 ? 2 : 0)) * 4) | 0xff000000;
+
+    addPressurePoint (NoteGridBase_getTrailColour (colour), x, y, level * trailGain);
 }
 
 void trail (int touchIndex, float x, float y, float z)
@@ -258,6 +274,31 @@ void touchEnd (int index, float x, float y, float z, float vz)
 }
 
 //==============================================================================
+// the FX PAD: four zones, each a gradient of its two colours (brighter at the top), a latched one pulsing with a white
+// light where it holds
+void drawZones (int pulse)
+{
+    for (int z = 0; z < 4; ++z)
+    {
+        int a = getHeapInt (Heap_pad + z * 4), p = getHeapInt (Heap_pad + (4 + z) * 4);
+        int ca = a | 0xff000000, cb = getHeapInt (Heap_pad + (8 + z) * 4) | 0xff000000;
+        int x0 = (z & 1) * 8, y0 = (z >> 1) * 8;
+
+        if (((a >> 24) & 7) == 3)
+        {
+            int d = makeARGB (150 - (pulse * 150) / 255, 0, 0, 0);
+            ca = blendARGB (ca, d);
+            cb = blendARGB (cb, d);
+        }
+
+        blendGradientRect (blendARGB (ca, 0x60000000), blendARGB (cb, 0x60000000), blendARGB (cb, 0xD8000000),
+                           blendARGB (ca, 0xD8000000), x0, y0, 7, 7);
+
+        if ((p & 0x80000000) != 0)
+            fillRect (0xffffffff, x0 + ((p >> 8) & 0xff) * 6 / 255, y0 + 6 - (p & 0xff) * 6 / 255, 1, 1);
+    }
+}
+
 void drawPads()
 {
     int size = NoteGridBase_size;
@@ -268,7 +309,11 @@ void drawPads()
 
     if (size == 1)
     {
-        NoteGridBase_drawPads();
+        if (xyOn())
+            drawZones (pulse);
+        else
+            NoteGridBase_drawPads();
+
         return;
     }
 
