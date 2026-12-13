@@ -5,7 +5,7 @@
     "synth"
   ],
   "video": "https://raw.githubusercontent.com/ewlusky/fingerpaint/main/media/fingerpaint-in-60-seconds.mp4",
-  "cheat": "https://github.com/ewlusky/fingerpaint/blob/main/README.md",
+  "cheat": "https://github.com/ewlusky/fingerpaint/blob/main/cheatsheet.md",
   "image": "media/card.png",
   "color": "#F84CA0",
   "sounds": "own"
