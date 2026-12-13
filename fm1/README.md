@@ -2,22 +2,23 @@
 
 FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop pedal runs inside the FM-1, with no
 computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play too,
-and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository: the
-same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since 1.0
+and the two can share the work in six ways. It is a separate build from the FINGERPAINT Vibe in this repository: the
+same sounds and the same rules for the loops, cut to the FM-1's memory (10 voices at once instead of 20), and since 1.0
 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
 since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
 play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3"); since 1.4 it keeps your loops and has a voice
-for the FM-1's own speaker ("New in 1.4").
+for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effects while the keys play ("New in 1.5").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.4 is the release, installed on a real FM-1** (13 December 2026, in from FMLOOP 2.1: it starts and runs
+**Status: 1.5 (the FX PAD, ten voices) is in testing**: its bench, its simulator scripts and its package on GitHub
+pass, and it has not yet been on a real FM-1. **1.4 is the release, installed on a real FM-1** (13 December 2026, in from FMLOOP 2.1: it starts and runs
 with no crash recorded). Its kept loops were tried there on 10 December: SAVE held, the FM-1 restarted, and the same
 loop came back. Eight held notes on each of the seven heaviest sounds kept all eight voices there (10 December, before
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-207 checks listen to what they play), the whole firmware in fm1-base's host simulator (thirteen scripts press the
+258 checks listen to what they play), the whole firmware in fm1-base's host simulator (fourteen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -25,6 +26,29 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
+
+## New in 1.5: the FX PAD
+
+**A sixth way to play.** ARP round to **FX PAD** (a pad linked) and the FM-1's keys play while the pad is four XY
+effects, a zone in each quarter, as on ROLI Studio's effects screen. A finger in a zone brings its effect in; sideways
+and up and down are two of its controls, how hard it presses the third. Let go and it is gone (an echo or a room rings
+out). A double tap latches a zone where the finger leaves it, another double tap lets it go, and **FX** tapped alone
+lets every latched zone go. They start as FILTER (top left), REPEAT, DUB ECHO and SPACE (bottom right). The knobs turn
+to the FX PAD page when it is picked: KNOB 1 to 4 make zones 1 to 4 any of eight effects, FILTER, REPEAT, DUB ECHO,
+SPACE, WOBBLE, CRUSH, DRIVE and GATE (what each one's sideways, up and down and press do is in the
+[main README](../README.md#fx-pad-four-xy-effects-f1)), and SAVE keeps them. FINGERPAINT asks the Lightpad for one big
+pad (a glide of 48 across it, its slide from the bottom) so it knows where a finger is, and FINGERPAINT GRID (program 5)
+shows the four zones in their effects' two colours, a finger's trail in its zone's colour, a latched zone pulsing with
+a white light where it holds. Holding the side button is still the sixteen effects. The screen shows the four zones,
+and the bottom line the zone a finger is on and where (FILTER 10 / 54). Another MPE pad: its note picks the zone (C,
+C#, D, D#, and round), its glide sideways and its slide up and down.
+
+**Ten voices instead of eight**, four on the first core and six on the second, and a string's voice that has been let
+go ends once its sound has died away (BOWED, DRONE and the other strings kept their voices, unheard, until their
+envelopes ended). When the chip runs out of time it still plays fewer voices (MAX on the bottom line) and gives them
+back.
+
+Not yet tried on a real FM-1: the chip's load with ten voices and the zones' effects, and the zones on the Lightpad.
 
 ## New in 1.4
 
@@ -157,11 +181,11 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 4. **REC** on a part that plays adds a **layer**. Hold REC a second to take the last layer off; **SEQ** brings it
    back.
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap latches it.
-6. **ARP** changes who plays what: see "Five ways to play".
+6. **ARP** changes who plays what: see "Six ways to play".
 7. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
    playing them by itself. That is the dice: see "The dice".
 
-## Five ways to play
+## Six ways to play
 
 | | The pad | The FM-1's keys |
 | --- | --- | --- |
@@ -170,6 +194,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 | **SHAPE** | one finger presses, bends and brightens the notes of the keys | play the notes |
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
 | **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
+| **FX PAD** | four XY effects, a zone a quarter: a finger brings its effect in, moving and pressing play it ("New in 1.5") | play the notes |
 
 ## The dice
 
@@ -254,8 +279,8 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
 | PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
-| FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go. |
-| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
+| FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go (and the FX PAD's latched zones). |
+| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
@@ -275,6 +300,7 @@ The knobs' pages:
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
 | FX | DEPTH (of the punch-in effects) | ECHO | REVERB | DRIVE |
 | DICE (the selected part) | DENSITY (how much of it plays) | DRIFT (how far it wanders) | RATE (its field's step) | STAY BARS (how long paint lasts) |
+| FX PAD (only in FX PAD) | ZONE 1 (top left: its effect) | ZONE 2 (top right) | ZONE 3 (bottom left) | ZONE 4 (bottom right) |
 
 **MOTION** is the chip-game lead: turn GLIDE up and every note of the part slides in from the one before it, in the
 time it shows, a chord's notes all from the same place (even played a while later, and on loops and fields too). Turn
@@ -303,7 +329,9 @@ leaves; a frame round every note of a field, as bright as the note is heavy. The
 what the part does (EMPTY, REC, LOOP x3, LAYER 4, FIELD, LOOP + FIELD, MUTED), where the loop or the field's phrase
 is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the tempo and the
 keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
-time the firmware plays fewer voices at once (MAX 6) and gives them back when there is room.
+time the firmware plays fewer voices at once (MAX 8, say) and gives them back when there is room. In FX PAD the pad's
+picture is its four zones, named, each in its effect's colour and brighter as the effect comes in, a white dot where the
+finger is (as big as it presses), a latched zone framed in white.
 
 A screen reader ([fm1-reader](https://github.com/charlesvestal/fm1-reader)) hears the pages, the knobs and the
 messages.

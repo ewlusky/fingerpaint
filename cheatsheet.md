@@ -1,6 +1,6 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.7.2 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.8.0 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
@@ -20,11 +20,11 @@ A synth for your fingers that loops what they do. Version 1.7.2 for the VIBE FM.
 | Pad (MPE) | plays, shapes, paints or punches effects, by the mode |
 | Keys | notes, or in PAINT the loop buttons and effects |
 | Pads 1 to 16 | the sixteen effects while held (double tap: latch) |
-| F1 MODE | DUO, PAINT, SHAPE, SHAPE FX, FIELD |
+| F1 MODE | DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD |
 | F2 · F3 · F4 · F6 | undo · redo · mute · clear (press twice), for the selected part |
 | F5 PUNCH | the effect DATA picked, while held (double tap: latch) |
 | SHIFT + F1 to F4 | the loop buttons of parts 1 to 4 |
-| SHIFT + F5, SHIFT + ENTER | every latched effect off |
+| SHIFT + F5, SHIFT + ENTER | every latched effect off (FX PAD's zones too) |
 | REC | the selected part's loop button; held 1 s: undo; SHIFT + REC: mute |
 | PLAY · STOP | all loops from the top · stop; SHIFT + STOP twice: clear every loop and field |
 | A · B · ◀ ▶ | the part · its sound · the previous or next part |
@@ -48,8 +48,26 @@ K1 to K6 open them (MENU: SETUP). SHIFT shows each page's second row.
 | SHIFT: PAN | Pan 1 | Pan 2 | Pan 3 | Pan 4 |
 | **FX** (K5) | Depth | Echo | Reverb | Drive |
 | SHIFT: MASTER | Volume | After rec | Dice | |
+| FX PAD tab (K5 again, in FX PAD) | Zone 1 | Zone 2 | Zone 3 | Zone 4 |
 | **SETUP** (K6) | Way to play | Keys play | MPE | Tempo |
 | SHIFT | Pad feel | MIDI out | CV out | |
+
+## FX PAD (F1): four XY effects
+
+The keys play; the pad, or the stage's grid, is four effect zones (Studio's effects screen).
+
+| | |
+|---|---|
+| A finger in a zone | its effect comes in; sideways and up and down are two of its controls, press the third |
+| Let go | the effect is gone (an echo or a room rings out) |
+| Double tap a zone | latched where you leave it; double tap again: let go |
+| SHIFT + F5 | every latched zone (and effect) lets go |
+| K5 twice | the FX PAD tab: encoders 1 to 4 pick what zones 1 to 4 are |
+| The stage | drag in a zone, wheel = press, double-click = latch, `<` `>` = its effect |
+| Lightpad side button held | the sixteen punch-in effects, as always |
+
+The eight effects: FILTER, REPEAT, DUB ECHO, SPACE (the four it starts with, top left to bottom right), WOBBLE, CRUSH,
+DRIVE, GATE.
 
 ## What a finger does
 

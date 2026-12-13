@@ -3,7 +3,7 @@
  * the fields (painted notes that are played on by dice), the sends and the punch-in effects.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
  *
- * The same instrument as the VIBE FM firmware, cut to the FM-1: 8 voices, single-precision maths only (no `double`,
+ * The same instrument as the VIBE FM firmware, cut to the FM-1: 10 voices, single-precision maths only (no `double`,
  * no maths library, no 64-bit integers), delay memory in 16 bits, echo and room at half the sample rate, and a block
  * in three steps so that two cores can share the voices:
  *

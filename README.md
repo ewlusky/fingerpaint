@@ -5,7 +5,8 @@ An expressive MPE synth and loop station for **VIBE FM**, built with the VIBE FM
 FINGERPAINT is made for a pressure pad. Every finger is its own voice: how hard it lands, how hard it presses, where it
 glides, how it slides and how it leaves all shape the sound. Whatever you play can be kept as a loop that replays
 **every move**, not only the notes, and you can stack layers on top like on a loop pedal, in four parts (keys, bass,
-lead, drums). Sixteen punch-in effects mangle the lot.
+lead, drums). Sixteen punch-in effects mangle the lot, and in FX PAD the pad turns into four XY effects while the
+keys play.
 
 It was written around the **ROLI Lightpad Block M**: when the MIDI out reaches the pad, FINGERPAINT sets it up itself
 (MPE, its sensitivities, the grid, key and scale on screen) in ROLI's own BLOCKS SysEx, and the pad's side button picks
@@ -24,14 +25,16 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**New in 1.7.2:** a LIVE take plays as loud as the built-in sounds, and a note sung with vibrato is tuned to the
-note you sang round. 1.7.0 brought **CLK IN**: a modular's clock on the VIBE's rear leads the loops. What changed in
-every version is in [Version history](#version-history) at the end.
+**New in 1.8.0: FX PAD**, a sixth way to play (F1). The keys play and the pad, or the stage with the mouse, is four
+XY effects, as on ROLI Studio's effects screen: a finger in a zone brings its effect in, where it is sets two of the
+effect's controls and how hard it presses the third, and a double tap latches it. A filter, a repeat, a dub echo and a
+room to start, eight to choose from: see [FX PAD](#fx-pad-four-xy-effects-f1). 1.7.2 made a LIVE take as loud as the
+built-in sounds. What changed in every version is in [Version history](#version-history) at the end.
 
 **On one page:** every control, page and touch is in [cheatsheet.md](cheatsheet.md).
 
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
-by Bluetooth MIDI or USB (8 voices, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
+by Bluetooth MIDI or USB (ten voices since its 1.5, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
 play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twenty voices and longer lines.
 
 ## Try it
@@ -80,11 +83,12 @@ wheel presses harder. The VIBE's keys play too.
 | MIDI in: an MPE pad, any MPE controller, plain keys | every finger is its own voice, shaped by how it strikes, presses, glides, slides and lifts; a ROLI Lightpad on the MIDI out is set up by itself (MPE, its sensitivities, the grid, key and scale) |
 | The 480 × 320 touch screen | the page's values, the four parts and their loops; a tab opens, the grid plays, a part's tile is its loop button, a value drags |
 | Sixteen pads | the sixteen punch-in effects while held (double tap: latch) |
+| The pad, or the stage's grid, in FX PAD (F1) | four XY effects while the keys play: a finger in a zone brings its effect in, where it is sets two of its controls and its press the third; a double tap latches it; K5 twice picks what the zones are |
 | The keys | notes, or in PAINT the loop buttons and effects |
 | Encoders 1 to 4 and DATA | the four values of the page (SHIFT: its second row); DATA picks the effect F5 punches and walks PACKS |
 | The audio input (IN 1) | LIVE: a note you sing or play becomes the selected part's sound, tuned and looped |
 | Media: card, stick, folder | PACKS: ROLI NOISE packs and any folder of `.sfz` files, one sound per part |
-| The stage (Playground, plugin) | the whole instrument at 960 × 540: the grid plays with the mouse or a finger, the parts, the effects, PLAY THE DEMO |
+| The stage (Playground, plugin) | the whole instrument at 960 × 540: the grid plays with the mouse or a finger, the parts, the effects, the FX PAD's four zones, PLAY THE DEMO |
 | MIDI out | what sounds, as MPE, the way a Lightpad sends it |
 | The DAW or a MIDI clock | the tempo, the bars, start and stop: loops land where the song is |
 | CV OUT, GATE OUT | the selected part to a modular: the gate while a note is held, CV its pitch at 1 V an octave with the glide (or the press, or the slide) |
@@ -132,7 +136,7 @@ A Lightpad FINGERPAINT set up always shows the screen's key and scale. Another p
 pads on screen differ from the pad's own lights, set **Key** and **Scale** (TOUCH page) to what the pad uses. The pad comes in C major; FINGERPAINT starts in C minor pentatonic, which is kinder to a mouse. The notes
 you hear are always the pad's.
 
-## The five ways to play (F1)
+## The six ways to play (F1)
 
 | Mode | The pad | The keys |
 |---|---|---|
@@ -141,10 +145,46 @@ you hear are always the pad's.
 | **SHAPE** | one finger shapes what the keys play: sideways bends, pressure swells, up and down brightens | play the notes |
 | **SHAPE FX** | its squares are the sixteen effects, from the bottom left; pressure is the depth | play the notes |
 | **FIELD** | plays the selected part and paints what it plays into the part's field | play and paint too |
+| **FX PAD** | four XY effects, a zone a quarter: a finger brings its zone's effect in, moving and pressing play it (below) | play (as in DUO) |
 
 In PAINT the VIBE's own keys count from their lowest key, whatever octave they are moved to. A keyboard on MIDI counts
 by the notes' names, in every octave: C D E F, C# D# F# G# and G as above, **A** = the effect DATA picked, **A#** =
 redo, **B** = play / stop.
+
+## FX PAD: four XY effects (F1)
+
+In FX PAD the keys play and the pad is four effects, a zone in each quarter, as on ROLI Studio's effects screen. Put a
+finger in a zone and its effect comes in (the filter sweeps in over a tenth of a second, the others at once); move it
+and the effect follows, sideways and up and down being two of its controls; press harder and the third goes further.
+Let go and the effect is gone, the echo's and the room's tails ringing on. A **double tap** on a zone latches it where
+the finger left it, and another double tap lets it go; **SHIFT + F5** (or SHIFT + ENTER, or ALL OFF on the stage) lets
+every latched zone and effect go. A finger on a latched zone moves it, and it stays latched where that finger leaves
+it. Two fingers in a zone: the newer leads. Two zones of the same effect: the one touched last leads.
+
+They start as FILTER (top left), REPEAT (top right), DUB ECHO (bottom left) and SPACE (bottom right). Each zone can be
+any of eight:
+
+| Effect | Sideways | Up and down | Press |
+|---|---|---|---|
+| **FILTER** | left of the middle a low-pass closes to 85 Hz, right of it a high-pass climbs to 12.8 kHz | resonance | drives the filter |
+| **REPEAT** | the slice: a beat at the left to a sixteenth of one | its pitch, an octave either way in semitones | chops it shorter |
+| **DUB ECHO** | time, a sixteenth to a quarter | feedback | throws more in |
+| **SPACE** | the room's size, to a tail of about 20 s | brightness | throws more in |
+| **WOBBLE** | speed | depth | flutter |
+| **CRUSH** | sample rate | bits, 8 down to 2 | mix |
+| **DRIVE** | how hard, at the same loudness | tone, dark at the bottom | cuts the lows before it |
+| **GATE** | chops a beat, 1 to 8 | how long each is | how far down between |
+
+- **What a zone is**: **K5** twice opens the FX page's FX PAD tab: encoders 1 to 4 are zones 1 to 4, and its four
+  tiles play like the zones. On the stage the `<` `>` in a zone's top corners. In a DAW: the parameters Zone 1 to 4.
+- **A Lightpad** FINGERPAINT set up turns into one big pad (a glide of 48 across it, its slide counted from the
+  bottom), so it knows where a finger is, and FINGERPAINT GRID shows the four zones in their effects' two colours, a
+  finger's trail in its zone's colour; a latched zone pulses, with a white light where it holds. Holding the side
+  button still gives the sixteen punch-in effects.
+- **Another MPE pad**: the note picks the zone (C, C#, D, D#, and round again), the glide is sideways (12 semitones
+  either way across) and the slide up and down.
+- **The stage**: drag in a zone; the mouse wheel presses harder; a double-click latches.
+- The sixteen punch-in effects still work beside the zones (where both are the same effect, the punch-in wins).
 
 ## FIELD, DICE and MOTION
 
@@ -295,11 +335,11 @@ its part after a restart, with no card or folder needed.
 |---|---|
 | **Pad (MPE)** | plays, shapes, paints or punches effects, depending on the mode |
 | **Keys** | notes, or in PAINT the loop buttons and effects |
-| **F1 MODE** | DUO → PAINT → SHAPE → SHAPE FX → FIELD |
+| **F1 MODE** | DUO → PAINT → SHAPE → SHAPE FX → FIELD → FX PAD |
 | **F2 · F3 · F4 · F6** | undo · redo · mute · clear (press twice) for the selected part |
 | **F5 PUNCH** | the picked effect while held (double tap: latch) |
 | **SHIFT + F1 to F4** | the loop buttons of parts 1 to 4 (on every page) |
-| **SHIFT + F5 · SHIFT + ENTER** | every latched effect off |
+| **SHIFT + F5 · SHIFT + ENTER** | every latched effect off (and every latched FX PAD zone) |
 | **REC** | the selected part's loop button. Held 1 s: undo. SHIFT + REC: mute |
 | **PLAY · STOP** | all loops from the top · stop. SHIFT + STOP twice: clear every loop and field |
 | **Pads 1 to 16** | the sixteen effects while held (double tap: latch) |
@@ -307,7 +347,7 @@ its part after a restart, with no card or folder needed.
 | **◀ ▶** | previous / next part |
 | **Encoders 1 to 4** | the four values on the page (SHIFT: the second row; the header says which) |
 | **DATA** | pick the effect for F5. **DATA push / ENTER**: latch it |
-| **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY; SOUND: its PACKS tab, then LIVE). **MENU**: SETUP |
+| **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY; SOUND: its PACKS tab, then LIVE; FX in FX PAD: its FX PAD tab). **MENU**: SETUP |
 | **ENTER on LIVE** | listen for a take from IN 1 into the selected part · again: stop it (or call it off). DATA: MIC · LINE · GUITAR |
 | **RETURN · HOME** | back to PLAY · what every control does on this page |
 | **Pedal** | switch: the selected part's loop button (hold 1 s: undo) · expression: effect depth |
@@ -329,6 +369,7 @@ Every value is on one knob of one page, and nowhere else. The part's values are 
 | SHIFT: PAN | Pan 1 | Pan 2 | Pan 3 | Pan 4 |
 | **FX** | Depth | Echo | Reverb | Drive |
 | SHIFT: MASTER | Volume | After rec | Dice | |
+| FX PAD tab (K5 again, in FX PAD) | Zone 1 | Zone 2 | Zone 3 | Zone 4 |
 | **SETUP** | Way to play | Keys play | MPE | Tempo (before a loop) |
 | SHIFT | Pad feel | MIDI out | CV out | |
 
@@ -350,10 +391,12 @@ beat. Everything on it is a control you also have on the device:
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
 - `<` `>`: the selected part's sound · **LIVE** beside it: the LIVE tab's ENTER (a take from IN 1 into the selected
   part; it shows the level and turns into STOP while it listens or takes)
-- an effect's tile: punch it while held · **ALL OFF** (while any is latched): SHIFT + F5
-- DUO · PAINT · SHAPE · SHAPE FX · FIELD: the mode
+- an effect's tile: punch it while held · **ALL OFF** (while any effect or zone is latched): SHIFT + F5
+- DUO · PAINT · SHAPE · SHAPE FX · FIELD · FX PAD: the mode
 
-In SHAPE the grid turns into the field the pad's finger moves in; in SHAPE FX into the effects' squares.
+In SHAPE the grid turns into the field the pad's finger moves in; in SHAPE FX into the effects' squares; in FX PAD into
+the four zones: drag in one, the wheel presses harder, a double-click latches it, `<` `>` in its top corners change
+what it is.
 
 ![a field](media/stage-field.png)
 
@@ -497,7 +540,11 @@ back to 0 V, SLIDE, OFF, a kit's hit), `s_clk` (CLK IN: sixteenths at 120, a loo
 when the clock runs 0.4 % faster, playing on when they stop), `s_clk2` (taps at 100: two bars of them, STOP and PLAY
 landing on the clock's bars, taps 20 % slower not followed, back 0.2 s off the old beats and moved onto them),
 `s_clk3` (a clock that jitters 4 ms either way and loses a pulse), `s_clk4` (24 a quarter at 128: a FIELD on its
-eighths before a loop, then the loop it wrote). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+eighths before a loop, then the loop it wrote), `s_fxpad` (FX PAD: a chord on the keys closed down by a finger dragged
+in the stage's FILTER zone and back open when it lets go, a double-click latching it, SHIFT + F5 letting go, a plain MPE
+pad's note picking a zone, the stage's `>` and the FX PAD tab's encoder changing what a zone is), `s_fxpad_lp` (FX PAD
+on a pretend Lightpad: one big pad, a glide of 48, the slide from the bottom, the four zones' screen in FINGERPAINT
+GRID, a finger top left, a double tap latching SPACE with its mark, SHIFT + F5). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -531,6 +578,15 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.8.0**: **FX PAD**, a sixth way to play (F1), from ROLI Studio's effects screen: while the keys play,
+the pad (or the stage's grid, with the mouse) is four XY effects, a zone a quarter. A finger brings its zone's effect
+in, sideways and up and down are two of its controls and its press the third; a double tap latches it, SHIFT + F5 lets
+go. Eight effects to put in the zones: FILTER, REPEAT, DUB ECHO, SPACE (the four it starts with), WOBBLE, CRUSH, DRIVE,
+GATE (K5 twice, the stage's `<` `>`, or the DAW's Zone 1 to 4). A Lightpad set up by FINGERPAINT shows the zones in
+their colours (FINGERPAINT GRID, program 5). See [FX PAD](#fx-pad-four-xy-effects-f1). And a string's voice that has
+been let go now ends once its sound has died away, not only when its envelope has, so held chords of BOWED or DRONE
+give their voices back sooner (nothing you can hear changes). Without FX PAD it sounds as 1.7.2.
 
 **What is new in 1.7.2**: two LIVE fixes. A take is no longer peak-normalised into the part: a sung note fills its
 samples far more than a pluck does, so it played about 6 LU over the built-in leads; now its held part is brought to a
