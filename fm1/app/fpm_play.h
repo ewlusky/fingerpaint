@@ -18,6 +18,7 @@ enum { FPM_DUO,                       /* the pad and the keys both play */
        FPM_SHAPE,                     /* the keys play; a finger on the pad bends, swells and brightens their notes */
        FPM_SHAPEFX,                   /* the keys play; the pad's squares punch the effects in */
        FPM_FIELD,                     /* the pad and the keys play and paint: what they play goes into the part's field, which plays on */
+       FPM_FXPAD,                     /* 1.5: the keys play; the pad is four XY effect zones (fp_xy: Studio's effects screen) */
        FPM_MODES };
 extern const char *const FPP_MODE_NAME[FPM_MODES];
 
@@ -74,7 +75,7 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_COUNT };
+       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_COUNT };   /* (SAY_XY_*: arg = the zone) */
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
   volatile int32_t bend_st;           /* semitones a full bend means now */
@@ -89,6 +90,7 @@ typedef struct {
   volatile float tm[TM_COUNT];        /* the last touch: strike, press, glide (semitones), slide, lift */
   volatile int32_t fx_layer;          /* 1.4: the pad's side button held: its squares are the effects */
   volatile int32_t sel;               /* the selected part */
+  volatile uint32_t xy_latch;         /* 1.5, FX PAD: bit i = zone i is latched (stays on when the finger lifts) */
 } fpp_state_t;
 extern fpp_state_t fpp_st;
 void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a message in two halves, for the screen */

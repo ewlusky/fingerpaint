@@ -949,7 +949,222 @@ def check_fx():
     ok(d >= 3 and lp_level(a1, t + 0.2, t + 1.4) < lp_level(a0, t + 0.2, t + 1.4), "fx: pressing on an effect's key takes it deeper", "%.1f dB" % d)
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx)]
+# ---- the FX PAD (1.5): four XY zones, each one of eight kinds; here the engine's own (the player's mode: check_fxpad)
+XY_NAMES = ["FILTER", "REPEAT", "DUB ECHO", "SPACE", "WOBBLE", "CRUSH", "DRIVE", "GATE"]
+XY_AT = [(0.25, 0.3, 0.2), (0.5, 0.5, 0.3), (0.5, 0.6, 0.6), (0.7, 0.5, 0.6), (0.5, 0.6, 0.5), (0.6, 0.7, 0.5),
+         (0.8, 0.6, 0.3), (0.6, 0.3, 0.6)]       # a place each kind is plainly heard at, a finger's light press
+
+
+def xy_on(kind, at=None, zone=0, hold=1500, then=("wait 1000",), lift=True):
+    x, y, z = at or XY_AT[kind]
+    o = ["set xy%d %d" % (zone, kind), "xy %d %.3f %.3f %.3f" % (zone, x, y, z), "wait %d" % hold]
+    return o + (["xyoff %d" % zone] if lift else []) + list(then)
+
+
+def xy_loop(kind=None, at=None, **kw):
+    s = fx_loop(None)[:-3] + ["mark fx"]           # (the two bars of kit, then the zone)
+    return s + (xy_on(kind, at, **kw) if kind is not None else ["wait 1500", "wait 1000"])
+
+
+def xy_live(kind=None, at=None, **kw):
+    s = fx_base() + ["sel 2", "wait 20", "pad 0xE1 0 64", "pad 0xB1 74 64", "pad 0xD1 60 0", "pad 0x91 60 90",
+                     "pad 0x92 64 90", "pad 0x93 67 90", "wait 1500", "mark fx"]
+    return s + (xy_on(kind, at, **kw) if kind is not None else ["wait 1500", "wait 1000"])
+
+
+def period_corr(x, lag):
+    """how alike the sound is to itself a lag later"""
+    a, b = x[:-lag], x[lag:]
+    return float(np.dot(a, b) / (np.sqrt(np.dot(a, a) * np.dot(b, b)) + 1e-12))
+
+
+def check_xy():
+    # untouched, the FX PAD changes nothing, whatever its zones are: to the sample
+    a0, tr0 = run(["set xy0 5", "set xy1 6", "set xy2 7", "set xy3 4"] + xy_loop(None), "xy0")
+    b0, _ = run(fx_loop(None), "xyb")
+    n = min(len(a0), len(b0))
+    ok(np.array_equal(a0[:n], b0[:n]), "xy: with no zone touched the sound is as it was, to the sample")
+    for name, fn in (("over a loop", xy_loop), ("while the pad plays", xy_live)):
+        base, trb = run(fn(None), "xy0")
+        tb = marks(trb)["fx"] / SR
+        r = []
+        for k in range(8):
+            a, _ = run(fn(k), "xy1")
+            ok(np.isfinite(a).all() and np.abs(a).max() <= 1.0, "xy: %s %s stays a sound (finite, within the ends)" % (XY_NAMES[k], name))
+            r.append(fx_apart(a, base, tb + 0.15, tb + 1.4))
+        w = int(np.argmin(r))
+        ok(r[w] >= 7, "xy: each of the eight kinds is clearly heard %s at a light press" % name, "%s %.1f dB" % (XY_NAMES[w], r[w]))
+    # lift: the inserts are gone at once, the echo and the room ring on (and are gone within a few seconds more)
+    for k, rings in ((0, False), (4, False), (5, False), (6, False), (7, False), (1, False), (2, True), (3, True)):
+        a, tr = run(xy_loop(k, then=("wait 3000",)), "xy1")
+        base, _ = run(xy_loop(None, then=()) + ["wait 3000"], "xy0")
+        t = marks(tr)["fx"] / SR
+        after = fx_apart(a, base, t + 1.5 + 0.12, t + 1.5 + 0.9)
+        if rings:
+            ok(after >= 3, "xy: %s rings on after the finger lifts" % XY_NAMES[k], "%.1f dB" % after)
+        else:
+            ok(after < 1.5, "xy: %s is gone as the finger lifts" % XY_NAMES[k], "%.1f dB" % after)
+    for k, secs in ((2, 9.5), (3, 6.0)):
+        a, tr = run(xy_loop(k, then=("wait %d" % int(secs * 1000 + 1500),)), "xy1")
+        base, _ = run(xy_loop(None) + ["wait %d" % int(secs * 1000 + 1500)], "xy0")
+        t = marks(tr)["fx"] / SR + 1.5 + secs
+        d = fx_apart(a, base, t, t + 1.0)
+        ok(d < 1.5, "xy: %s has rung out %.1f s after the lift" % (XY_NAMES[k], secs), "%.1f dB" % d)
+    # latched: it stays where the finger left it
+    a, tr = run(xy_loop(0, lift=False, then=("xylatch 0", "wait 2000")), "xy1")
+    base, _ = run(xy_loop(None) + ["wait 2000"], "xy0")
+    t = marks(tr)["fx"] / SR
+    d = fx_apart(a, base, t + 2.0, t + 3.3)
+    ok(d >= 7, "xy: a latched zone stays on after the finger's lift", "%.1f dB" % d)
+    # Z: pressing takes FILTER deeper (its drive) and chops REPEAT shorter
+    a1, tr = run(xy_live(0, (0.25, 0.3, 0.0)), "xy1")
+    a2, _ = run(xy_live(0, (0.25, 0.3, 1.0)), "xy2")
+    t = marks(tr)["fx"] / SR
+    d = fx_apart(a1, a2, t + 0.15, t + 1.4)
+    ok(d >= 2, "xy: pressing on FILTER drives it", "%.1f dB" % d)
+    a1, tr = run(xy_live(1, (0.5, 0.5, 0.0)), "xy1")
+    a2, _ = run(xy_live(1, (0.5, 0.5, 1.0)), "xy2")
+    t = marks(tr)["fx"] / SR
+    l1, l2 = rms(a1[int((t + 0.3) * SR):int((t + 1.4) * SR)]), rms(a2[int((t + 0.3) * SR):int((t + 1.4) * SR)])
+    ok(db(l2) < db(l1) - 3, "xy: pressing on REPEAT chops it shorter", "%.1f vs %.1f dB" % (db(l2), db(l1)))
+    # REPEAT: X is the slice, a beat at the left, a sixteenth of one at the right (the first loop's beat)
+    for x, sh, nm in ((0.05, 0, "a beat"), (0.95, 4, "a sixteenth of a beat")):
+        sc = xy_loop(1, (x, 0.5, 0.0))
+        sc.insert(sc.index("mark fx"), "print st")
+        a, tr = run(sc, "xy1")
+        st = lines(tr, "st")[0]
+        lag = int(int(st[5]) / int(st[7])) >> sh
+        t = marks(tr)["fx"] / SR
+        m = a.mean(axis=1)[int((t + 0.5) * SR):int((t + 1.45) * SR)]
+        c = period_corr(m, lag)
+        ok(c > 0.98, "xy: REPEAT at X %.2f repeats %s" % (x, nm), "corr %.3f at %d frames" % (c, lag))
+    # REPEAT: Y is its pitch: the top an octave up, the bottom an octave down
+    a1, tr = run(xy_live(1, (0.3, 0.5, 0.0)), "xy1")
+    t = marks(tr)["fx"] / SR
+    c1 = centroid(a1.mean(axis=1)[int((t + 0.3) * SR):int((t + 1.4) * SR)])
+    a2, _ = run(xy_live(1, (0.3, 1.0, 0.0)), "xy2")
+    c2 = centroid(a2.mean(axis=1)[int((t + 0.3) * SR):int((t + 1.4) * SR)])
+    a3, _ = run(xy_live(1, (0.3, 0.0, 0.0)), "xy3")
+    c3 = centroid(a3.mean(axis=1)[int((t + 0.3) * SR):int((t + 1.4) * SR)])
+    ok(c2 > 1.5 * c1 and c3 < 0.7 * c1, "xy: REPEAT's Y takes it up and down an octave", "%.0f / %.0f / %.0f Hz" % (c3, c1, c2))
+    # FILTER: X low-passes on the left, high-passes on the right, the middle open
+    cs = []
+    for x in (0.1, 0.5, 0.9):
+        a, tr = run(xy_live(0, (x, 0.3, 0.0)), "xy1")
+        t = marks(tr)["fx"] / SR
+        cs.append(centroid(a.mean(axis=1)[int((t + 0.3) * SR):int((t + 1.4) * SR)]))
+    a, tr = run(xy_live(None), "xy0")
+    t = marks(tr)["fx"] / SR
+    c0 = centroid(a.mean(axis=1)[int((t + 0.3) * SR):int((t + 1.4) * SR)])
+    ok(cs[0] < 0.6 * c0 < cs[2] and abs(cs[1] - c0) < 0.15 * c0, "xy: FILTER's X: low-pass at the left, open in the middle, high-pass at the right",
+       "%.0f / %.0f / %.0f Hz, untouched %.0f" % (cs[0], cs[1], cs[2], c0))
+    # two zones of one kind: the newer touch leads
+    s = xy_live(None)[:-2] + ["set xy0 0", "set xy1 0", "xy 0 0.08 0.3 0.0", "wait 400", "xy 1 0.95 0.3 0.0", "wait 1100",
+                              "xyoff 1", "xyoff 0", "wait 1000"]
+    a, tr = run(s, "xy1")
+    t = marks(tr)["fx"] / SR
+    c_lo = centroid(a.mean(axis=1)[int((t + 0.1) * SR):int((t + 0.38) * SR)])
+    c_hi = centroid(a.mean(axis=1)[int((t + 0.6) * SR):int((t + 1.4) * SR)])
+    ok(c_hi > 3 * c_lo, "xy: two zones of one kind, the newer touch leads", "%.0f then %.0f Hz" % (c_lo, c_hi))
+
+
+# ---- the FX PAD as a way to play: the Lightpad (1 x 1, set up by FINGERPAINT) says where a finger is
+def xy_touch(ch, u, v, press=60, vel=90, note=36, first=True):
+    """a finger at u, v (0..1 on the whole pad, left to right, bottom to top) on MIDI channel ch (1..15), as the pad's
+    1 x 1 grid sends it: its glide (+-12 of 48 semitones across), its slide (0..127 bottom to top), its pressure"""
+    b = int(8192 + (u - 0.5) * 4096)
+    b = max(0, min(16383, b))
+    o = ["pad 0x%X %d %d" % (0xE0 + ch, b & 127, b >> 7), "pad 0x%X 74 %d" % (0xB0 + ch, int(round(v * 127))),
+         "pad 0x%X %d 0" % (0xD0 + ch, press)]
+    return o + (["pad 0x%X %d %d" % (0x90 + ch, note, vel)] if first else [])
+
+
+def xy_lift(ch, note=36):
+    return ["pad 0x%X %d 64" % (0x80 + ch, note)]
+
+
+def xy_state(tr):
+    """the last 'print xy' line: per zone (kind, on, x, y, z, level)"""
+    f = lines(tr, "xy")[-1]
+    o, i = [], 3
+    for _ in range(4):
+        o.append((int(f[i]), int(f[i + 1]), float(f[i + 2]), float(f[i + 3]), float(f[i + 4]), float(f[i + 5])))
+        i += 7
+    return o
+
+
+def check_fxpad():
+    pre = fx_base() + ["set mode 5", "set pad_link 1", "wait 30"]
+    # a finger in each quarter brings in that zone; where it is in the zone is its X and Y
+    for (u, v), z in (((0.1, 0.9), 0), ((0.9, 0.9), 1), ((0.2, 0.2), 2), ((0.75, 0.25), 3)):
+        xl, yl = u * 15, round(v * 127) / 127 * 15          # (in lights: four squares of 7, a line between them)
+        zx = min(1, max(0, (xl - 8) / 7 if z & 1 else xl / 7))
+        zy = min(1, max(0, yl / 7 if z & 2 else (yl - 8) / 7))
+        _, tr = run(pre + xy_touch(1, u, v) + ["wait 40", "print xy"], "xp1")
+        st = xy_state(tr)
+        on = [q[1] for q in st]
+        ok(on == [1 if i == z else 0 for i in range(4)] and abs(st[z][2] - zx) < 0.03 and abs(st[z][3] - zy) < 0.03,
+           "fxpad: a finger at %.2f, %.2f is zone %d at %.2f, %.2f" % (u, v, z + 1, zx, zy), str(st[z]))
+    # it stays in its zone as it moves: across the middle it holds at the edge
+    _, tr = run(pre + xy_touch(1, 0.2, 0.8) + ["wait 20"] + xy_touch(1, 0.9, 0.1, first=False) + ["wait 20", "print xy"], "xp1")
+    st = xy_state(tr)
+    ok(st[0][1] == 1 and st[0][2] == 1.0 and st[0][3] == 0.0 and all(q[1] == 0 for q in st[1:]),
+       "fxpad: a finger stays in the zone it landed in", str(st[0]))
+    # its pressure is Z; it lets go as it lifts
+    _, tr = run(pre + xy_touch(1, 0.2, 0.8, press=100) + ["wait 20", "print xy"] + xy_lift(1) + ["wait 20", "print xy"], "xp1")
+    a, b = xy_state_n(tr, 0), xy_state_n(tr, 1)
+    ok(abs(a[0][4] - 100 / 127) < 0.01 and b[0][1] == 0, "fxpad: Z is the pressure, and the zone goes as the finger lifts")
+    # a double tap latches: it stays as hard as it was pressed; again, and it lets go; FX alone lets every latch go
+    tap = xy_touch(2, 0.8, 0.2, press=90) + ["wait 60"] + xy_lift(2) + ["wait 80"]
+    sc = pre + tap + xy_touch(2, 0.85, 0.15, press=90) + ["wait 60"] + xy_touch(2, 0.85, 0.15, press=10, first=False) + ["wait 10"] + xy_lift(2) + ["wait 50", "print xy"]
+    _, tr = run(sc, "xp1")
+    st = xy_state(tr)
+    ok(st[3][1] == 2 and st[3][4] > 0.5, "fxpad: a double tap latches a zone (it stays, pressed as it was)", str(st[3]))
+    _, tr = run(sc + ["wait 400"] + tap + xy_touch(2, 0.8, 0.2) + ["wait 60"] + xy_lift(2) + ["wait 50", "print xy"], "xp1")
+    ok(xy_state(tr)[3][1] == 0, "fxpad: a double tap again lets the zone go")
+    _, tr = run(sc + ["wait 100", "btn FX 1", "wait 50", "btn FX 0", "wait 20", "print xy"], "xp1")
+    ok(xy_state(tr)[3][1] == 0, "fxpad: FX alone lets a latched zone go")
+    # two fingers in one zone: the newer leads; it lifts, the older leads again
+    sc = pre + xy_touch(1, 0.1, 0.9) + ["wait 30"] + xy_touch(2, 0.4, 0.6) + ["wait 30", "print xy"] + xy_lift(2) + ["wait 30", "print xy"]
+    _, tr = run(sc, "xp1")
+    a, b = xy_state_n(tr, 0), xy_state_n(tr, 1)
+    ok(a[0][1] == 1 and abs(a[0][2] - 0.857) < 0.03 and b[0][1] == 1 and abs(b[0][2] - 0.214) < 0.03,
+       "fxpad: two fingers in a zone, the newer leads, then the older again", "%s %s" % (a[0], b[0]))
+    # the keys play while the pad is the zones
+    _, tr = run(pre + ["sel 2", "wait 20", "key 12 100", "wait 100", "print voices", "key 12 0"], "xp1")
+    ok(len(notes(tr, "T")) >= 1, "fxpad: the keys play")
+    # the pad: one big pad (1 x 1) in FX PAD, the 4 x 4 of effects while its side button is held
+    _, tr = run(pre + ["print grid 0", "midi 0 0 0"], "xp1")
+    g = lines(tr, "grid")[-1]
+    ok(int(g[3]) == 1 and int(g[5]) == 1, "fxpad: the pad is one big pad", " ".join(g[:8]))
+    # another MPE controller: its note picks the zone, its glide and slide are X and Y
+    sc = fx_base() + ["set mode 5", "set pad_link 0", "set mpe 1", "wait 30", "pad 0xE3 0 64", "pad 0xB3 74 100", "pad 0xD3 50 0",
+                      "pad 0x93 61 90", "wait 30", "print xy"]
+    _, tr = run(sc, "xp1")
+    st = xy_state(tr)
+    ok(st[1][1] == 1 and abs(st[1][2] - 0.5) < 0.02 and abs(st[1][3] - 100 / 127) < 0.02, "fxpad: another MPE controller's note picks the zone", str(st[1]))
+    # and it sounds: the default zones over the kit loop, each heard
+    base, trb = run(fx_loop(None), "xp0")
+    t = marks(trb)["fx"] / SR
+    r = []
+    for z, (u, v) in enumerate(((0.08, 0.7), (0.6, 0.85), (0.3, 0.3), (0.8, 0.3))):
+        s = fx_loop(None)[:-3] + ["set mode 5", "set pad_link 1", "mark fx"] + xy_touch(3, u, v, press=50) + ["wait 1500"] + xy_lift(3) + ["wait 1000"]
+        a, _ = run(s, "xp1")
+        r.append(fx_apart(a, base, t + 0.15, t + 1.4))
+    w = int(np.argmin(r))
+    ok(r[w] >= 7, "fxpad: the four zones as they come (filter, repeat, dub echo, space) are each heard", "zone %d %.1f dB" % (w + 1, r[w]))
+
+
+def xy_state_n(tr, n):
+    f = lines(tr, "xy")[n]
+    o, i = [], 3
+    for _ in range(4):
+        o.append((int(f[i]), int(f[i + 1]), float(f[i + 2]), float(f[i + 3]), float(f[i + 4]), float(f[i + 5])))
+        i += 7
+    return o
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

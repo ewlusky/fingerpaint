@@ -149,6 +149,7 @@ static void set(const char *n, double v)
     I("grid", fpp_set.grid) I("key", fpp_set.key) I("scale", fpp_set.scale) I("grid_oct", fpp_set.grid_oct)
     I("pad_link", fpp_set.pad_link) I("pad_notes", fpp_set.pad_notes) I("slide_rel", fpp_set.slide_rel)
     I("limit", fp_voice_limit)
+    I("xy0", fp_prm.xy_kind[0]) I("xy1", fp_prm.xy_kind[1]) I("xy2", fp_prm.xy_kind[2]) I("xy3", fp_prm.xy_kind[3])
 #undef F
 #undef I
     if (!set_part(n, v))
@@ -188,6 +189,12 @@ static void print(const char *what, const char *arg)
         fprintf(trace, "\n");
     } else if (!strcmp(what, "fx")) {
         fprintf(trace, "fx %u mask %x latch %x\n", frames, (unsigned)fp_fx_mask, (unsigned)fpp_st.fx_latch);
+    } else if (!strcmp(what, "xy")) {            /* the FX PAD's zones: on, x, y, z, how far in each effect is */
+        fprintf(trace, "xy %u", frames);
+        for (int i = 0; i < FP_XY; i++)
+            fprintf(trace, " | %d %d %.3f %.3f %.3f %.3f", (int)fp_prm.xy_kind[i], (int)fp_xy[i].on, (double)fp_xy[i].x,
+                    (double)fp_xy[i].y, (double)fp_xy[i].z, (double)fp_xy_level(i));
+        fprintf(trace, "\n");
     } else if (!strcmp(what, "field")) {
         int p = arg ? atoi(arg) & 3 : 0;
         fprintf(trace, "field %u %d dice %d step %d n %d", frames, p, fp_st.f_dice[p], fp_st.f_step[p], fp_st.f_n[p]);
@@ -262,6 +269,12 @@ int main(int argc, char **argv)
         else if (!strcmp(a[0], "sel") && n >= 2) fpp_post(PE_SELECT, atoi(a[1]), 0);
         else if (!strcmp(a[0], "side")) fpp_post(PE_SIDE, 0, 0);
         else if (!strcmp(a[0], "sustain") && n >= 2) fpp_post(PE_SUSTAIN, atoi(a[1]), 0);
+        else if (!strcmp(a[0], "xy") && n >= 5) {        /* xy ZONE X Y Z: a finger on the FX PAD's zone (the engine's own) */
+            fp_xy_t *z = &fp_xy[atoi(a[1]) & 3];
+            z->x = (float)atof(a[2]); z->y = (float)atof(a[3]); z->z = (float)atof(a[4]); z->on = 1;
+        }
+        else if (!strcmp(a[0], "xyoff") && n >= 2) fp_xy[atoi(a[1]) & 3].on = 0;
+        else if (!strcmp(a[0], "xylatch") && n >= 2) fp_xy[atoi(a[1]) & 3].on = 2;
         else if ((!strcmp(a[0], "midi") || !strcmp(a[0], "pad")) && n >= 4) {
             if (mqn < 256) {
                 mq[mqn][3] = a[0][0] == 'p';
