@@ -1227,7 +1227,8 @@ static uint32_t lv_seen;                             /* the takes it has looked 
 static void lv_say(const char *s) { scpy(pk.lmsg, s, sizeof pk.lmsg); pk.lmsg_seq++; }
 static void lv_send(int c) { lv_cmd = c; __atomic_thread_fence(__ATOMIC_RELEASE); lv_seq = lv_seq + 1u; }
 enum { LS_IDLE, LS_ENV, LS_PITCH, LS_SHAPE, LS_FREE, LS_FILL };
-static struct { int step, slot, n, rate, H, nE, s0, s1, B0, B1, nw, wi, good, tmin, tmax; float emax, f0[8], cf[8];
+#define LV_NWIN 24                     /* the windows its pitch is asked in (1.7.2: 8 were too few for a singer's vibrato) */
+static struct { int step, slot, n, rate, H, nE, s0, s1, B0, B1, nw, wi, good, tmin, tmax; float emax, f0[LV_NWIN], cf[LV_NWIN];
                 uint32_t blocks, wait; } LV;
 static struct { int len, l0, l1, loop, cat, shift; float root, atk, rel, gain; char name[24]; } LT;   /* the take as it goes in */
 static float lv_E[LV_SECS * LV_HOP + 16];
@@ -1282,11 +1283,11 @@ static void lv_env(void)                             /* the envelope: where the 
     if (rs >= 0 && (++gap > 3 || k > k1)) { if (last + 1 - rs > best) { best = last + 1 - rs; b0 = rs; b1 = last + 1; } rs = -1; gap = 0; }
   }
   LV.B0 = b0 * H; LV.B1 = b1 * H; if (LV.B1 > LV.s1) LV.B1 = LV.s1;
-  /* where its pitch is asked: up to eight windows over the steady stretch */
+  /* where its pitch is asked: up to LV_NWIN windows over the steady stretch, about 40 ms apart in a second of it */
   LV.tmin = LV.rate / 4000; LV.tmax = LV.rate / 50;   /* 50 Hz to 4 kHz: a low voice to a whistle (in the take's frames;
                                                         the pitch is asked at half its rate, a quarter of the work) */
   int span = 2 * LV.tmax + 2, room = LV.B1 - LV.B0 - span;
-  LV.nw = room <= 0 ? 1 : 1 + room / (LV.tmax > 0 ? LV.tmax : 1); if (LV.nw > 8) LV.nw = 8;
+  LV.nw = room <= 0 ? 1 : 1 + room / (LV.tmax > 0 ? LV.tmax : 1); if (LV.nw > LV_NWIN) LV.nw = LV_NWIN;
   LV.wi = 0; LV.good = 0; LV.step = LS_PITCH;
 }
 static int lv_win_at(int w)                          /* where window w starts */
@@ -1296,9 +1297,9 @@ static int lv_win_at(int w)                          /* where window w starts */
   return LV.B0 + (LV.nw > 1 ? (int)((float)room * (float)w / (float)(LV.nw - 1)) : room / 2);
 }
 static int cmpf(float a, float b) { return a < b ? -1 : a > b; }
-static void lv_pitch(void)                           /* a window a frame; then: one note, a phrase, or no pitch */
+static void lv_pitch(void)                           /* three windows a frame; then: one note, a phrase, or no pitch */
 {
-  for (int k = 0; k < 1 && LV.wi < LV.nw; k++, LV.wi++) {
+  for (int k = 0; k < 3 && LV.wi < LV.nw; k++, LV.wi++) {
     int p = lv_win_at(LV.wi);
     if (p < 0 || p + 2 * LV.tmax + 4 > LV.n) { LV.cf[LV.wi] = 1.0f; LV.f0[LV.wi] = 0.0f; continue; }
     int t2 = LV.tmax / 2, n2 = 2 * t2 + 2;
@@ -1306,7 +1307,7 @@ static void lv_pitch(void)                           /* a window a frame; then: 
     float c; LV.f0[LV.wi] = yin(lv_w, t2, LV.tmin / 2 > 2 ? LV.tmin / 2 : 2, t2, 0.5f * (float)LV.rate, &c); LV.cf[LV.wi] = c;
   }
   if (LV.wi < LV.nw) return;
-  float st[8]; int g = 0;
+  float st[LV_NWIN]; int g = 0;
   for (int w = 0; w < LV.nw; w++) if (LV.cf[w] < 0.25f && LV.f0[w] > 40.0f) st[g++] = 69.0f + 12.0f * vd_log2(LV.f0[w] / 440.0f);
   for (int a = 1; a < g; a++) { float v = st[a]; int b = a - 1; while (b >= 0 && cmpf(st[b], v) > 0) { st[b + 1] = st[b]; b--; } st[b + 1] = v; }
   LT.root = 0.0f; LV.good = 0;
@@ -1314,6 +1315,13 @@ static void lv_pitch(void)                           /* a window a frame; then: 
     float m = g & 1 ? st[g / 2] : 0.5f * (st[g / 2 - 1] + st[g / 2]);
     int off = 0; for (int i = 0; i < g; i++) if (vd_absf(st[i] - m) > 1.0f) off++;
     LT.root = m; LV.good = 3 * off <= g ? 2 : 1;    /* 2: it holds one note; 1: a phrase (it moves) */
+    if (LV.good == 2) {                              /* one note: where it sits is the mean of what it sings, not the
+                                                        middle window: a singer's vibrato swings the windows round it
+                                                        (1.7.2: a 0.3-semitone vibrato put the median 0.24 sharp) */
+      double sum = 0.0; int nm = 0;
+      for (int i = 0; i < g; i++) if (vd_absf(st[i] - m) <= 1.5f) { sum += st[i]; nm++; }
+      if (nm > 0) LT.root = (float)(sum / (double)nm);
+    }
   }
   LV.step = LS_SHAPE;
 }
@@ -1376,6 +1384,29 @@ static void lv_store_name(char *d, int slot) { scpy(d, "fingerpaint.live1", 24);
 typedef struct { uint32_t magic, bytes; int32_t len, l0, l1, loop, rate, cat, shift; float root, atk, rel, secs; char name[24];
                  uint8_t wave[LV_WAVE]; uint32_t sum; } lv_head;
 static uint32_t lv_sum(const uint8_t *b, int n) { uint32_t h = 2166136261u; for (int i = 0; i < n; i++) { h ^= b[i]; h *= 16777619u; } return h; }
+/* how loud a take plays (1.7.2): it is kept peak-normalised, and a sung note fills its samples far more than a pluck
+   or a hit does, so it played 6 LU over the built-in leads. Its held part (the loop, else its loudest 100 ms) is brought
+   down to LV_HELD RMS, a held note at about -20 LUFS as SYNC HERO's; never up. Takes kept before 1.7.2 come back the same. */
+#define LV_HELD 0.2f
+static float lv_level(const int16_t *d, int len, int l0, int l1, int loop, int rate)
+{
+  int a = 0, b = len;
+  if ((loop == PL_CONT || loop == PL_SUST) && l0 >= 0 && l1 <= len && l1 - l0 > 16) { a = l0; b = l1; }
+  else if (len > 0) {
+    int w = rate / 10; if (w > len) w = len; if (w < 1) w = 1;
+    double s = 0.0, best = -1.0; int bi = 0;
+    for (int i = 0; i < len; i++) {
+      s += (double)d[i] * (double)d[i];
+      if (i >= w) s -= (double)d[i - w] * (double)d[i - w];
+      if (i >= w - 1 && s > best) { best = s; bi = i - w + 1; }
+    }
+    a = bi; b = bi + w;
+  }
+  if (b <= a) return 1.0f;
+  double s = 0.0; for (int i = a; i < b; i++) s += (double)d[i] * (double)d[i];
+  float rms = (float)__builtin_sqrt(s / (double)(b - a)) * (1.0f / 32768.0f);
+  return rms > LV_HELD ? LV_HELD / rms : 1.0f;
+}
 static void lv_put(int sl, const lv_head *h)         /* the take is in the pool: the slot's sound made of it */
 {
   fp_pack_info *pi = &fp_pk[sl];
@@ -1385,7 +1416,8 @@ static void lv_put(int sl, const lv_head *h)         /* the take is in the pool:
   pi->atk = h->atk; pi->rel = h->rel; pi->cut = 132; pi->scut = 18; pi->pcut = 6; pi->vcut = 10; pi->pamp = 0.4f; pi->gain = 0.9f;
   fp_preg *g = &pi->r[0];
   g->off = sl * PK_SLOTN; g->len = h->len; g->loop0 = h->l0; g->loop1 = h->l1; g->rate = (float)h->rate;
-  g->root = h->root > 0.0f ? h->root : 60.0f; g->gain = 1.0f;
+  g->root = h->root > 0.0f ? h->root : 60.0f;
+  g->gain = lv_level(pool + sl * PK_SLOTN, h->len, h->l0, h->l1, h->loop, h->rate);
   g->lokey = 0; g->hikey = 127; g->lovel = 1; g->hivel = 127; g->loop = (uint8_t)h->loop; g->track = 1;
   fp_pk_pcm = pool;
   pk.sncol[sl] = 0; pk.ksize[sl] = 0; for (int q = 0; q < 16; q++) pk.sqcol[sl][q] = 0; pk.fit[sl][0] = 0;
