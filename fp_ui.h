@@ -58,6 +58,11 @@ int   fx_pick(void);
 int   sound_of(int part);
 int   surface_fx(void);                                /* SHAPE FX: the surface's pads are the effects */
 int   is_shape(void);                                  /* SHAPE or SHAPE FX: the surface plays, the keys hold */
+int   is_xy(void);                                     /* 1.8: FX PAD (and the pad's side button not held): the surface is
+                                                          four XY effects, fp_xy[] (fpm_engine.h) */
+extern uint32_t xy_latch;                              /* the FX PAD's zones that stay where a finger left them (bit z) */
+int   xy_kind(int z);                                  /* what zone z is (XY_FILTER ...) */
+void  xy_kind_step(int z, int d);                      /* the next or the one before */
 int   keys_part(void);
 const char *mode_name(void);
 void  open_page(int p);
@@ -97,6 +102,9 @@ int  packs_enter(void);                               /* a load began: its slot,
 int  live_shown(void);                                /* the SOUND page shows its LIVE tab (1.5: DATA and ENTER are its own) */
 void live_show(int on);
 void live_pressed(void);                              /* ENTER on the LIVE tab, the stage's LIVE: a take from IN 1 (main.c) */
+int  xy_shown(void);                                  /* 1.8: the FX page shows its FX PAD tab (K5 again, in FX PAD): the
+                                                         encoders are the zones' effects */
+void xy_show(int on);
 void view_touch(int id, int x, int y);
 void view_stage_event(const vibe_event *e);
 

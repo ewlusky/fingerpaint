@@ -3,8 +3,8 @@
  * touches themselves, so a layer plays back with every move in it, and the dice play on what you painted.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky).
  *
- * This file is the control flow's logic: the parameters, who is the surface and who the keyboard (MPE), the five ways
- * to play, the loop buttons, the punch-in effects and what is saved. The pictures are in fp_view.c; the sound is the
+ * This file is the control flow's logic: the parameters, who is the surface and who the keyboard (MPE), the six ways
+ * to play, the loop buttons, the punch-in effects, the FX PAD's zones and what is saved. The pictures are in fp_view.c; the sound is the
  * FM-1 edition's engine (fm1/app/fpm_engine.c), which fp_host.c runs on the VIBE. */
 #include "fp_ui.h"
 #include "fp_pack.h"
@@ -21,7 +21,7 @@ static float SR;
 vibe_param PARAMS[P_COUNT];
 static const char *GROUPS[P_COUNT];
 static char pid[P_COUNT][20], pname[P_COUNT][20];
-static const char *const MODES[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
+static const char *const MODES[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD" };
 static const char *const KPARTS[] = { "SELECTED", "PART 1", "PART 2", "PART 3", "PART 4" };
 static const char *const MPES[] = { "AUTO", "ALL", "OFF" };
 static const char *const BENDS[] = { "2", "12", "24", "48", "96" };
@@ -119,6 +119,11 @@ static void build_params(void)
   defp(P_PADFEEL, "pad_feel", "Pad feel", 0, 2, 0, "", 3, FEELS, "SETUP · MPE");
   defp(P_MIDIOUT, "midi_out", "MIDI out", 0, 3, 0, "", 4, MIDIOUTS, "SETUP · MPE");
   defp(P_CVOUT, "cv_out", "CV out", 0, 3, 1, "", 4, CVOUTS, "SETUP · MPE");
+  for (int z = 0; z < FP_XY; z++) {                  /* 1.8: the FX PAD's zones, at first a filter, a repeat, a dub echo, a room */
+    char a[20] = "fxpad_zone", nm[20] = "Zone ";
+    a[10] = (char)('1' + z); a[11] = 0; nm[5] = (char)('1' + z); nm[6] = 0;
+    defp(P_XY + z, a, nm, 0, XY_KINDS - 1, (float)z, "", XY_KINDS, FP_XY_NAME, "FX · FX PAD");
+  }
 }
 
 static inline int finite_f(float v) { union { float f; uint32_t u; } b; b.f = v; return ((b.u >> 23) & 255u) != 255u; }   /* (-ffast-math: by the bits) */
@@ -167,7 +172,7 @@ void value_text(int i, char *b)
 int page, help, shift, sel, mode_now;
 char toast[48]; int toast_t;
 void say(const char *s) { toast[0] = 0; cat(toast, s, 48); toast_t = 110; }
-void open_page(int p) { page = p; help = 0; }
+void open_page(int p) { page = p; help = 0; if (p != PG_FX) xy_show(0); }
 int sound_of(int part) { int s = pint(PT(part, TK_SOUND)); return s < 0 ? 0 : s >= FP_NSND ? FP_NSND - 1 : s; }
 static int fx_layer, grid_fx_used;                   /* the pad's side button held (FINGERPAINT GRID): its squares are the effects */
 int surface_fx(void) { return mode_now == MODE_SHAPEFX || fx_layer; }
@@ -203,7 +208,9 @@ int enc_param(int pg, int sh, int c)
   case PG_SOUND: { static const int K[2][4] = { { TK_ATTACK, TK_RELEASE, TK_OCT, TK_GLIDE }, { TK_PORTA, TK_VIB, TK_VDELAY, TK_TREM } }; return PT(s, K[sh][c]); }
   case PG_TOUCH: { static const int K[2][4] = { { P_BEND, P_SLIDEMODE, P_KEY, P_SCALE }, { P_GRIDOCT, P_GRIDLAY, P_PADGRID, P_LINKPIC } }; return K[sh][c]; }
   case PG_LOOP: return sh ? PM_PAN(c) : PM_LEVEL(c);
-  case PG_FX: { static const int K[2][4] = { { P_FXDEPTH, P_ECHO, P_REVERB, P_DRIVE }, { P_VOLUME, P_AFTER, -2, -1 } }; int p = K[sh][c]; return p == -2 ? PT(s, TK_DICE) : p; }
+  case PG_FX: { static const int K[2][4] = { { P_FXDEPTH, P_ECHO, P_REVERB, P_DRIVE }, { P_VOLUME, P_AFTER, -2, -1 } };
+    if (!sh && xy_shown()) return P_XY + c;            /* (1.8: the FX PAD tab: what the four zones are) */
+    int p = K[sh][c]; return p == -2 ? PT(s, TK_DICE) : p; }
   default: { static const int K[2][4] = { { P_MODE, P_KEYSPART, P_MPE, P_TEMPO }, { P_PADFEEL, P_MIDIOUT, P_CVOUT, -1 } }; return K[sh][c]; }
   }
 }
@@ -241,11 +248,14 @@ void fx_hold(int src, int i, int down)
   if (src != FS_SURF) fx_tap(i, down);
   fx_publish();
 }
-void fx_drop_all(void)                               /* SHIFT + F5, SHIFT + ENTER, the stage's ALL OFF: every latch lets go */
+static int xz_unlatch(void);
+void fx_drop_all(void)                               /* SHIFT + F5, SHIFT + ENTER, the stage's ALL OFF: every latch lets go
+                                                        (1.8: the FX PAD's latched zones too) */
 {
-  if (!fx_latch) { say("NO EFFECT IS LATCHED"); return; }
+  if (!fx_latch && !xy_latch) { say("NO EFFECT IS LATCHED"); return; }
   fx_latch = 0;
   for (int i = 0; i < FP_FX; i++) fx_t_dn[i] = fx_t_up[i] = 0;
+  xz_unlatch();
   fx_publish(); say("EVERY LATCHED EFFECT LET GO");
 }
 
@@ -482,7 +492,7 @@ static void keyb_note(int ch, int note, int down, float vel, int src)
   tm[TM_STRIKE] = vel;
 }
 /* ---- the surface (MPE: a channel a finger) ---------------------------------------------------------------------- */
-typedef struct { float bend, press; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint64_t pt[8]; int pn; } mchan;
+typedef struct { float bend, press, braw; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint64_t pt[8]; int pn; } mchan;
 static mchan MC[16];
 static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a held pad punches (+1) */
 static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_note[ch][n] && sfx_note[ch][n] != 255) return 1; return 0; }
@@ -500,15 +510,88 @@ static float slide_of(const mchan *m)
           : (float)(m->cc74 - m->origin) * (pad_slide_rel ? 1.0f / 56.0f : 1.0f / 36.0f);
   return s > 1 ? 1 : s < -1 ? -1 : s;
 }
+/* ---- the FX PAD (1.8): the surface as four XY effects, as ROLI Studio's effects screen -----------------------------
+   A finger lands in a zone and stays in it: X and Y are where it is in the zone, Z how hard it presses. A double tap on
+   a zone latches it (it stays where the finger leaves it, as hard as it was pressed); a double tap again lets it go,
+   and so does SHIFT + F5 (every latch). Two fingers in one zone: the newer leads, and when it lifts the other does
+   again. A Lightpad FINGERPAINT set up is one pad then (1 x 1, glide 48, slide from the bottom): its glide (+-12 of 48
+   semitones across) is X, its slide (0..127, bottom to top) Y, as its zones light (FINGERPAINT GRID 5). Another MPE
+   controller: its note picks the zone (C, C#, D, D# = 1..4, and on up), its glide (an octave each way) and its slide
+   are X and Y. A pointer (the stage, the display) is a finger without pressure: Z is 0.5, the wheel more or less.
+   As the FM-1 does it (fm1/app/fpm_play.c). Who holds a zone: a channel 0-15, or a pointer (XO_PTR + 0..10). */
+#define XO_PTR 16
+#define XO_N (XO_PTR + 11)
+static int8_t xz_of[XO_N] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static int8_t xz_own[FP_XY] = { -1, -1, -1, -1 };    /* (a holder's zone; a zone's leading holder; -1: none) */
+static uint8_t xz_note[XO_N], xz_wasup[FP_XY];
+static uint64_t xz_dn[FP_XY], xz_up[FP_XY];
+static float xz_zp[FP_XY];                           /* the press a zone keeps when it latches */
+static float xz_u[XO_N], xz_v[XO_N], xz_p[XO_N];     /* a pointer: where it is on the surface (0..1) and how hard */
+uint32_t xy_latch;
+int is_xy(void) { return mode_now == MODE_FXPAD && !fx_layer; }
+int xy_kind(int z) { int k = pint(P_XY + (z & 3)); return k < 0 ? 0 : k >= XY_KINDS ? XY_KINDS - 1 : k; }
+void xy_kind_step(int z, int d) { pset(P_XY + (z & 3), (float)(((xy_kind(z) + d) % XY_KINDS + XY_KINDS) % XY_KINDS)); param_changed(P_XY + (z & 3)); }
+static void xz_pos(int o, float *u, float *v)        /* where a holder is on the whole surface (0..1, v from the bottom) */
+{
+  if (o >= XO_PTR) { *u = xz_u[o]; *v = xz_v[o]; return; }
+  const mchan *m = &MC[o];
+  *u = vd_clamp(0.5f + 2.0f * (m->fb ? m->braw : 0.0f), 0.0f, 1.0f); *v = m->fs ? (float)m->cc74 / 127.0f : 0.5f;
+}
+static void xz_move(int o)
+{
+  int z = xz_of[o];
+  if (z < 0 || xz_own[z] != o) return;
+  float zx, zy, u, v, p = o >= XO_PTR ? xz_p[o] : MC[o].fp ? MC[o].press : 0.0f;
+  xz_pos(o, &u, &v);
+  if (o >= XO_PTR || pad_ok()) fp_xy_in(z, u, v, &zx, &zy);
+  else { zx = vd_clamp(0.5f + (MC[o].fb ? MC[o].bend : 0.0f) / 24.0f, 0.0f, 1.0f); zy = v; }
+  fp_xy[z].x = zx; fp_xy[z].y = zy; fp_xy[z].z = p;
+  xz_zp[z] = p > xz_zp[z] ? p : xz_zp[z] + (p - xz_zp[z]) * 0.05f;   /* (a lift's last moment, the press falling, is not kept) */
+}
+static void xz_lift(int o)
+{
+  int z = xz_of[o];
+  if (z < 0) return;
+  xz_of[o] = -1; xz_up[z] = now_f(); xz_wasup[z] = 1;
+  if (xz_own[z] != o) return;
+  for (int c = XO_N - 1; c >= 0; c--) if (xz_of[c] == z) { xz_own[z] = (int8_t)c; xz_move(c); return; }
+  xz_own[z] = -1;
+  if ((xy_latch >> z) & 1u) { fp_xy[z].z = xz_zp[z]; fp_xy[z].on = 2; } else fp_xy[z].on = 0;
+}
+static void xz_down(int o, int note)                 /* note < 0: a pointer (its place says the zone) */
+{
+  int z = note & 3;
+  if (xz_of[o] >= 0) xz_lift(o);
+  if (o >= XO_PTR || pad_ok()) { float u, v, zx, zy; xz_pos(o, &u, &v); z = fp_xy_zone(u, v, &zx, &zy); }
+  uint64_t now = now_f(), win = (uint64_t)(SR * 0.3f);
+  if (xz_wasup[z] && now - xz_up[z] < win && xz_up[z] - xz_dn[z] < win) {   /* a double tap: latched, or let go */
+    xy_latch ^= 1u << z; xz_wasup[z] = 0;
+    char b[48]; b[0] = 0; cat(b, FP_XY_NAME[xy_kind(z)], 48); cat(b, (xy_latch >> z) & 1u ? " LATCHED: DOUBLE TAP TO LET GO" : " LET GO", 48);
+    say(b);
+  }
+  xz_dn[z] = now;
+  xz_of[o] = (int8_t)z; xz_note[o] = (uint8_t)(note & 127); xz_own[z] = (int8_t)o; xz_zp[z] = 0.0f;
+  xz_move(o);
+  fp_xy[z].on = 1;
+}
+static int xz_unlatch(void)                          /* SHIFT + F5 and the like, everything let go hard: no zone stays */
+{
+  int had = xy_latch != 0;
+  for (int z = 0; z < FP_XY; z++) if ((xy_latch >> z) & 1u) { xy_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0; }
+  return had;
+}
+static void xz_reset(void) { for (int o = 0; o < XO_N; o++) if (xz_of[o] >= 0) xz_lift(o); }   /* (a latched zone stays) */
+
 static void surf_note(int ch, int note, int down, float vel)
 {
   mchan *m = &MC[ch];
   if (down) {
     mpe_seen |= 1u << ch;
-    grid_follow(note, m->fs ? m->cc74 : -1);
+    if (mode_now != MODE_FXPAD) grid_follow(note, m->fs ? m->cc74 : -1);
     m->nheld++;
     m->origin = m->fs ? m->cc74 : -1;
     tm[TM_STRIKE] = vel; tm[TM_PRESS] = m->fp ? m->press : 0; tm[TM_GLIDE] = m->fb ? m->bend : 0; tm[TM_SLIDE] = slide_of(m);
+    if (is_xy()) { xz_down(ch, note); return; }      /* (1.8: the FX PAD: a zone) */
     if (is_shape()) {
       if (surface_fx()) {
         int i = surf_pad(note) % FP_FX;                  /* the pad's squares, from the bottom left: the effects in their order */
@@ -539,6 +622,7 @@ static void surf_note(int ch, int note, int down, float vel)
     if (ref >= 0) lift = vd_clamp(0.2f + 1.5f * ref, 0.0f, 1.0f);
   }
   tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
+  if (xz_of[ch] >= 0 && xz_note[ch] == note) xz_lift(ch);
   if (sfx_note[ch][note]) {
     fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0); sfx_note[ch][note] = 0;
     if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
@@ -551,6 +635,7 @@ static void surf_note(int ch, int note, int down, float vel)
 static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 1 press 0..1, 2 slide -1..1 */
 {
   if (MC[ch].nheld > 0) tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
+  if (xz_of[ch] >= 0) { xz_move(ch); return; }       /* (a finger on an FX PAD zone) */
   if (is_shape() && !(fx_layer && mode_now != MODE_SHAPEFX && !sfx_held(ch))) {   /* (side button held: a note from before
                                                                                        keeps its own expression) */
     if (surface_fx()) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = fx_live_of(v); }
@@ -573,14 +658,16 @@ static void release_all(int hard)
   for (int n = 0; n < 128; n++) { if (pk_held[n]) { int j = pk_held[n] - 1; if (j < 4) hold_part[j].down = 0; } pk_held[n] = 0; }
   for (int i = 0; i < 11; i++) PTR[i].on = 0;
   for (int t = 0; t < FP_PARTS; t++) hold_part[t].down = 0;
+  xz_reset();                                        /* (the FX PAD's fingers and pointers; a latched zone stays) */
   fx_src[FS_KEYS] = fx_src[FS_SURF] = fx_src[FS_PTR] = 0;
-  if (hard) { fx_latch = 0; for (int i = 0; i < FS_COUNT; i++) fx_src[i] = 0; }
+  if (hard) { fx_latch = 0; for (int i = 0; i < FS_COUNT; i++) fx_src[i] = 0; xz_unlatch(); }
   fp_fx_live = -1.0f; xp_ch = -1;
   fx_publish();
 }
 
 static const char *const MODE_SAY[MODE_COUNT] = { "DUO: PAD AND KEYS BOTH PLAY", "PAINT: PAD PLAYS, KEYS LOOP + PUNCH",
-  "SHAPE: KEYS PLAY, PAD BENDS THEM", "SHAPE FX: KEYS PLAY, PAD PUNCHES", "FIELD: WHAT YOU PLAY PLAYS ON" };
+  "SHAPE: KEYS PLAY, PAD BENDS THEM", "SHAPE FX: KEYS PLAY, PAD PUNCHES", "FIELD: WHAT YOU PLAY PLAYS ON",
+  "FX PAD: KEYS PLAY, PAD IS FOUR XY EFFECTS" };
 void set_mode(int m)
 {
   release_all(0);
@@ -588,7 +675,7 @@ void set_mode(int m)
   mode_now = pint(P_MODE);
   say(MODE_SAY[mode_now]);
 }
-void cycle_mode(void) { demo_end(0); set_mode((mode_now + 1) % MODE_COUNT); }   /* DUO -> PAINT -> SHAPE -> SHAPE FX -> FIELD -> DUO */
+void cycle_mode(void) { demo_end(0); set_mode((mode_now + 1) % MODE_COUNT); }   /* DUO -> PAINT -> SHAPE -> SHAPE FX -> FIELD -> FX PAD -> DUO */
 static int state_dirty;
 void param_changed(int i)
 {
@@ -654,7 +741,7 @@ static void midi_in(int st, int ch, int d1, int d2)
   }
   int expr = st == 0xE0 || st == 0xD0 || (st == 0xB0 && d1 == 74);
   if (ch == 9 && expr && !m->nheld) { ch10_t = now_f() + 1; pad_rescue(); }
-  if (st == 0xE0) { m->bend = (float)((d1 | (d2 << 7)) - 8192) / 8192.0f * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
+  if (st == 0xE0) { m->braw = (float)((d1 | (d2 << 7)) - 8192) / 8192.0f; m->bend = m->braw * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
   else if (st == 0xD0) { m->press = (float)d1 / 127.0f; m->fp = 1; m->ph[m->pn & 7] = m->press; m->pt[m->pn & 7] = now_f(); m->pn++; surf_expr(ch, 1, m->press); }
   else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) fpv_send(C_PRESS, s, 0, 0, (float)d2 / 127.0f, 0); }
   else if (st == 0xB0 && d1 == 74) {
@@ -670,7 +757,8 @@ static void midi_in(int st, int ch, int d1, int d2)
    the pad comes. 4 x 4, 2 x 2, 1 x 1: the pad's small grids, every note from C2 (36) – sixteen drum pads, four big
    ones, one. Gliding from pad to pad lands on the pads' notes. A kit starts at its first drum in the bottom left corner. */
 static int sc_id(void) { int sc = pint(P_SCALE); return sc < 0 || sc > 9 ? 9 : sc; }
-int grid_n(void) { static const int G[4] = { 5, 4, 2, 1 }; int i = pint(P_PADGRID); return fx_layer ? 4 : G[i < 0 ? 0 : i > 3 ? 3 : i]; }
+int grid_n(void) { static const int G[4] = { 5, 4, 2, 1 }; int i = pint(P_PADGRID); return fx_layer ? 4 : mode_now == MODE_FXPAD ? 1 : G[i < 0 ? 0 : i > 3 ? 3 : i]; }
+                                                     /* (1.8: the FX PAD is one pad: where a finger is says the zone) */
 static int lay_id(void) { return grid_n() < 5 || pget(P_GRIDLAY) > 0.5f ? 9 : sc_id(); }   /* the scale the pads are laid out in */
 static int big_base(void) { return 48 + 12 * pint(P_GRIDOCT) + pint(P_KEY); }
 static int key_base(void) { return grid_n() < 5 ? 36 : big_base(); }
@@ -845,6 +933,7 @@ static void grid_looks(uint32_t ms)
   }
   int g = grid_n(), snd = sound_of(sel), drums = fp_sound_is_drums(snd), pks = snd >= FP_SOUNDS ? snd - FP_SOUNDS : -1;
   uint32_t key = (uint32_t)fx_layer << 20 | (uint32_t)sel << 16 | (uint32_t)snd << 4 | (uint32_t)g | (pks >= 0 ? pk_gen(pks) << 24 : 0u);
+  if (is_xy()) key = 1u << 21 | 1u;                  /* (the FX PAD: its own screen, the part plays on the keys) */
   /* the screen, worked out every time and sent when it differs: a KEY, a SCALE or a layout that moves the notes changes
      the colours without changing the part, the sound or the grid's size (the key above then says which way to sweep:
      none, the colours change where they are) */
@@ -853,6 +942,16 @@ static void grid_looks(uint32_t ms)
   if (fx_layer) {                                    /* the effects, in their order from the bottom left, in their colours */
     n = 16;
     for (int i = 0; i < 16; i++) w[grid_pad_of(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | (FXCOL[i] & 0xffffffu);
+  } else if (is_xy()) {                              /* 1.8: the FX PAD (FINGERPAINT GRID 5): four zones in their effects' two
+                                                        colours, a latched one pulsing with its place lit, 'XYZ' 1 in word 24 */
+    n = 25;
+    for (int z = 0; z < FP_XY; z++) {
+      int k = xy_kind(z), lat = fp_xy[z].on == 2;
+      w[z] = FGRID_OWN | FGRID_LOOK(lat ? FGRID_PULSE : FGRID_SOLID) | FP_XY_COL[k][0];
+      w[8 + z] = FGRID_OWN | FP_XY_COL[k][1];
+      if (lat) w[4 + z] = 0x80000000u | (uint32_t)(vd_clamp(fp_xy[z].x, 0.0f, 1.0f) * 255.0f) << 8 | (uint32_t)(vd_clamp(fp_xy[z].y, 0.0f, 1.0f) * 255.0f);
+    }
+    w[24] = 0x58595A01u;
   } else if (pks >= 0 && drums && pk.ksize[pks] && pk.sncol[pks] >= 4 && g == 4) {
                                                      /* a pack's kit: its own colours, as NOISE put them (fp_pack.c turned its list,
                                                         from the top left, into squares from the bottom left; a 2 x 2 kit in quarters) */
@@ -884,6 +983,7 @@ static void grid_looks(uint32_t ms)
   for (int i = 0; i < n; i++) h = (h ^ w[i]) * 16777619u;
   if (key == grid_key && h == grid_h) return;
   int was_fx = (grid_key >> 20) & 1, was_sel = (int)((grid_key >> 16) & 15), first = grid_key == 0xffffffffu;
+  first |= (key >> 21 & 1u) != (grid_key >> 21 & 1u);   /* (into the FX PAD and out of it: from the top) */
   int sweep = first ? FGRID_DOWN : fx_layer && !was_fx ? FGRID_UP                     /* (the next part: to the right) */
             : sel != was_sel ? (sel == (was_sel + 1) % FP_PARTS ? FGRID_RIGHT : FGRID_LEFT) : !fx_layer && was_fx ? FGRID_DOWN : FGRID_NONE;
   grid_key = key; grid_h = h;
@@ -946,8 +1046,14 @@ static void pad_tick(void)
   fpad_want(FPAD_KEY, small ? 0 : pint(P_KEY));
   fpad_want(FPAD_OCTAVE, small ? 0 : pint(P_GRIDOCT));
   fpad_want(FPAD_SCALE, fpad_scale_id(sc_id()));
-  fpad_want(FPAD_BEND, BEND_ST[b < 0 ? 0 : b > 4 ? 4 : b]);
-  fpad_want(FPAD_SLIDE_MODE, pget(P_SLIDEMODE) > 0.5f ? 0 : 2);   /* ABSOLUTE: where the finger is; RELATIVE: from the touch */
+  if (is_xy()) {                                     /* 1.8: the FX PAD: the pad says where a finger is (X as a glide of 48, Y
+                                                        as the slide from the bottom), and the zones are read so */
+    fpad_want(FPAD_BEND, 48);
+    fpad_want(FPAD_SLIDE_MODE, 0);
+  } else {
+    fpad_want(FPAD_BEND, BEND_ST[b < 0 ? 0 : b > 4 ? 4 : b]);
+    fpad_want(FPAD_SLIDE_MODE, pget(P_SLIDEMODE) > 0.5f ? 0 : 2);   /* ABSOLUTE: where the finger is; RELATIVE: from the touch */
+  }
   fpad_want(FPAD_MPE, mpe_mode() == 2 ? 2 : 1);                   /* (MPE OFF: the pad in single-channel mode, as asked) */
   fpad_feel(pint(P_PADFEEL));
   if (pad_send(m, 0)) { int n = fpad_next(ms, m); if (!n) n = fgrid_next(ms, m, 200); pad_send(m, n); }   /* (one at a time) */
@@ -974,7 +1080,7 @@ void pad_text(char *b, int n)                        /* the pad's state in a lin
   cat(b, pad_slide_rel ? " · slide from the touch" : " · slide where the finger is", n);
 }
 
-enum { PK_NOTE = 1, PK_XP, PK_FX };
+enum { PK_NOTE = 1, PK_XP, PK_FX, PK_XY };
 int ptr_is_on(int p) { return p >= 0 && p < 11 && PTR[p].on; }
 void ptr_down(int p, float u, float v)
 {
@@ -985,6 +1091,14 @@ void ptr_down(int p, float u, float v)
   if (col < 0) col = 0; if (col > g - 1) col = g - 1; if (row < 0) row = 0; if (row > g - 1) row = g - 1;
   q->u0 = u; q->v0 = v; q->t0 = vibe_frames(); q->add = 0; q->on = 1;
   q->lu = u; q->lv = v; q->lt = q->t0; q->spd = 0;
+  if (is_xy()) {                                     /* 1.8: an FX PAD zone, the one the pointer is in */
+    int o = XO_PTR + p;
+    q->kind = PK_XY; q->press = 0.5f;
+    xz_u[o] = vd_clamp(u / (float)g, 0.0f, 1.0f); xz_v[o] = vd_clamp(v / (float)g, 0.0f, 1.0f); xz_p[o] = q->press;
+    xz_down(o, -1);
+    tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0;
+    return;
+  }
   if (is_shape()) {
     if (surface_fx()) { q->kind = PK_FX; q->fx = (uint8_t)((col + row * g) % FP_FX); fx_hold(FS_PTR, q->fx, 1); }
     else { q->kind = PK_XP; q->part = (uint8_t)keys_part(); q->press = 0.72f; fpv_send(C_GLOBAL, q->part, 1, 0, q->press, 0); tm[TM_PRESS] = q->press; tm[TM_GLIDE] = 0; tm[TM_SLIDE] = 0; }
@@ -1021,6 +1135,10 @@ void ptr_move(int p, float u, float v)
     sl *= 0.5f; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl;
     fpv_send(C_GLOBAL, q->part, 0, 0, gl, 0); fpv_send(C_GLOBAL, q->part, 2, 0, sl, 0);
     tm[TM_GLIDE] = gl; tm[TM_SLIDE] = sl;
+  } else if (q->kind == PK_XY) {                     /* (it stays in its zone: the edge, past it) */
+    int o = XO_PTR + p; float g = (float)grid_n();
+    xz_u[o] = vd_clamp(u / g, 0.0f, 1.0f); xz_v[o] = vd_clamp(v / g, 0.0f, 1.0f);
+    xz_move(o);
   }
 }
 void ptr_up(int p)
@@ -1036,9 +1154,11 @@ void ptr_up(int p)
     touch_let_go(q->slot, lift); tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
   }
   else if (q->kind == PK_XP) { fpv_send(C_GLOBAL, q->part, 3, 0, 0, 0); tm[TM_PRESS] = 0; }
+  else if (q->kind == PK_XY) { xz_lift(XO_PTR + p); tm[TM_PRESS] = 0; }
   else fx_hold(FS_PTR, q->fx, 0);
 }
-void ptr_wheel(float steps)                          /* the mouse wheel: how hard the held pointer presses; else the effects' depth */
+void ptr_wheel(float steps)                          /* the mouse wheel: how hard the held pointer presses (an FX PAD zone's Z
+                                                        too); else the effects' depth */
 {
   int any = 0;
   for (int i = 0; i < 11; i++) if (PTR[i].on && PTR[i].kind != PK_FX) { PTR[i].add = vd_clamp(PTR[i].add + steps * 0.08f, -0.7f, 0.7f); any = 1; }
@@ -1052,11 +1172,13 @@ static void ptr_tick(void)
     if (!q->on || q->kind == PK_FX) continue;
     float t = (float)(vibe_frames() - q->t0) / SR, pr;
     if (q->kind == PK_NOTE) pr = (q->drums ? 0.3f : 0.35f + 0.45f * (t > 0.6f ? 1.0f : t / 0.6f)) + q->add;
+    else if (q->kind == PK_XY) pr = 0.5f + q->add;   /* (an FX PAD zone: as the wheel says, it does not lean in) */
     else pr = 0.72f + 0.28f * (t > 1 ? 1.0f : t) + q->add;
     pr = vd_clamp(pr, 0.0f, 1.0f);
     if (vd_absf(pr - q->press) < 0.01f) continue;
     q->press = pr;
-    if (q->kind == PK_NOTE) { fpv_send(C_PRESS, q->slot, 0, 0, pr, 0); tm[TM_PRESS] = pr; }
+    if (q->kind == PK_XY) { xz_p[XO_PTR + i] = pr; xz_move(XO_PTR + i); tm[TM_PRESS] = pr; }
+    else if (q->kind == PK_NOTE) { fpv_send(C_PRESS, q->slot, 0, 0, pr, 0); tm[TM_PRESS] = pr; }
     else { fpv_send(C_GLOBAL, q->part, 1, 0, pr, 0); tm[TM_PRESS] = pr; }
   }
 }
@@ -1140,7 +1262,8 @@ void vibe_on_init(float sample_rate)
     { "MOTION", 6, "notes glide into each other; a vibrato and a tremolo come in after DELAY" },
     { "MIXER", 8, 0 }, { "LOOPER", 4, "what REC does after the first pass" },
     { "PUNCH", 4, "hold pads 1-16 to punch in" }, { "SPACE", 4, 0 }, { "MASTER", 4, 0 },
-    { "MODE", 6, "DUO · PAINT: keys loop and punch · SHAPE: the pad shapes the keys · SHAPE FX · FIELD: what you play plays on" },
+    { "FX PAD", 12, "way to play FX PAD: the pad (or the stage) is four XY effects · drag in a zone · double tap: latch" },
+    { "MODE", 6, "DUO · PAINT: keys loop and punch · SHAPE: the pad shapes the keys · SHAPE FX · FIELD · FX PAD" },
     { "MPE", 6, "what the surface sends, and what goes out" }, { "GRID", 12, "the grid on screen, and the scale it lights" } };
   vibe_editor_cards(CARDS, sizeof CARDS / sizeof CARDS[0]);
   vibe_editor_accent(PINK);
@@ -1171,7 +1294,9 @@ void vibe_on_init(float sample_rate)
   vibe_param_help(P_MIDIOUT, "What sounds, sent as MPE (a channel a note, 2-16): loops too. All parts, all but drums, or the one selected.");
   vibe_editor_control(P_CVOUT, VIBE_CTL_MENU);
   vibe_param_help(P_CVOUT, "CV and GATE OUT play a modular from the selected part, loops too: its newest note's PITCH (1 V/oct), PRESS or SLIDE.");
-  vibe_param_help(P_MODE, "DUO: pad + keys play. PAINT: keys loop, punch. SHAPE: pad shapes the keys. SHAPE FX: pad punches. FIELD: notes paint in.");
+  vibe_param_help(P_MODE, "DUO: pad + keys. PAINT: keys loop. SHAPE: pad shapes keys. SHAPE FX: pad punches. FIELD: paint. FX PAD: 4 XY effects.");
+  for (int z = 0; z < FP_XY; z++) { vibe_editor_control(P_XY + z, VIBE_CTL_MENU);
+    vibe_param_help(P_XY + z, "The FX PAD's zone (1 top left .. 4 bottom right): FILTER, REPEAT, DUB ECHO, SPACE, WOBBLE, CRUSH, DRIVE or GATE."); }
   vibe_param_help(P_TEMPO, "The tempo a field plays at before there is a loop. The first loop sets its own. A DAW, a MIDI clock or CLK IN leads it.");
   vibe_param_help(P_MPE, "AUTO: MIDI channel 1 is the keyboard, channels 2-16 the surface (MPE). ALL: every channel is the surface. OFF: none.");
   vibe_param_help(P_BEND, "Semitones a full pitch bend means: the surface's own setting. Most MPE pads and keyboards use 48.");
@@ -1336,7 +1461,8 @@ void vibe_on_event(const vibe_event *e)
       int p = b - VB_K1;
       if (p == PG_SOUND && page == PG_SOUND && !packs_shown() && !live_shown()) { packs_show(1); break; }
       if (p == PG_SOUND && page == PG_SOUND && packs_shown()) { live_show(1); break; }
-      if (page == p) packs_show(0);
+      if (p == PG_FX && page == PG_FX && mode_now == MODE_FXPAD && !xy_shown()) { xy_show(1); break; }   /* (1.8: FX's FX PAD tab) */
+      if (page == p) { packs_show(0); xy_show(0); }
       open_page(page == p ? PG_PLAY : p); break;
     }
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }

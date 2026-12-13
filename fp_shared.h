@@ -38,15 +38,16 @@ enum {
   P_PADFEEL = P_PART0 + TK_COUNT * FP_PARTS,                /* 1.3: the Lightpad's sensitivities (fpm_pad.c), at the end: */
   P_MIDIOUT,                                                /* 1.3.1: MIDI OUT (fp_host.c): OFF, ALL PARTS, NO DRUMS, THIS PART */
   P_CVOUT,                                                  /* 1.6: CV OUT and GATE OUT (fp_host.c): OFF, PITCH, PRESS, SLIDE */
-  P_COUNT                                                   /*   every index before them stays what it was */
+  P_XY,                                                     /* 1.8: the FX PAD's four zones (P_XY + zone): which effect each is */
+  P_COUNT = P_XY + FP_XY                                    /*   every index before them stays what it was */
 };
 #define PT(t, k) (P_PART0 + (t) * TK_COUNT + (k))
 #define PM_LEVEL(t) (P_MIX + (t) * 3)
 #define PM_PAN(t)   (P_MIX + (t) * 3 + 1)
 #define PM_MUTE(t)  (P_MIX + (t) * 3 + 2)
 
-/* the five ways to play: who plays the notes, and what the other hand does */
-enum { MODE_DUO, MODE_PAINT, MODE_SHAPE, MODE_SHAPEFX, MODE_FIELD, MODE_COUNT };
+/* the six ways to play: who plays the notes, and what the other hand does (1.8: FX PAD, the pad as four XY effects) */
+enum { MODE_DUO, MODE_PAINT, MODE_SHAPE, MODE_SHAPEFX, MODE_FIELD, MODE_FXPAD, MODE_COUNT };
 
 /* ---- control -> audio --------------------------------------------------------------------------------------- */
 void fpv_engine_init(float sr);                                  /* fp_engine_init */
