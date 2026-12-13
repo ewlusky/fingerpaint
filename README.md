@@ -20,8 +20,9 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**New in 1.7.0:** a modular's clock on the VIBE's rear **CLK IN** leads the loops. What changed in every
-version is in [Version history](#version-history) at the end.
+**New in 1.7.2:** a LIVE take plays as loud as the built-in sounds, and a note sung with vibrato is tuned to the
+note you sang round. 1.7.0 brought **CLK IN**: a modular's clock on the VIBE's rear leads the loops. What changed in
+every version is in [Version history](#version-history) at the end.
 
 **On one page:** every control, page and touch is in [cheatsheet.md](cheatsheet.md).
 
@@ -266,12 +267,14 @@ the **selected part's sound**. ENTER (or a tap on the tab, or the stage's **LIVE
    the 60 ms from just before, so the start of your note is in it. The bar shows IN 1's level and the line it has to
    cross.
 2. It stops when you stop (0.6 s under -28 dB of your loudest), at 8 seconds, or on ENTER.
-3. It finds the note's pitch (YIN, the median of up to eight windows that agree) and tunes the take to it: sing an
-   A a little flat and the A key plays a true A. When you held one note, it loops a whole number of its periods in
+3. It finds the note's pitch (YIN in up to 24 windows across the note; a held note's pitch is the average of the
+   windows that agree, so a singer's vibrato swings round the right note) and tunes the take to it: sing an A a little
+   flat and the A key plays a true A. When you held one note, it loops a whole number of its periods in
    the steady middle with a cross-fade baked in, so a key held for ten seconds sounds for ten seconds. A phrase that
    moves plays while held; a short hit with no pitch (a clap, a beatbox kick) plays whole however short the tap.
 4. The part plays it at once on the pad, the keys, the grid and in its loops, with the part's ATTACK, RELEASE,
-   OCTAVE, PRESS, SLIDE and the effects on it. The tab shows the take's outline with its loop lit.
+   OCTAVE, PRESS, SLIDE and the effects on it, as loud as the built-in leads (its held part is brought to about -20 LUFS
+   on a held note, never made louder than it came). The tab shows the take's outline with its loop lit.
 
 DATA on the LIVE tab says what is plugged into IN 1: **MIC** (the start), **LINE** or **GUITAR** (the VIBE's input
 stage; the browser and the plugin take what they get). In the browser IN 1 is the microphone or your audio interface:
@@ -482,6 +485,8 @@ too big fitted with a fade at the cut), `s_restore` (the packs back after a rest
 singer on IN 1, `input()` in the scenario: no take on the room's hiss alone, the take into part 1 at 220 Hz with
 vibrato, A3 and E4 in tune, E4 held 3 s through the loop with no click, a noise hit into part 2 played whole by a
 40 ms tap, no IN 1 said and called off, both takes back after `S.restart()`, the stage's LIVE button into part 4),
+`s_live2` (a singer whose vibrato blooms to half a semitone either way: the take tuned to the note sung round, C4 in
+tune, a held note as loud as SYNC HERO's on the same part, both the same after a restart),
 `s_cv` (CV OUT and GATE OUT, as `S.rear` records them after each block: C4 at 2 V gliding up, a new note's one-block
 drop, back to a note still held without one, another part's notes change nothing, a loop's notes, PRESS rising and
 back to 0 V, SLIDE, OFF, a kit's hit), `s_clk` (CLK IN: sixteenths at 120, a loop on its bar, held on the pulses
@@ -523,7 +528,17 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.7.0**: **CLK IN**. A modular's clock (or your taps) on the VIBE's rear CLK IN now leads
+**What is new in 1.7.2**: two LIVE fixes. A take is no longer peak-normalised into the part: a sung note fills its
+samples far more than a pluck does, so it played about 6 LU over the built-in leads; now its held part is brought to a
+built-in lead's level (a held sung G4: -20.0 LUFS against SYNC HERO's -20.1; 1.7.0: -13.7). And a held note's pitch is
+the average of up to 24 windows instead of the median of 8, so a singer's vibrato no longer drags the take sharp or flat
+(a vibrato of half a semitone that blooms after the onset: 1.7.0 tuned it 0.39 semitone sharp, so the keys played it
+flat; now within 0.01). Takes kept from 1.5 to 1.7.1 come back at the new level. Everything else sounds as 1.7.1.
+
+**What is new in 1.7.1** (released 13 December 2026): the FM-1 edition 1.4 (see [fm1/README.md](fm1/README.md)); the
+VIBE's files are 1.7.0's.
+
+**What is new in 1.7.0** (released 11 December 2026): **CLK IN**. A modular's clock (or your taps) on the VIBE's rear CLK IN now leads
 FINGERPAINT as a DAW does: before there is a loop the fields play at its tempo and on its beats, a first loop begins on
 the bar you press REC in and is 1, 2, 4 or 8 bars of it, and from then on the loops are held on its pulses, gently
 (never more than 3 % faster or slower, so nothing jumps and no note is cut): a clock that wanders a little is followed,

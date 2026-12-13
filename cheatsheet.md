@@ -1,6 +1,6 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.7.0 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.7.2 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
