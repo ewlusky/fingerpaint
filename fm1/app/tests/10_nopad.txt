@@ -5,14 +5,19 @@
 wait 700
 master 4096
 # nothing in the headphone jack: the built-in speaker plays the left channel only, so one channel goes out (both
-# sides the same); headphones in: stereo again
+# sides the same); headphones in: stereo again.
+# with the jack empty the speaker's voice runs too (PIKOVIBE's: what the speaker can't play out, +7 dB, a limiter
+# near the top of MASTER); headphones in, none
 expect speaker 1
+expect voice 1
 jack in
-wait 20
+wait 100
 expect speaker 0
+expect voice 0
 jack out
-wait 20
+wait 100
 expect speaker 1
+expect voice 1
 expect here 0
 expect playmode 0
 tap ARP
