@@ -1,29 +1,32 @@
 # FINGERPAINT, FM-1 edition
 
-FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop pedal runs inside the FM-1, with
-no computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play
-too, and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository:
-the same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since
-1.0 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
+FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop pedal runs inside the FM-1, with no
+computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play too,
+and the two can share the work in five ways. It is a separate build from the FINGERPAINT Vibe in this repository: the
+same sounds and the same rules for the loops, cut to the FM-1's memory (8 voices at once instead of 20), and since 1.0
+with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
 since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
-play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3").
+play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3"); since 1.4 it keeps your loops and has a voice
+for the FM-1's own speaker ("New in 1.4").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.3 is the release, installed on a real FM-1** (8 to 10 December 2026: it starts, PAD CHECK opens, the
-panel's keys sound over USB audio, and it installs from and back to the other firmwares and M-VAVE's own; 1.2 was
-played there for 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts).
-Its sound engine and player are also tested on a bench (`fm1/test/check.py`: 207 checks listen to what they play),
-the whole firmware in fm1-base's host simulator (thirteen scripts press the buttons and keys and send the pad's MIDI,
-with a picture of the screen at every step), and its package is built on GitHub. Three things are still to try with
-the Lightpad on the hardware: how much of the chip's time eight voices and the effects take, whether the pad pairs
-over Bluetooth, and whether it shows up on the USB port behind a powered hub. Installing any firmware on an FM-1 is at your own risk; the way back is under
-"Getting back".
+**Status: 1.4 is the release, installed on a real FM-1** (13 December 2026, in from FMLOOP 2.1: it starts and runs
+with no crash recorded). Its kept loops were tried there on 10 December: SAVE held, the FM-1 restarted, and the same
+loop came back. Eight held notes on each of the seven heaviest sounds kept all eight voices there (10 December, before
+the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
+14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
+voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
+207 checks listen to what they play), the whole firmware in fm1-base's host simulator (thirteen scripts press the
+buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
+GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
+it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
+an FM-1 is at your own risk; the way back is under "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
-## Coming in 1.4 (in development: 1.3 is the release, and the one on the install page)
+## New in 1.4
 
 **Your loops survive a power-off.** Hold **SAVE** (more than half a second): every part's loops, with all their
 layers, are kept on the FM-1 together with the settings, and at the next power-on they are back, stopped, until PLAY
@@ -92,7 +95,7 @@ nothing. In the middle, where they start, nothing sounds different.
   harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
   works as in 1.3.
 
-What Evan's playtest of 1.3 on the Lightpad turns up goes into 1.4 too, before it is installed and released.
+What Evan's playtests with the Lightpad turn up goes into the next version.
 
 ## New in 1.3: the Lightpad overhaul
 
