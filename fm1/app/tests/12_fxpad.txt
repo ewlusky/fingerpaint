@@ -1,0 +1,156 @@
+# FINGERPAINT FM-1 1.5 in the host simulator: the FX PAD, the sixth way to play. The keys play; the Lightpad is four XY
+# effect zones (ROLI Studio's effects screen): FINGERPAINT asks the pad for one big pad, a glide of 48 and its slide
+# from the bottom, so the pad says where a finger is (X as the glide, +-12 across; Y as the slide). A finger brings its
+# zone's effect in, its pressure takes it deeper, a double tap latches it, FX alone lets it go. The knobs (page FX PAD,
+# shown as the way to play is picked) choose what each zone is; SAVE keeps it. (The pad linked as in 8_lightpad.)
+wait 1300
+master 4096
+tap GLO
+expect page 1
+turn K1 1
+wait 50
+expect usb_host 1
+tap HOME
+expect page 0
+usbh plug Lightpad_Block
+wait 400
+expect usbh 2
+expect pad_to 1
+expect pad_sent 0
+# nothing for 0.6 s after the link, then a setting each 25 ms or so
+wait 1500
+expect pad_sent >16
+expect pad_done 1
+expect usbh_sysex >80
+expect_out USBH F0 00 21
+expect pad_set 0
+# the pad answers what it is asked: MPE on, the slide from the touch, bend 48, the 5 x 5
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04040400
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 070029F7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 040E0800
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 07003BF7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04064001
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 07002EF7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04281400
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 070045F7
+wait 100
+expect pad_heard 4
+expect pad_answers 1
+expect pad_link 1
+gridon
+wait 100
+expect gridon 1
+# ARP round to FX PAD: the knobs show its zones, the pad its screen of four
+tap ARP
+tap ARP
+tap ARP
+tap ARP
+tap ARP
+wait 50
+expect mode 5
+expect playmode 5
+expect kpage 6
+expect gridxy 1
+expect xykind0 0
+expect xykind1 1
+expect xykind2 2
+expect xykind3 3
+# a finger top left (zone 1, FILTER): the pad's glide says X (u 0.2: 3 lights in, 3/7 of the zone), its slide Y
+usbh midi E1 33 36
+usbh midi B1 4A 66
+usbh midi D1 40
+usbh midi 91 24 64
+wait 60
+expect fingers 1
+expect xyon0 1
+expect xyx0 43
+expect xyy0 58
+expect live 0
+shot fxpad_filter.png
+# it moves: across the middle it stays in its zone, at its edge
+usbh midi E1 00 50
+wait 40
+expect xyon0 1
+expect xyon1 0
+expect xyx0 100
+usbh midi 81 24 40
+wait 60
+expect fingers 0
+expect xyon0 0
+# the keys play meanwhile
+key 7 down
+wait 60
+expect live 1
+key 7 up
+# a double tap on zone 4 (bottom right, SPACE) latches it; it stays when the finger lifts
+usbh midi E2 66 46
+usbh midi B2 4A 19
+usbh midi D2 50
+usbh midi 92 24 64
+wait 50
+usbh midi 82 24 40
+wait 80
+usbh midi E2 66 46
+usbh midi B2 4A 19
+usbh midi D2 50
+usbh midi 92 24 64
+wait 50
+usbh midi 82 24 40
+wait 60
+expect xyon3 2
+shot fxpad_latched.png
+# FX alone: it lets go
+tap FX
+wait 60
+expect xyon3 0
+# KNOB 1 on the FX PAD page: zone 1 becomes a REPEAT; KNOB 4 turned back: zone 4 a DUB ECHO
+turn K1 1
+turn K4 -1
+wait 30
+expect xykind0 1
+expect xykind3 2
+# kept: SAVE, a restart, and the zones are as they were set
+tap SAVE
+wait 300
+reboot
+wait 1300
+expect xykind0 1
+expect xykind3 2
+expect mode 5
+# ARP on round: DUO again, the knobs back on PLAY
+tap ARP
+wait 50
+expect mode 0
+expect kpage 0

@@ -18,7 +18,7 @@
 
 #define FP_PARTS   4
 #ifndef FP_VOICES
-#define FP_VOICES  8                  /* voices that may sound at once (a build may give more) */
+#define FP_VOICES  10                 /* voices that may sound at once (a build may give more; 1.5: 10, was 8) */
 #endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
@@ -32,7 +32,7 @@
 #define FP_STAYS   6                  /* how long paint stays: 1, 2, 4, 8, 16 bars, always */
 #define FP_DICE    99                 /* a part's dice: a number 1..99 is always the same phrase */
 #ifndef FP_SPLIT
-#define FP_SPLIT   3                  /* voices 0..FP_SPLIT-1 are the first core's (it also runs the effects) */
+#define FP_SPLIT   4                  /* voices 0..FP_SPLIT-1 are the first core's (it also runs the effects; 1.5: 4 of 10) */
 #endif
 
 /* loop memory: one pool for the four parts, handed out in pieces (a part that plays more gets more) */
@@ -80,12 +80,42 @@ typedef struct {
   float host_bpm;                     /* its tempo (> 0 while it gives one, playing or not) */
   int32_t host_pre;                   /* frames since its bar began, at this block's first frame */
   int64_t host_pos;                   /* frames since its song began, at this block's first frame */
+  int32_t xy_kind[4];                 /* the FX PAD: what each of its four zones is (XY_FILTER..XY_GATE) */
 } fp_params;
 extern fp_params fp_prm;
 extern volatile uint32_t fp_fx_mask;  /* bit i = punch-in effect i held */
 extern volatile float    fp_fx_live;  /* the depth a finger gives (< 0: fx_depth) */
 extern volatile int32_t  fp_sel;      /* the selected part 0..3 */
 extern volatile int32_t  fp_voice_limit;   /* voices that may sound at once (the app lowers it when the chip runs hot) */
+
+/* ---- the FX PAD: four XY zones (ROLI Studio's effects screen), while the keys play ------------------------------
+   A finger on a zone brings its effect in: X and Y are two of its controls, the press (Z) how deep it goes. Let go and
+   it is gone (an echo and a room ring on), unless the zone is latched: then it stays where the finger left it. Two
+   zones of one kind: the newer touch leads. The player (the control flow on the VIBE) writes fp_xy, one writer. */
+#define FP_XY 4
+enum { XY_FILTER, XY_REPEAT, XY_ECHO, XY_SPACE, XY_WOBBLE, XY_CRUSH, XY_DRIVE, XY_GATE, XY_KINDS };
+typedef struct { volatile int32_t on; volatile float x, y, z; } fp_xy_t;   /* on: 0 off, 1 a finger, 2 latched; x, y
+                                                        0..1 (left to right, bottom to top), z the press 0..1 */
+extern fp_xy_t fp_xy[FP_XY];
+extern const char *const FP_XY_NAME[XY_KINDS];
+extern const char *const FP_XY_AXIS[XY_KINDS][3];         /* what X, Y and Z do ("CUTOFF") */
+extern const uint32_t FP_XY_COL[XY_KINDS][2];             /* a zone's two colours (0xRRGGBB), as Studio's families */
+float fp_xy_level(int zone);                              /* how far in a zone's effect is now, 0..1 (the screen's) */
+/* The zones on a pad of 15 x 15 lights (the Lightpad): four squares of 7 x 7, one line of lights between them; zone 0
+   top left, 1 top right, 2 bottom left, 3 bottom right. u, v: where a finger is on the whole pad, 0..1 (left to right,
+   bottom to top); zx, zy: where it is in a zone, 0..1. A finger stays in the zone it landed in (fp_xy_in). */
+static inline void fp_xy_in(int zone, float u, float v, float *zx, float *zy)
+{
+  float xl = u * 15.0f, yl = v * 15.0f, a = (zone & 1) ? (xl - 8.0f) * (1.0f / 7.0f) : xl * (1.0f / 7.0f);
+  float b = (zone & 2) ? yl * (1.0f / 7.0f) : (yl - 8.0f) * (1.0f / 7.0f);
+  *zx = a < 0.0f ? 0.0f : a > 1.0f ? 1.0f : a; *zy = b < 0.0f ? 0.0f : b > 1.0f ? 1.0f : b;
+}
+static inline int fp_xy_zone(float u, float v, float *zx, float *zy)
+{
+  int z = (u * 15.0f >= 7.5f ? 1 : 0) + (v * 15.0f >= 7.5f ? 0 : 2);
+  fp_xy_in(z, u, v, zx, zy);
+  return z;
+}
 
 /* ---- for the screen ------------------------------------------------------------------------------------------- */
 enum { PS_EMPTY, PS_REC, PS_PLAY, PS_DUB };

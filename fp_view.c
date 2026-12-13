@@ -103,13 +103,69 @@ static void field_text(int t, char *b)               /* "5 NOTES PAINTED" */
   if (n <= 0) return;
   cat(b, vg_itoa(n, u), 24); cat(b, n == 1 ? " NOTE PAINTED" : " NOTES PAINTED", 24);
 }
-static const uint32_t MODE_COL[MODE_COUNT] = { TEXT, PINK, CYAN, ORANGE, VIOLET };
+static const uint32_t MODE_COL[MODE_COUNT] = { TEXT, PINK, CYAN, ORANGE, VIOLET, GREEN };
 static uint32_t mode_col(void) { return MODE_COL[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
 static int blank(void)                                 /* nothing recorded or painted anywhere: PLAY would start the demo */
 {
   if (fp_st.master_len > 0) return 0;
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
   return 1;
+}
+
+/* ---- 1.8: the FX PAD's zones ----------------------------------------------------------------------------------------
+   Laid out as on the pad (15 x 15 lights: two zones of 7 a side, a dark line of 1 between), so a place on screen is the
+   same place on the pad. zone_rect: zone z in a square of side S at (x0, y0); zone_at: the surface's u, v (0..1, v from
+   the bottom) for a place in zone z (a, b: 0..1, b from the bottom), the way back from fp_xy_in. */
+static void zone_rect(int z, float x0, float y0, float S, float *x, float *y, float *w)
+{
+  *w = S * 7.0f / 15.0f; *x = x0 + ((z & 1) ? S * 8.0f / 15.0f : 0.0f); *y = y0 + ((z & 2) ? S * 8.0f / 15.0f : 0.0f);
+}
+static void zone_at(int z, float a, float b, float *u, float *v)
+{
+  *u = (z & 1) ? (8.0f + 7.0f * a) / 15.0f : 7.0f * a / 15.0f; *v = (z & 2) ? 7.0f * b / 15.0f : (8.0f + 7.0f * b) / 15.0f;
+}
+/* a zone in a box: its effect's colour, brighter as it works; where the finger is (bigger: harder); latched, a white
+   frame. size 0: the display's small grid, 1: the FX page's tiles, 2: the stage */
+static void zone_draw(int z, int x, int y, int w, int h, int size)
+{
+  int k = xy_kind(z), on = fp_xy[z].on;
+  float lv = vd_clamp(fp_xy_level(z), 0.0f, 1.0f);
+  uint32_t a = FP_XY_COL[k][0], b = FP_XY_COL[k][1], bg = vg_mix(BG, vg_mix(a, b, 0.35f), 0.17f + 0.55f * lv);
+  vg_round(x, y, w, h, size ? 12 : 4, bg);
+  if (on == 2) vg_frame(x, y, w, h, size ? 3 : 2, 0xFFFFFF);
+  uint32_t tc = lv > 0.55f ? 0x000000 : vg_mix(a, 0xFFFFFF, 0.25f);
+  if (size == 2) {
+    fit_text(FP_XY_NAME[k], x + w / 2, y + 12, VG_BIG, tc, w - 100, VG_CENTER);
+    vg_text("<", x + 16, y + 12, VG_BIG, vg_mix(bg, TEXT, 0.6f), VG_LEFT); vg_text(">", x + w - 16, y + 12, VG_BIG, vg_mix(bg, TEXT, 0.6f), VG_RIGHT);
+    char t[48]; t[0] = 0; cat(t, "X ", 48); cat(t, FP_XY_AXIS[k][0], 48); cat(t, "  Y ", 48); cat(t, FP_XY_AXIS[k][1], 48);
+    cat(t, "  Z ", 48); cat(t, FP_XY_AXIS[k][2], 48);
+    fit_text(t, x + w / 2, y + h - 24, VG_SMALL, vg_mix(bg, lv > 0.55f ? 0x000000 : TEXT, 0.7f), w - 16, VG_CENTER);
+    if (on == 2) vg_text("LATCHED", x + w / 2, y + h - 44, VG_BOLD, 0xFFFFFF, VG_CENTER);
+  } else if (size == 1) {
+    vg_text(FP_XY_NAME[k], x + 8, y + 5, VG_BOLD, tc, VG_LEFT);
+    char t[40]; t[0] = 0; cat(t, FP_XY_AXIS[k][0], 40); cat(t, " · ", 40); cat(t, FP_XY_AXIS[k][1], 40);
+    fit_text(t, x + 8, y + h - 18, VG_SMALL, vg_mix(bg, lv > 0.55f ? 0x000000 : TEXT, 0.65f), w - 16, VG_LEFT);
+    if (on == 2) vg_text("LATCHED", x + w - 8, y + 5, VG_SMALL, 0xFFFFFF, VG_RIGHT);
+  }
+  if (on) {                                          /* the finger (a latched zone: where it was left) */
+    float px = (float)x + vd_clamp(fp_xy[z].x, 0, 1) * (float)w, py = (float)y + (1.0f - vd_clamp(fp_xy[z].y, 0, 1)) * (float)h;
+    float r = (size == 2 ? 9.0f : size ? 4.0f : 2.5f) + (size == 2 ? 22.0f : size ? 7.0f : 4.0f) * vd_clamp(fp_xy[z].z, 0, 1);
+    vg_circle(px, py, r + (size ? 4.0f : 2.0f), vg_mix(a, b, 0.5f));
+    vg_circle(px, py, r, 0xFFFFFF);
+  }
+}
+static int xy_any(char *b, int n)                    /* a zone a finger is on (else a latched one): "FILTER 42 / 57" */
+{
+  for (int i = 0; i < FP_XY * 2; i++) {
+    int z = i % FP_XY;
+    if (fp_xy[z].on != (i < FP_XY ? 1 : 2)) continue;
+    char t[12];
+    b[0] = 0; cat(b, FP_XY_NAME[xy_kind(z)], n); cat(b, i < FP_XY ? " " : " LATCHED ", n);
+    cat(b, vg_itoa((int)(vd_clamp(fp_xy[z].x, 0, 1) * 99.0f + 0.5f), t), n); cat(b, " / ", n);
+    cat(b, vg_itoa((int)(vd_clamp(fp_xy[z].y, 0, 1) * 99.0f + 0.5f), t), n);
+    return 1;
+  }
+  return 0;
 }
 
 /* where a sounding voice sits on the grid (u from the left, v from the bottom, in pads), how hard, how loud */
@@ -223,7 +279,9 @@ static void draw_play(void)
   int kp = is_shape() ? keys_part() : sel, lit;
   uint32_t fm = (uint32_t)fp_st.fx_active;
   vg_round(DG_X - 2, DG_Y - 1, 132, 130, 6, 0x10101C);
-  if (mode_now == MODE_SHAPE) {     /* the surface is one pad that shapes what the keys play */
+  if (is_xy()) {                                     /* 1.8: the FX PAD: the four zones as on the pad */
+    for (int z = 0; z < FP_XY; z++) { float x, y, w; zone_rect(z, DG_X, DG_Y, 128.0f, &x, &y, &w); zone_draw(z, (int)x, (int)y, (int)w, (int)w, 0); }
+  } else if (mode_now == MODE_SHAPE) {     /* the surface is one pad that shapes what the keys play */
     vg_round(DG_X, DG_Y + 1, 128, 126, 6, vg_mix(BG, PCOL[kp], 0.14f));
     vg_line(DG_X + 64, DG_Y + 8, DG_X + 64, DG_Y + 120, 1, LINE); vg_line(DG_X + 8, DG_Y + 64, DG_X + 120, DG_Y + 64, 1, LINE);
     vg_text("BEND", DG_X + 124, DG_Y + 66, VG_SMALL, DIM, VG_RIGHT); vg_text("BRIGHT", DG_X + 66, DG_Y + 4, VG_SMALL, DIM, VG_LEFT);
@@ -238,7 +296,7 @@ static void draw_play(void)
     }
     if (!surface_fx()) field_glow(sel, DG_X, DG_Y, DG_C, vibe_frames());
   }
-  if (!is_shape()) for (int i = 0; i < FP_VOICES; i++) {   /* what sounds now, where it sits on the grid */
+  if (!is_shape() && !is_xy()) for (int i = 0; i < FP_VOICES; i++) {   /* what sounds now, where it sits on the grid */
     float uu, vv, pr, am;
     int part = voice_uv(i, &uu, &vv, &pr, &am);
     if (part < 0 || am < 0.02f) continue;
@@ -458,10 +516,26 @@ static void draw_loop(void)
   }
 }
 
+/* 1.8: the FX page's FX PAD tab (K5 again while FX PAD is the way to play): the four zones as tiles, the encoders turn
+   what each one is; a tile is a zone to drag in too */
+static int xy_tab;
+int xy_shown(void) { return page == PG_FX && !help && xy_tab && mode_now == MODE_FXPAD; }
+void xy_show(int on) { xy_tab = on; }
+#define XT_X(z) (12 + ((z) & 1) * 232)
+#define XT_Y(z) (72 + ((z) >> 1) * 64)
+#define XT_W 224
+#define XT_H 60
 static void draw_fx(void)
 {
   int pick = fx_pick(); uint32_t m = (uint32_t)fp_st.fx_active;
   char u[8];
+  if (xy_shown()) {
+    for (int z = 0; z < FP_XY; z++) {
+      zone_draw(z, XT_X(z), XT_Y(z), XT_W, XT_H, 1);
+      vg_text(vg_itoa(z + 1, u), XT_X(z) + XT_W - 10, XT_Y(z) + XT_H - 18, VG_SMALL, DIM, VG_RIGHT);
+    }
+    return;
+  }
   for (int i = 0; i < FP_FX; i++) {
     int c = i % 4, r = i / 4, x = 12 + c * 115, y = 72 + r * 32, on = (m >> i) & 1;
     vg_round(x, y, 109, 29, 6, on ? FXCOL[i] : PANEL);
@@ -479,7 +553,7 @@ static void draw_setup(void)
   vg_text("MODE", 22, 78, VG_BOLD, mode_col(), VG_LEFT);
   static const char *const MD[MODE_COUNT] = { "DUO: the pad and the keys both play", "PAINT: the pad plays, the keys loop and punch",
     "SHAPE: the keys play, the pad bends and swells them", "SHAPE FX: the keys play, the pad punches effects",
-    "FIELD: what you play is painted in and plays on" };
+    "FIELD: what you play is painted in and plays on", "FX PAD: the keys play, the pad is four XY effects" };
   vg_text(MD[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0], 84, 78, VG_SMALL, TEXT, VG_LEFT);
   int n = 0; for (int c = 0; c < 16; c++) n += (mpe_seen >> c) & 1;
   b[0] = 0;
@@ -495,7 +569,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.6.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.8.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -530,7 +604,7 @@ static void draw_link(void)
 
 static const char *const HELP_MAIN[] = {
   "PAD (MPE)", "strike · press · glide · slide · lift", "KEYS", "DUO, SHAPE, FIELD: notes · PAINT: loop + punch",
-  "F1 MODE", "DUO · PAINT · SHAPE · SHAPE FX · FIELD", "REC", "rec / play / new layer (hold 1 s: undo)",
+  "F1 MODE", "DUO · PAINT · SHAPE · SHAPE FX · FIELD · FX PAD", "REC", "rec / play / new layer (hold 1 s: undo)",
   "SHIFT + F1-F4", "the four parts' loop buttons", "SHIFT + REC", "mute the part",
   "PLAY · STOP", "loops from the top (none yet: a demo) · stop", "SHIFT + STOP twice", "clear every loop and field",
   "PADS 1-16", "punch-in effects (double tap: latch)", "F5 · DATA PUSH", "punch the picked effect · latch it",
@@ -539,7 +613,8 @@ static const char *const HELP_MAIN[] = {
   "FIELD", "notes you play stay painted and play on by dice", "PLAY + SHIFT", "DENSITY DRIFT RATE STAY",
   "SOUND + SHIFT", "MOTION: glide · vibrato · its delay · tremolo", "FX + SHIFT", "drive · volume · after REC · dice",
   "PAINT: KEYS C D E F", "loop buttons (black keys: mute, G: undo)", "PAINT: KEYS A UP", "the sixteen effects",
-  "PEDAL", "the loop button · expression: FX depth", "K1-K6", "PLAY SOUND TOUCH LOOP FX SETUP" };
+  "PEDAL", "the loop button · expression: FX depth", "K1-K6", "PLAY SOUND TOUCH LOOP FX SETUP",
+  "FX PAD", "the pad: four XY effects · double tap latches · K5 twice: zones" };
 static const char *const HELP_PAGE[] = {
   "ENCODERS 1-4", "the values shown (SHIFT: second row)", "A · B", "the part · its sound",
   "PAD · KEYS", "play (F1: who plays what)", "PADS 1-16", "punch-in effects",
@@ -606,6 +681,7 @@ void view_draw(uint16_t *fb)
     vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
     if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
     else if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
+    else if (xy_any(b, 48)) vg_text(b, 468, 21, VG_SMALL, GREEN, VG_RIGHT);   /* 1.8: an FX PAD zone, where it is */
     else if (fp_st.master_len && fpv_clk == 3) {   /* 1.7: CLK IN is too far from the loops' tempo: both */
       b[0] = 0; cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " · LOOPS ", 48);
       cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); vg_text(b, 468, 21, VG_SMALL, ORANGE, VG_RIGHT);
@@ -682,7 +758,14 @@ void view_draw(uint16_t *fb)
 }
 
 /* ---- clicks and fingers on the display -------------------------------------------------------------------------- */
-static int tdrag = -1, tdrag_y, t_tile = -1;
+static int tdrag = -1, tdrag_y, t_tile = -1, t_xy = -1;
+static void tile_xy(int x, int y, int move)          /* 1.8: the FX tab's zone t_xy, as a finger on it (pointer 10) */
+{
+  int z = t_xy;
+  float a = vd_clamp((float)(x - XT_X(z)) / XT_W, 0.0f, 1.0f), b = vd_clamp((float)(XT_Y(z) + XT_H - y) / XT_H, 0.0f, 1.0f), u, v;
+  zone_at(z, a, b, &u, &v);
+  if (move) ptr_move(10, u, v); else ptr_down(10, u, v);
+}
 static void tile_tap(int t)                          /* a part's tile: the first tap selects it, the next is its loop button */
 {
   if (t < 0 || t >= FP_PARTS) return;
@@ -714,14 +797,21 @@ void view_touch(int id, int x, int y)
         break;
       }
       case PG_LOOP: if (x >= 10 && x < 470) tile_tap((x - 10) / 115); break;
-      case PG_FX: { int c = (x - 12) / 115, r = (y - 72) / 32; if (x >= 12 && c < 4 && r >= 0 && r < 4) pset(P_FXPICK, (float)(r * 4 + c)); break; }
+      case PG_FX:
+        if (xy_shown()) {                            /* 1.8: a zone's tile: a finger in that zone */
+          for (int z = 0; z < FP_XY; z++) if (x >= XT_X(z) && x < XT_X(z) + XT_W && y >= XT_Y(z) && y < XT_Y(z) + XT_H) { t_xy = z; tile_xy(x, y, 0); }
+          break;
+        }
+        { int c = (x - 12) / 115, r = (y - 72) / 32; if (x >= 12 && c < 4 && r >= 0 && r < 4) pset(P_FXPICK, (float)(r * 4 + c)); }
+        break;
       default: break;
       }
       return;
     }
     if (y >= 202 && y < 280 && x >= 10 && x < 470) { tdrag = (x - 10) / 115; tdrag_y = y; }
   } else if (id == VIBE_TOUCH_MOVE) {
-    if (ptr_is_on(10)) ptr_move(10, (float)(x - DG_X) / DG_C, (float)(DG_Y + DG_S - y) / DG_C);
+    if (ptr_is_on(10) && t_xy >= 0) tile_xy(x, y, 1);
+    else if (ptr_is_on(10)) ptr_move(10, (float)(x - DG_X) / DG_C, (float)(DG_Y + DG_S - y) / DG_C);
     else if (tdrag >= 0 && tdrag < 4) {
       int p = enc_param(page, shift, tdrag);
       if (p >= 0 && y != tdrag_y) { pturn(p, (float)(tdrag_y - y) * 0.5f, 0); param_changed(p); }
@@ -729,6 +819,7 @@ void view_touch(int id, int x, int y)
     }
   } else {
     if (ptr_is_on(10)) ptr_up(10);
+    t_xy = -1;
     if (t_tile >= 0) { part_button(t_tile, 0, 0); t_tile = -1; }
     tdrag = -1;
   }
@@ -743,7 +834,9 @@ void view_touch(int id, int x, int y)
 #define FX_Y  294                                    /* the effects: four rows of 36 */
 #define FX_H  36
 #define DM_Y  442                                    /* DICE and MOTION: what the selected part's dice and glide do */
-enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_LIVE, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS };
+enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_LIVE, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS,
+       SH_XYK = SH_FX + FP_FX };                     /* (1.8: an FX PAD zone's < and >: its effect, as the FX tab's encoders) */
+#define MB_W (400 / MODE_COUNT)                      /* the mode buttons, side by side */
 static int st_ptr[16], st_shift[16];
 static int xp_on; static float xp_x, xp_y;            /* SHAPE: a pointer on the field, and where */
 /* 1.3: a first visit sees a big DEMO button in the middle of the empty grid (a judge without a pad heard 10 s of
@@ -756,13 +849,17 @@ static int demo_btn(void) { return blank() && mode_now != MODE_FIELD && fp_st.vo
 static int stage_hit(int x, int y)
 {
   if (demo_btn() && x >= DB_X && x < DB_X + DB_W && y >= DB_Y && y < DB_Y + DB_H) return SH_DEMO;
+  if (is_xy()) for (int z = 0; z < FP_XY; z++) {     /* (an FX PAD zone's < and >, in its top corners) */
+    float zx, zy, zw; zone_rect(z, CV_X, CV_Y, CV_S, &zx, &zy, &zw);
+    if (y >= zy && y < zy + 52) { if (x >= zx && x < zx + 56) return SH_XYK + 2 * z; if (x >= zx + zw - 56 && x < zx + zw) return SH_XYK + 2 * z + 1; }
+  }
   if (x >= CV_X && x < CV_X + CV_S && y >= CV_Y && y < CV_Y + CV_S) return SH_CANVAS;
   if (x < RP_X || x >= RP_X + 400) return SH_NONE;
-  if (y >= 58 && y < 88) { int m = (x - RP_X) / 80; return m < MODE_COUNT ? SH_MODE + m : SH_NONE; }
+  if (y >= 58 && y < 88) { int m = (x - RP_X) / MB_W; return m < MODE_COUNT ? SH_MODE + m : SH_NONE; }
   if (y >= 92 && y < 122) return x >= RP_X + 320 ? SH_LIVE : x < RP_X + 158 ? SH_PREV : SH_NEXT;   /* (1.5: LIVE = the LIVE tab's ENTER) */
   if (y >= 126 && y < 286) { int c = (x - RP_X) / 204, r = (y - 126) / 84; if ((x - RP_X) % 204 < 196 && (y - 126) % 84 < 76) return SH_PART + r * 2 + c; }
   if (y >= FX_Y && y < FX_Y + 4 * FX_H) { int c = (x - RP_X) / 101, r = (y - FX_Y) / FX_H; if (c < 4 && r < 4 && (y - FX_Y) % FX_H < FX_H - 4) return SH_FX + r * 4 + c; }
-  if (y >= DM_Y && y < DM_Y + 36 && x >= RP_X + 316 && fx_latch) return SH_DROP;
+  if (y >= DM_Y && y < DM_Y + 36 && x >= RP_X + 316 && (fx_latch || xy_latch)) return SH_DROP;
   return SH_NONE;
 }
 void view_stage_event(const vibe_event *e)
@@ -776,6 +873,7 @@ void view_stage_event(const vibe_event *e)
     if (h == SH_CANVAS && pt > 9) h = SH_NONE;       /* (the canvas takes ten fingers) */
     st_ptr[pt] = h; st_shift[pt] = sh;
     if (h == SH_CANVAS) { ptr_down(pt, u, v); xp_on = mode_now == MODE_SHAPE; xp_x = (float)x; xp_y = (float)y; }
+    else if (h >= SH_XYK) xy_kind_step((h - SH_XYK) / 2, (h - SH_XYK) % 2 ? 1 : -1);
     else if (h >= SH_FX) fx_hold(FS_STAGE, h - SH_FX, 1);
     else if (h >= SH_PART) part_button(h - SH_PART, 1, sh);
     else if (h >= SH_MODE) set_mode(h - SH_MODE);
@@ -789,7 +887,7 @@ void view_stage_event(const vibe_event *e)
   } else if (e->id == VIBE_STAGE_UP) {
     int h = st_ptr[pt]; st_ptr[pt] = SH_NONE;
     if (h == SH_CANVAS) { ptr_up(pt); xp_on = 0; }
-    else if (h >= SH_FX) fx_hold(FS_STAGE, h - SH_FX, 0);
+    else if (h >= SH_FX && h < SH_XYK) fx_hold(FS_STAGE, h - SH_FX, 0);
     else if (h >= SH_PART) part_button(h - SH_PART, 0, st_shift[pt]);
   }
 }
@@ -808,7 +906,9 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
   int g = grid_n(), cs = (int)CV_C;
   uint64_t now = vibe_frames();
   vg_round(CV_X - 6, CV_Y - 6, CV_S + 12, CV_S + 12, 16, 0x10101C);
-  if (mode_now == MODE_SHAPE) {
+  if (is_xy()) {                                     /* 1.8: the FX PAD: four zones as on the pad, a finger's place in each */
+    for (int z = 0; z < FP_XY; z++) { float zx, zy, zw; zone_rect(z, CV_X, CV_Y, CV_S, &zx, &zy, &zw); zone_draw(z, (int)zx, (int)zy, (int)zw, (int)zw, 2); }
+  } else if (mode_now == MODE_SHAPE) {
     /* the surface is one field that shapes what the keys play; under it the notes that sound, from low to high */
     vg_round(CV_X + 4, CV_Y + 4, CV_S - 8, 392, 14, vg_mix(BG, PCOL[kp], 0.13f));
     vg_line(CV_X + 250, CV_Y + 66, CV_X + 250, CV_Y + 350, 2, LINE); vg_line(CV_X + 30, CV_Y + 200, CV_X + 470, CV_Y + 200, 2, LINE);
@@ -857,7 +957,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     }
   }
   /* the field glowing, the paint: strokes drying, then every voice that sounds now (the part's, the loops', the keys') */
-  if (!is_shape()) {
+  if (!is_shape() && !is_xy()) {
     field_glow(sel, CV_X, CV_Y, CV_C, now);
     float life = 1.8f * SR;
     int n = seg_n < NSEG ? (int)seg_n : NSEG, k0 = n;
@@ -908,6 +1008,8 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
       vg_frame(CV_X - 6, CV_Y - 6, CV_S + 12, CV_S + 12, 2, vg_mix(0x10101C, cur % 4 == 0 ? PCOL[sel] : LINE, 0.8f));
     field_bar(sel, CV_X + 2, 520, 496);
   } else if (fp_st.f_n[sel] > 0) field_bar(sel, CV_X + 2, 524, 496);
+  else if (is_xy())                                                                  /* 1.8: how the zones are played */
+    vg_text("hold keys, drag in a zone: X and Y · wheel: Z · double-click: latch · < >: its effect", CV_X + 250, 521, VG_SMALL, GREEN, VG_CENTER);
   else if (blank() && mode_now != MODE_FIELD)                                        /* a first visit: where the sound is */
     vg_text("nothing here yet: PLAY or SPACE plays a demo · or drag on this grid", CV_X + 250, 521, VG_SMALL, PINK, VG_CENTER);
   else vg_text(mode_now == MODE_FIELD ? "touch to paint notes in · they play on by dice · REC writes them down"
@@ -923,10 +1025,11 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     else vg_text(fpv_clk ? "BPM · CLK IN" : "BPM", 940, 32, VG_SMALL, fpv_clk ? GREEN : DIM, VG_RIGHT);
   }
   /* the mode (F1) */
-  static const char *const MN[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
+  static const char *const MN[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD" };
   for (int i = 0; i < MODE_COUNT; i++) {
-    vg_round(RP_X + i * 80, 58, 76, 28, 8, i == mode_now ? MODE_COL[i] : PANEL);
-    fit_text(MN[i], RP_X + i * 80 + 38, 64, VG_BOLD, i == mode_now ? 0x000000 : DIM, 70, VG_CENTER);
+    int f = vg_text_width(MN[i], VG_BOLD) > MB_W - 8 ? VG_SMALL : VG_BOLD;
+    vg_round(RP_X + i * MB_W, 58, MB_W - 4, 28, 8, i == mode_now ? MODE_COL[i] : PANEL);
+    fit_text(MN[i], RP_X + i * MB_W + (MB_W - 4) / 2, f == VG_BOLD ? 64 : 66, f, i == mode_now ? 0x000000 : DIM, MB_W - 8, VG_CENTER);
   }
   /* the selected part's sound (B) – or what was just done, or what LIVE does; LIVE beside it (1.5) */
   int lst = pk_live_state(), lon = lst == LV_LISTEN || lst == LV_TAKE;
@@ -981,7 +1084,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
   {
     static const int DK[2][5] = { { TK_DENSITY, TK_DRIFT, TK_RATE, TK_STAY, TK_DICE }, { TK_PORTA, TK_VIB, TK_VDELAY, TK_TREM, -1 } };
     static const char *const DN[2][5] = { { "DENS", "DRIFT", "", "", "#" }, { "GLIDE", "VIB", "DELAY", "TREM", "" } };
-    int wide = fx_latch ? 312 : 396;
+    int wide = fx_latch || xy_latch ? 312 : 396;
     vg_round(RP_X, DM_Y, wide, 36, 8, PANEL);
     for (int row = 0; row < 2; row++) {               /* (one after the other, as wide as each is) */
       int y = DM_Y + 3 + row * 16, x = RP_X + 8, end = RP_X + wide - 6;
@@ -997,7 +1100,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
         x += vg_text_width(b, VG_SMALL) + 12;
       }
     }
-    if (fx_latch) {                                 /* SHIFT + F5: every latched effect lets go */
+    if (fx_latch || xy_latch) {                     /* SHIFT + F5: every latched effect lets go (an FX PAD zone's too) */
       vg_round(RP_X + 316, DM_Y, 80, 36, 8, YELLOW);
       vg_text("ALL OFF", RP_X + 356, DM_Y + 10, VG_BOLD, 0x000000, VG_CENTER);
     }
@@ -1028,6 +1131,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     vg_text(b, RP_X + 198, 489, VG_BOLD, PCOL[kp], VG_CENTER);
     vg_text(mode_now == MODE_DUO ? "and so does the pad · PAINT: the keys loop and punch"
             : mode_now == MODE_FIELD ? "keys and pad paint the field · leaning in makes a note heavier"
-            : surface_fx() ? "the pad's squares punch the effects in · harder = deeper" : "the pad bends, swells and brightens them", RP_X + 198, 510, VG_SMALL, DIM, VG_CENTER);
+            : surface_fx() ? "the pad's squares punch the effects in · harder = deeper"
+            : is_xy() ? "the pad is four XY effects · harder = more" : "the pad bends, swells and brightens them", RP_X + 198, 510, VG_SMALL, DIM, VG_CENTER);
   }
 }

@@ -10,7 +10,7 @@
 
 fpp_set_t fpp_set;
 fpp_state_t fpp_st;
-const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD" };
+const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD" };
 const char *const FPP_KEY_NAME[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 const char *const FPP_SCALE_NAME[FPP_SCALES] = { "MAJOR", "MINOR", "DORIAN", "PHRYGIAN", "MIXOLYD", "HARM MIN", "PENTA MAJ", "PENTA MIN", "BLUES", "CHROMATIC" };
 const char *const FPP_LAYOUT_NAME[LY_N] = { "5x5 IN KEY", "5x5 ALL NOTES", "4x4", "2x2", "1x1" };
@@ -38,9 +38,10 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { "TAKE", "CANCELLED" }, { "LAYER", "TAKEN OFF" }, { "LAYER", "BACK" }, { "NOTHING", "TO BRING BACK" }, { 0, "CLEARED" },
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
-    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 } };
+    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
+  if (code == SAY_XY_LATCHED || code == SAY_XY_OFF) { int k = fp_prm.xy_kind[arg & 3]; *a = FP_XY_NAME[k < 0 || k >= XY_KINDS ? 0 : k]; return; }
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
   if (code == SAY_SIDE) *b = fp_sound_name(fp_prm.part[arg & 3].sound);
   else if (code == SAY_SUSTAIN) *b = arg ? "HELD" : "OFF";
@@ -277,7 +278,7 @@ static void keyb_note(int ch, int note, int down, float vel)
 }
 
 /* ---- the pad (MPE: a channel a finger) ----------------------------------------------------------------------------- */
-typedef struct { float bend, press; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint32_t pt[8]; int pn; } mchan;
+typedef struct { float bend, press, braw; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint32_t pt[8]; int pn; } mchan;
 static mchan MC[16];
 static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a held pad punches (+1) */
 static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_note[ch][n] && sfx_note[ch][n] != 255) return 1; return 0; }
@@ -289,6 +290,7 @@ static int layout(void)
 {
   int g = fpp_set.grid;
   if (fx_layer) return LY_4;
+  if (mode_now == FPM_FXPAD) return LY_1;            /* (FX PAD: the pad is one surface; where a finger is says the zone) */
   if (g >= FPG_SET && g < FPG_SET + LY_N) return g - FPG_SET;
   if (fpp_set.pad_link) return is_drums(sel) ? LY_4 : fpp_set.pad_notes ? LY_KEY : LY_ALL;
   return lay_now;
@@ -308,6 +310,72 @@ static float bend_range(void)
 }
 static int surf_pad(int note);
 static void grid_follow(int note, int cc);
+
+/* ---- FX PAD (1.5): the pad is four XY zones, the keys play ------------------------------------------------------- */
+/* A finger lands in a zone and stays in it: X and Y are where it is in the zone, Z how hard it presses. A double tap on
+   a zone latches it (it stays where the finger leaves it, as hard as it was pressed); a double tap again lets it go,
+   and so does FX alone. Two fingers in one zone: the newer leads, and when it lifts the other does again. With the pad
+   FINGERPAINT set up (1 x 1, glide 48), the pad says where a finger is: its glide (+-12 of 48 semitones across) is X,
+   its slide (0..127, bottom to top) is Y. Another MPE controller: its note picks the zone (C, C#, D, D# = 1..4, and on
+   up), its glide (an octave each way) and its slide are X and Y. */
+static int8_t xz_of[16], xz_own[FP_XY];              /* a channel's zone, a zone's leading channel (-1: none) */
+static uint8_t xz_note[16], xz_wasup[FP_XY];
+static uint32_t xz_latch, xz_dn[FP_XY], xz_up[FP_XY];
+static float xz_zp[FP_XY];                           /* the press a zone keeps when it latches */
+static void xz_where(int ch, int z, float *zx, float *zy)
+{
+  const mchan *m = &MC[ch];
+  if (fpp_set.pad_link) {
+    float u = f_clamp(0.5f + 2.0f * (m->fb ? m->braw : 0.0f), 0.0f, 1.0f), v = m->fs ? (float)m->cc74 * (1.0f / 127.0f) : 0.5f;
+    fp_xy_in(z, u, v, zx, zy);
+  } else {
+    *zx = f_clamp(0.5f + (m->fb ? m->bend : 0.0f) * (1.0f / 24.0f), 0.0f, 1.0f);
+    *zy = m->fs ? (float)m->cc74 * (1.0f / 127.0f) : 0.5f;
+  }
+}
+static void xz_move(int ch)
+{
+  int z = xz_of[ch];
+  if (z < 0 || xz_own[z] != ch) return;
+  float zx, zy, p = MC[ch].fp ? MC[ch].press : 0.0f;
+  xz_where(ch, z, &zx, &zy);
+  fp_xy[z].x = zx; fp_xy[z].y = zy; fp_xy[z].z = p;
+  xz_zp[z] = p > xz_zp[z] ? p : xz_zp[z] + (p - xz_zp[z]) * 0.05f;   /* (a lift's last moment, the press falling, is not kept) */
+}
+static void xz_down(int ch, int note)
+{
+  const mchan *m = &MC[ch];
+  int z = note & 3;
+  if (fpp_set.pad_link) {
+    float zx, zy, u = f_clamp(0.5f + 2.0f * (m->fb ? m->braw : 0.0f), 0.0f, 1.0f), v = m->fs ? (float)m->cc74 * (1.0f / 127.0f) : 0.5f;
+    z = fp_xy_zone(u, v, &zx, &zy);
+  }
+  uint32_t win = (uint32_t)(int32_t)(SR * 0.3f);
+  if (xz_wasup[z] && now - xz_up[z] < win && xz_up[z] - xz_dn[z] < win) {
+    xz_latch ^= 1u << z; xz_wasup[z] = 0;
+    say((xz_latch >> z) & 1u ? SAY_XY_LATCHED : SAY_XY_OFF, z);
+  }
+  xz_dn[z] = now;
+  xz_of[ch] = (int8_t)z; xz_note[ch] = (uint8_t)note; xz_own[z] = (int8_t)ch; xz_zp[z] = 0.0f;
+  xz_move(ch);
+  fp_xy[z].on = 1;
+  fpp_st.xy_latch = xz_latch;
+}
+static void xz_lift(int ch)
+{
+  int z = xz_of[ch];
+  if (z < 0) return;
+  xz_of[ch] = -1; xz_up[z] = now; xz_wasup[z] = 1;
+  if (xz_own[z] != ch) return;
+  for (int c = 0; c < 16; c++) if (xz_of[c] == z) { xz_own[z] = (int8_t)c; xz_move(c); return; }
+  xz_own[z] = -1;
+  if ((xz_latch >> z) & 1u) { fp_xy[z].z = xz_zp[z]; fp_xy[z].on = 2; } else fp_xy[z].on = 0;
+}
+static void xz_unlatch(void)                         /* FX alone, or everything let go hard: no zone stays */
+{
+  for (int z = 0; z < FP_XY; z++) if ((xz_latch >> z) & 1u) { xz_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0; }
+  fpp_st.xy_latch = xz_latch;
+}
 /* (from where the finger landed: a pad of the 5 x 5 is about 25 steps of the slide controller high; a little more than
    one is all the way) */
 static float slide_of(const mchan *m)
@@ -324,8 +392,8 @@ static void surf_note(int ch, int note, int down, float vel)
   float *tm = (float *)fpp_st.tm;
   if (down) {
     fpp_st.mpe_seen |= 1u << ch;
-    grid_follow(note, m->fs ? m->cc74 : -1);
-    if (!sfx_note[ch][note] && ct_find(SRC_MPE, ch, note) < 0) { m->nheld++; fingers++; }
+    if (mode_now != FPM_FXPAD) grid_follow(note, m->fs ? m->cc74 : -1);
+    if (!sfx_note[ch][note] && ct_find(SRC_MPE, ch, note) < 0 && !(xz_of[ch] >= 0 && xz_note[ch] == note)) { m->nheld++; fingers++; }
     m->origin = m->fs ? m->cc74 : -1;
     tm[TM_STRIKE] = vel; tm[TM_PRESS] = m->fp ? m->press : 0; tm[TM_GLIDE] = m->fb ? m->bend : 0; tm[TM_SLIDE] = slide_of(m);
     if (mode_now == FPM_SHAPEFX || fx_layer) {           /* the pad's squares, from the bottom left: the effects in their order */
@@ -335,6 +403,7 @@ static void surf_note(int ch, int note, int down, float vel)
       fp_fx_live = fx_live_of(m->fp ? m->press : 0.0f);
       return;
     }
+    if (mode_now == FPM_FXPAD) { if (xz_of[ch] >= 0) xz_lift(ch); xz_down(ch, note); return; }
     if (mode_now == FPM_SHAPE) {
       if (xp_ch >= 0 && xp_ch != ch) fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0);
       xp_ch = ch; xp_part = fpp_keys_part(); fpp_st.shaping = 1;
@@ -359,8 +428,10 @@ static void surf_note(int ch, int note, int down, float vel)
     for (int k = 0; k < 8 && k < m->pn; k++) { int i = (m->pn - 1 - k) & 7; ref = m->ph[i]; if (now - m->pt[i] >= back) break; }
     if (ref >= 0) lift = f_clamp(0.2f + 1.5f * ref, 0.0f, 1.0f);
   }
-  int held = sfx_note[ch][note] || ct_find(SRC_MPE, ch, note) >= 0;
+  int xzh = xz_of[ch] >= 0 && xz_note[ch] == note;
+  int held = sfx_note[ch][note] || ct_find(SRC_MPE, ch, note) >= 0 || xzh;
   tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
+  if (xzh) xz_lift(ch);
   if (sfx_note[ch][note] && sfx_note[ch][note] != 255) {
     fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0);
     if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
@@ -375,6 +446,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
 {
   if (MC[ch].nheld > 0) fpp_st.tm[k == 0 ? TM_GLIDE : k == 1 ? TM_PRESS : TM_SLIDE] = v;
   if (mode_now == FPM_SHAPEFX || (fx_layer && sfx_held(ch))) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = fx_live_of(v); return; }
+  if (xz_of[ch] >= 0) { xz_move(ch); return; }
   if (mode_now == FPM_SHAPE) { if (ch == xp_ch) fp_send_audio(C_GLOBAL, xp_part, k, 0, v, 0); return; }
   for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && !CT[s].sus && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send_audio(C_BEND + k, s, 0, 0, v, 0);
 }
@@ -382,6 +454,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
 /* nothing may hang when the way to play changes, a controller says "all notes off" or the pad goes away */
 static void surface_reset(void)
 {
+  for (int c = 0; c < 16; c++) if (xz_of[c] >= 0) xz_lift(c);   /* (a latched zone stays) */
   for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; }
   fingers = 0; fx_src[FS_SURF] = 0; fp_fx_live = -1.0f;
   if (xp_ch >= 0) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
@@ -397,7 +470,7 @@ static void release_all(int hard)
   xp_ch = -1;
   surface_reset();
   fx_src[FS_KEYS] = 0;
-  if (hard) fx_latch = 0;
+  if (hard) { fx_latch = 0; xz_unlatch(); }
   fx_publish();
 }
 static void link_lost(void)
@@ -449,7 +522,7 @@ void fpp_midi(int status, int d1, int d2)
     else if (st == 0xD0) fp_send_audio(C_GLOBAL, kp, 1, 0, 0.72f + 0.28f * (float)d1 * (1.0f / 127.0f), 0);
     return;
   }
-  if (st == 0xE0) { m->bend = (float)((d1 | (d2 << 7)) - 8192) * (1.0f / 8192.0f) * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
+  if (st == 0xE0) { m->braw = (float)((d1 | (d2 << 7)) - 8192) * (1.0f / 8192.0f); m->bend = m->braw * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
   else if (st == 0xD0) { m->press = (float)d1 * (1.0f / 127.0f); m->fp = 1; m->ph[m->pn & 7] = m->press; m->pt[m->pn & 7] = now; m->pn++; surf_expr(ch, 1, m->press); }
   else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) fp_send_audio(C_PRESS, s, 0, 0, (float)d2 * (1.0f / 127.0f), 0); }
   else if (st == 0xB0 && d1 == 74) {
@@ -596,7 +669,7 @@ static void button(int b, int down)
     if (down) { fxbtn = 1; fx_used = 0; fx_t0 = now; }
     else {
       fxbtn = 0;
-      if (!fx_used && now - fx_t0 < (uint32_t)(int32_t)(SR * 0.5f) && fx_latch) { fx_latch = 0; fx_publish(); say(SAY_FX_OFF, 0); }   /* FX alone: the latched effects go */
+      if (!fx_used && now - fx_t0 < (uint32_t)(int32_t)(SR * 0.5f) && (fx_latch || xz_latch)) { fx_latch = 0; xz_unlatch(); fx_publish(); say(SAY_FX_OFF, 0); }   /* FX alone: the latched effects go (the FX PAD's too) */
     }
     fpp_st.fx_shift = fxbtn;
     break;
@@ -629,6 +702,8 @@ void fpp_init(float sr)
 {
   SR = sr > 8000.0f ? sr : 44100.0f;
   fp_fx_live = -1.0f; fp_fx_mask = 0; select_part(0);
+  for (int c = 0; c < 16; c++) xz_of[c] = -1;
+  for (int z = 0; z < FP_XY; z++) xz_own[z] = -1;
   fpp_st.layout = lay_now; fpp_st.bend_st = (int32_t)bend_learned;
   mode_now = fpp_set.mode; grid_prev = fpp_set.grid; mpe_prev = fpp_set.mpe;
 }

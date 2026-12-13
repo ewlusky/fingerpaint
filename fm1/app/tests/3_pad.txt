@@ -147,7 +147,11 @@ expect fingers 0
 tap ARP
 expect mode 4
 tap ARP
+expect mode 5
+expect kpage 6
+tap ARP
 expect mode 0
+expect kpage 0
 wait 4000
 expect live 0
 # a kit on the pad: the corner is its first drum. A note the grid cannot play changes the picture

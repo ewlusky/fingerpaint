@@ -77,6 +77,7 @@ static void params_in(int pend)
   fp_prm.fx_depth = pv(P_FXDEPTH); fp_prm.drive = pv(P_DRIVE); fp_prm.volume = pv(P_VOLUME);
   fp_prm.echo = pv(P_ECHO); fp_prm.reverb = pv(P_REVERB); fp_prm.after = pv(P_AFTER) > 0.5f;
   fp_prm.tempo = pvi(P_TEMPO);
+  for (int z = 0; z < FP_XY; z++) { int k = pvi(P_XY + z); fp_prm.xy_kind[z] = k < 0 ? 0 : k >= XY_KINDS ? XY_KINDS - 1 : k; }   /* 1.8: the FX PAD's zones */
   int lat = vibe_latency_out(); if (lat < 0) lat = 0;
   fp_prm.latency = lat + pend;                       /* (what the FIFO still holds is heard before this block too) */
 }

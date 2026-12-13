@@ -33,8 +33,13 @@ typedef struct {
     uint8_t tempo;                       /* beats a minute while no loop has set the tempo: 75..148 */
     uint8_t feel;                        /* 0 SOFT, 1 MEDIUM, 2 FIRM: the strike's curve, and the pad's sensitivities */
     uint8_t pad_notes;                   /* the 5 x 5: 0 every note, the scale lit; 1 the scale's notes only */
+    uint8_t xy[2];                       /* 1.5, the FX PAD's zones, a nibble each: what it is, XOR its place (0 0: FILTER,
+                                            REPEAT, DUB ECHO, SPACE, as settings saved before 1.5 have it: these two bytes
+                                            were the record's padding, so its size is as it was) */
 } fa_set_t;
+typedef char fa_set_size_kept[sizeof(fa_set_t) == 132 ? 1 : -1];
 static fa_set_t fa_set;
+static uint8_t fa_xyk[FP_XY];            /* the zones' kinds, unpacked (the FX PAD knob page turns these) */
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
 static uint8_t fa_here;                  /* a pad: linked (Bluetooth, USB) or heard on MIDI IN since the last link went */
 static uint8_t fa_mode;                  /* the way to play now: the saved one, or DUO while no pad is here and the saved
@@ -44,8 +49,8 @@ static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once th
                                             loops are written to the flash) */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N, FA_PG_CHECK = FA_PG_N };   /* (PAD CHECK: HOME held) */
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_XY, FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE", "FX PAD"};
 #define FA_TEMPO_LO 75
 #define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
@@ -297,6 +302,8 @@ static void fa_defaults(void)
         p->dice = 1;
         p->vdelay = 30;                                      /* MOTION: no glide, no vibrato or tremolo; when they come, after 0.36 s */
     }
+    for (i = 0; i < FP_XY; i++)                              /* the FX PAD: a filter, a repeat, a dub echo, a room */
+        fa_xyk[i] = (uint8_t)i;
 }
 
 static uint8_t fa_lim(uint32_t v, uint32_t max) { return (uint8_t)(v > max ? max : v); }
@@ -334,6 +341,10 @@ static void fa_load(void)                /* the saved settings, or the defaults 
     fa_set.tempo = (uint8_t)clamp((int32_t)fa_set.tempo, FA_TEMPO_LO, FA_TEMPO_HI);
     fa_set.feel = fa_lim(fa_set.feel, 2);           /* (settings saved before 1.3 have 0 here: SOFT, every note) */
     fa_set.pad_notes = fa_lim(fa_set.pad_notes, 1);
+    for (i = 0; i < FP_XY; i++) {
+        uint32_t k = ((uint32_t)fa_set.xy[i >> 1] >> (4u * (i & 1u)) & 15u) ^ i;
+        fa_xyk[i] = (uint8_t)(k < XY_KINDS ? k : i);
+    }
     for (i = 0; i < FP_PARTS; i++) {
         fa_part_t *p = &fa_set.part[i];
         p->sound = fa_lim(p->sound, FP_SOUNDS - 1);
@@ -365,6 +376,8 @@ static void fa_apply(void)
     uint32_t i;
     fa_mode = (uint8_t)fa_mode_for(fa_set.mode);
     fpp_set.mode = fa_mode;
+    if (fa_set.kpage == FA_KP_XY && fa_mode != FPM_FXPAD)   /* (the FX PAD's page: only while it is the way to play) */
+        fa_set.kpage = FA_KP_PLAY;
     fp_prm.slide_knob = !fa_here;                    /* (no pad: the keys do not slide, SLIDE is the slide) */
     fpp_set.keys_part = fa_set.keys_part;
     fpp_set.key_press = fa_set.key_press;
@@ -402,6 +415,12 @@ static void fa_apply(void)
         p->vdelay = (float)s->vdelay * 0.01f;
         p->trem = (float)s->trem * 0.01f;
     }
+    for (i = 0; i < FP_XY; i++) {
+        fa_xyk[i] = (uint8_t)(fa_xyk[i] < XY_KINDS ? fa_xyk[i] : i);
+        fp_prm.xy_kind[i] = fa_xyk[i];
+    }
+    fa_set.xy[0] = (uint8_t)((fa_xyk[0] ^ 0u) | (fa_xyk[1] ^ 1u) << 4);
+    fa_set.xy[1] = (uint8_t)((fa_xyk[2] ^ 2u) | (fa_xyk[3] ^ 3u) << 4);
     fp_prm.fx_depth = (float)fa_set.fx_depth * 0.01f;
     fp_prm.drive = (float)fa_set.drive * 0.01f;
     fp_prm.echo = (float)fa_set.echo * 0.01f;
@@ -810,6 +829,8 @@ static void fa_grid(uint32_t now)
     drums = fp_sound_is_drums(fp_prm.part[sel].sound);
     g = fpp_grid_n();
     key = (uint32_t)fx << 20 | (uint32_t)sel << 16 | (uint32_t)(fp_prm.part[sel].sound & 0xFFF) << 4 | (uint32_t)g;
+    if (!fx && fa_mode == FPM_FXPAD)                 /* (the FX PAD: its own screen, the part plays on the keys) */
+        key = 1u << 21 | 1u;
     /* the screen, worked out every pass and sent when it differs: a KEY, a SCALE or a layout that moves the notes
        changes the colours without changing the part, the sound or the grid's size (the key above then says which way
        to sweep: none, the colours change where they are) */
@@ -820,6 +841,19 @@ static void fa_grid(uint32_t now)
         n = 16;
         for (i = 0; i < 16; i++)
             w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | FA_FXCOL[i >> 2];
+    } else if (fa_mode == FPM_FXPAD) {   /* the FX PAD (FINGERPAINT GRID 5): four zones in their kinds' two colours, a
+                                            latched one pulsing with its place lit, and 'XYZ' 1 in pad word 24 */
+        n = 25;
+        for (i = 0; i < FP_XY; i++) {
+            uint32_t k = (uint32_t)fp_prm.xy_kind[i] < XY_KINDS ? (uint32_t)fp_prm.xy_kind[i] : 0u;
+            int lat = fp_xy[i].on == 2;
+            float x = fp_xy[i].x, y = fp_xy[i].y;
+            w[i] = FGRID_OWN | FGRID_LOOK(lat ? FGRID_PULSE : FGRID_SOLID) | FP_XY_COL[k][0];
+            w[8 + i] = FGRID_OWN | FP_XY_COL[k][1];
+            if (lat)
+                w[4 + i] = 0x80000000u | (uint32_t)(clamp((int32_t)(x * 255.0f), 0, 255) << 8) | (uint32_t)clamp((int32_t)(y * 255.0f), 0, 255);
+        }
+        w[24] = 0x58595A01u;
     } else if (drums) {
         n = g * g;
         for (i = 0; i < n; i++) {
@@ -844,13 +878,13 @@ static void fa_grid(uint32_t now)
         return;
     was_fx = (int)(fa_grid_key >> 20) & 1;
     was_sel = (int)(fa_grid_key >> 16) & 15;
-    sweep = fa_grid_key == 0xFFFFFFFFu ? FGRID_DOWN : fx && !was_fx ? FGRID_UP
+    sweep = fa_grid_key == 0xFFFFFFFFu || (key >> 21 & 1u) != (fa_grid_key >> 21 & 1u) ? FGRID_DOWN : fx && !was_fx ? FGRID_UP
           : sel != was_sel ? (sel == ((was_sel + 1) & (FP_PARTS - 1)) ? FGRID_RIGHT : FGRID_LEFT)
           : !fx && was_fx ? FGRID_DOWN : FGRID_NONE;
     fa_grid_key = key;
     fa_grid_h = h;
     fa_grid_n++;
-    if (!fx && !drums)
+    if (!fx && !drums && fa_mode != FPM_FXPAD)
         fgrid_colours(0xFFFFFFu, pc, 0x373744u);
     fgrid_screen(w, n, sweep);
 }
@@ -896,8 +930,14 @@ static void fa_pad(uint32_t now)
     fpad_want(FPAD_KEY, k);
     fpad_want(FPAD_OCTAVE, o);
     fpad_want(FPAD_SCALE, fpad_scale_id(fa_set.scale));
-    fpad_want(FPAD_BEND, BEND[fa_set.bend < 6u ? fa_set.bend : 0]);
-    fpad_want(FPAD_SLIDE_MODE, fa_set.slide_abs ? 0 : 2);   /* FROM THE MIDDLE: where the finger is; else from the touch */
+    if (fa_mode == FPM_FXPAD && !fpp_st.fx_layer) {  /* the FX PAD: the pad says where a finger is (X as a glide of 48, Y
+                                                        as the slide from the bottom), the player reads it so */
+        fpad_want(FPAD_BEND, 48);
+        fpad_want(FPAD_SLIDE_MODE, 0);
+    } else {
+        fpad_want(FPAD_BEND, BEND[fa_set.bend < 6u ? fa_set.bend : 0]);
+        fpad_want(FPAD_SLIDE_MODE, fa_set.slide_abs ? 0 : 2);   /* FROM THE MIDDLE: where the finger is; else from the touch */
+    }
     fpad_want(FPAD_MPE, fa_set.mpe == 2u ? 2 : 1);          /* (MPE OFF: the pad in single-channel mode, as asked) */
     fpad_feel(fa_set.feel);
     {
@@ -1104,10 +1144,13 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
                                                  {"GLIDE", "VIBRATO", "DELAY", "TREMOLO"},
                                                  {"PART 1", "PART 2", "PART 3", "PART 4"},
                                                  {"DEPTH", "ECHO", "REVERB", "DRIVE"},
-                                                 {"DENSITY", "DRIFT", "RATE", "STAY BARS"}};
+                                                 {"DENSITY", "DRIFT", "RATE", "STAY BARS"},
+                                                 {"ZONE 1", "ZONE 2", "ZONE 3", "ZONE 4"}};
     fa_part_t *p = &fa_set.part[part & 3];
     *name = NAME[page][i];
     switch (page) {
+    case FA_KP_XY:
+        return &fa_xyk[i & 3];
     case FA_KP_PLAY:
         return i == 0 ? &p->tone : i == 1 ? &p->space : i == 2 ? &p->press : &p->slide;
     case FA_KP_SOUND:
@@ -1125,6 +1168,8 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
 
 static int32_t fa_knob_max(int page, int i)          /* a knob runs 0..100, but a field's step and its paint's stay: a click each */
 {
+    if (page == FA_KP_XY)
+        return XY_KINDS - 1;
     return page != FA_KP_DICE || i < 2 ? 100 : i == 2 ? FP_RATES - 1 : FP_STAYS - 1;
 }
 
@@ -1139,7 +1184,9 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
         fa_ts(o, "PAD");
         return;
     }
-    if (page == FA_KP_DICE && i == 2) {              /* RATE: 1/4 .. 1/32 */
+    if (page == FA_KP_XY) {                          /* the FX PAD: what a zone is */
+        fa_ts(o, FP_XY_NAME[v < XY_KINDS ? v : 0u]);
+    } else if (page == FA_KP_DICE && i == 2) {       /* RATE: 1/4 .. 1/32 */
         fa_ts(o, FP_RATE_NAME[v < FP_RATES ? v : 0u]);
     } else if (page == FA_KP_DICE && i == 3) {       /* STAY BARS: 1 2 4 8 16 ALWAYS */
         static const uint8_t BARS[FP_STAYS] = {1, 2, 4, 8, 16, 0};
@@ -1169,9 +1216,12 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
-static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MOTION, MIX, FX, DICE and round */
+static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MOTION, MIX, FX, DICE and round (FX PAD after
+                                            DICE while the FX PAD is the way to play) */
 {
-    fa_set.kpage = (uint8_t)(((int32_t)fa_set.kpage + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N);
+    do
+        fa_set.kpage = (uint8_t)(((int32_t)fa_set.kpage + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N);
+    while (fa_set.kpage == FA_KP_XY && fa_mode != FPM_FXPAD);
     app_say("KNOBS", FA_KP_NAME[fa_set.kpage]);
 }
 
@@ -1433,6 +1483,10 @@ static void fa_input(uint32_t now)
                     fa_set.mode = fa_mode == FPM_DUO ? FPM_FIELD : FPM_DUO;
                 fa_dirty = 1;
                 fa_apply();
+                if (fa_mode == FPM_FXPAD)                /* (the FX PAD: the knobs say what its zones are) */
+                    fa_set.kpage = FA_KP_XY;
+                else if (fa_set.kpage == FA_KP_XY)
+                    fa_set.kpage = FA_KP_PLAY;
                 app_say("WAY TO PLAY", FPP_MODE_NAME[fa_mode]);
             }
             if (!down)
@@ -1559,6 +1613,33 @@ static int fa_paint_step(void)
     return alive;
 }
 
+/* the FX PAD: its four zones as the pad lays them out, each in its kind's colour (as bright as its effect is in) with
+ * its name; a finger where it is in its zone, as big as it presses; a latched zone framed in white */
+static void fa_xy_scene(void)
+{
+    int z;
+    for (z = 0; z < FP_XY; z++) {
+        uint32_t k = (uint32_t)fp_prm.xy_kind[z] < XY_KINDS ? (uint32_t)fp_prm.xy_kind[z] : 0u, c = FP_XY_COL[k][0];
+        float lv = fp_xy_level(z);
+        uint32_t l = 4u + (uint32_t)(lv * 12.0f);
+        int32_t x0 = (z & 1) ? 61 : 0, y0 = (z & 2) ? 61 : 0, on = fp_xy[z].on;
+        cv_rect(x0, y0, 59, 59, RGB(((c >> 16) & 255u) * l >> 4, ((c >> 8) & 255u) * l >> 4, (c & 255u) * l >> 4));
+        if (on == 2) {
+            cv_rect(x0, y0, 59, 2, C_WHITE);
+            cv_rect(x0, y0 + 57, 59, 2, C_WHITE);
+            cv_rect(x0, y0, 2, 59, C_WHITE);
+            cv_rect(x0 + 57, y0, 2, 59, C_WHITE);
+        }
+        cv_text(x0 + 4, y0 + 4, &FONT_XS, FP_XY_NAME[k], lv > 0.5f ? C_BLACK : C_GRAY);
+        if (on) {
+            float x = fp_xy[z].x, y = fp_xy[z].y, p = fp_xy[z].z;
+            int32_t px = x0 + 6 + (int32_t)((x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x) * 46.0f);
+            int32_t py = y0 + 52 - (int32_t)((y < 0.0f ? 0.0f : y > 1.0f ? 1.0f : y) * 46.0f);
+            fa_disc(px, py, 3 + (int32_t)((p < 0.0f ? 0.0f : p > 1.0f ? 1.0f : p) * 7.0f), C_WHITE);
+        }
+    }
+}
+
 /* the pad as it is played: its grid with the scale lit (a kit: its drums; SHAPE FX: the effects), the paint, a dot
  * for every sounding note – as big as it is pressed, moved by its glide, in its part's colour */
 static void fa_pad_scene(void)
@@ -1566,6 +1647,10 @@ static void fa_pad_scene(void)
     int g = fpp_grid_n(), cs = FA_PAD / g, sel = fp_sel & 3, mode = fa_mode, c, r, i;
     int kit = fp_sound_is_drums(fa_set.part[sel].sound);
     uint32_t mask = fp_fx_mask;
+    if (mode == FPM_FXPAD && !fpp_st.fx_layer) {
+        fa_xy_scene();
+        return;
+    }
     for (r = 0; r < g; r++)
         for (c = 0; c < g; c++) {
             int idx = c + r * g, x = c * cs, y = FA_PAD - (r + 1) * cs, lit = 0;
@@ -1649,6 +1734,15 @@ static void fa_draw_pad(int all)
     h = fa_h(h, (uint32_t)(fa_set.grid_oct + 8));
     h = fa_h(h, fa_set.part[fp_sel & 3].sound);
     h = fa_h(h, fa_mode == FPM_SHAPEFX ? fp_fx_mask : 0u);
+    h = fa_h(h, (uint32_t)fpp_st.fx_layer);
+    if (fa_mode == FPM_FXPAD) {                      /* (the zones: what they are, and while one is in, every frame) */
+        int z;
+        for (z = 0; z < FP_XY; z++) {
+            h = fa_h(h, (uint32_t)fp_prm.xy_kind[z] << 2 | (uint32_t)fp_xy[z].on);
+            if (fp_xy[z].on || fp_xy_level(z) > 0.0f)
+                alive = 1;
+        }
+    }
     if (!all && !alive && h == fa_ui.h_pad)
         return;
     fa_ui.h_pad = alive ? 0u : h;        /* (once more when it has all faded) */
@@ -1745,7 +1839,10 @@ static void fa_draw_knobs(uint32_t now, int all)
         int off = !fa_here && fa_set.kpage == FA_KP_SOUND && i == 2;   /* BEND with no pad: greyed */
         fa_knob_text(&t, fa_set.kpage, i, *p);
         cv_text(6 + i * 60, 3, &FONT_XS, name, off ? C_DIM : fa_set.kpage == FA_KP_MIX ? fa_col(i, 13u) : C_GRAY);
-        cv_text(6 + i * 60, 15, &FONT_B, t.t, off ? C_DIM : lit[i] ? C_WHITE : C_HI);
+        {
+            const felucca_font_t *f = text_w(&FONT_B, t.t) > 54 ? &FONT_XS : &FONT_B;   /* a long name (DUB ECHO): smaller */
+            cv_text(6 + i * 60, f == &FONT_B ? 15 : 16, f, t.t, off ? C_DIM : lit[i] ? C_WHITE : C_HI);
+        }
     }
     cv_blit(0, 156);
 }
@@ -1769,7 +1866,21 @@ static void fa_draw_status(uint32_t now, int all)
         }
     /* the first line */
     fa_t0(&a);
-    if (nfx) {
+    for (i = 0; i < FP_XY * 2 && first < 0 && !nfx; i++) {   /* the FX PAD: a zone a finger is on, else a latched one */
+        int z = i % FP_XY;
+        if (fp_xy[z].on == (i < FP_XY ? 1 : 2)) {
+            uint32_t k = (uint32_t)fp_prm.xy_kind[z] < XY_KINDS ? (uint32_t)fp_prm.xy_kind[z] : 0u;
+            fa_ts(&a, FP_XY_NAME[k]);
+            fa_ts(&a, i < FP_XY ? " " : " LATCHED ");
+            fa_ti(&a, clamp((int32_t)(fp_xy[z].x * 99.0f + 0.5f), 0, 99));
+            fa_ts(&a, " / ");
+            fa_ti(&a, clamp((int32_t)(fp_xy[z].y * 99.0f + 0.5f), 0, 99));
+            first = FP_FX + z;
+        }
+    }
+    if (first >= FP_FX) {
+        nfx = 0;
+    } else if (nfx) {
         fa_ts(&a, "FX ");
         fa_ts(&a, FP_FX_NAME[first]);
         if (nfx > 1) {
@@ -1813,7 +1924,7 @@ static void fa_draw_status(uint32_t now, int all)
         fa_ui.h_sta = h;
         cv_begin(240, 24, C_BLACK);
         cv_rect(0, 0, 240, 1, C_LINE);
-        cv_text(6, 6, &FONT_XS, a.t, nfx ? C_HI : C_GRAY);
+        cv_text(6, 6, &FONT_XS, a.t, nfx || first >= FP_FX ? C_HI : C_GRAY);
         cv_text(234 - text_w(&FONT_XS, b.t), 6, &FONT_XS, b.t, C_AMB);
         cv_blit(0, 190);
     }
@@ -2153,6 +2264,16 @@ int app_expect(const char *what, int *got)
         }
     if (!strcmp(what, "live"))
         *got = live;
+    else if (!strncmp(what, "xyon", 4))             /* the FX PAD's zone N: 0 off, 1 a finger, 2 latched */
+        *got = fp_xy[i].on;
+    else if (!strncmp(what, "xykind", 6))           /* what zone N is (XY_*) */
+        *got = fp_prm.xy_kind[i];
+    else if (!strncmp(what, "xyx", 3))              /* where its finger is, 0..100 */
+        *got = (int)(fp_xy[i].x * 100.0f + 0.5f);
+    else if (!strncmp(what, "xyy", 3))
+        *got = (int)(fp_xy[i].y * 100.0f + 0.5f);
+    else if (!strcmp(what, "gridxy"))               /* the pad's screen is the FX PAD's zones */
+        *got = fa_grid_key == (1u << 21 | 1u);
     else if (!strcmp(what, "vnote"))
         *got = first < 0 ? -1 : fp_st.v_note[first];
     else if (!strcmp(what, "vpart"))
