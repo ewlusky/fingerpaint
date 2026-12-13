@@ -20,125 +20,8 @@ Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played b
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
 gets its vibrato late, then the effects and the dice).
 
-**What is new in 1.7.0**: **CLK IN**. A modular's clock (or your taps) on the VIBE's rear CLK IN now leads
-FINGERPAINT as a DAW does: before there is a loop the fields play at its tempo and on its beats, a first loop begins on
-the bar you press REC in and is 1, 2, 4 or 8 bars of it, and from then on the loops are held on its pulses, gently
-(never more than 3 % faster or slower, so nothing jumps and no note is cut): a clock that wanders a little is followed,
-pass after pass. PLAY starts the loops where the clock's bars are. Sixteenths, quarter-note taps and a clock of 24 a
-quarter are told apart by themselves. With no pulses the sound is the same as 1.6.0's. See
-[CLK IN](#clk-in-a-modulars-clock-leads-vibe).
-
-**What is new in 1.6.0** (released 11 December 2026): **CV OUT and GATE OUT**. FINGERPAINT plays a modular from the VIBE's rear jacks: GATE
-OUT opens while a note of the selected part is held (its loop's notes too), and CV OUT follows its newest note's pitch,
-1 V an octave, with the glide and the bend your finger gives it, so a slide on the pad is a slide on the oscillator.
-**CV out** (SETUP, SHIFT, encoder 3) can send the finger's press or its slide instead. The sound is the same as
-1.5.1's. See [CV OUT and GATE OUT](#cv-out-and-gate-out-vibe).
-
-**What is new in 1.5.1** (released 11 December 2026): the kits are balanced drum by drum, so the crash no longer drowns the kick and the snare
-and clap sit up in the mix (each drum within about 1 LU of where a drum machine puts it, the kick unchanged); and a
-Lightpad's colours follow KEY and SCALE as you change them.
-
-**What is new in 1.5.0** (released 11 December 2026): **LIVE**. Sing, whistle or play one note into IN 1 and FINGERPAINT turns it into the
-selected part's sound: every key, every pad and grid square, and every loop that part already has, plays your note
-at its own pitch, with pressure, slide and glide on it. It hears where your note begins, stops when you stop, finds
-its pitch and, when you held one note, loops it so a held key holds it. The take is kept: after a restart it is
-still there. On the SOUND page it is the seventh tab, **LIVE** (K2 three times), and on the stage the **LIVE** button
-beside the sound. See [LIVE](#live-sing-or-play-into-in-1-vibe).
-
-**What is new in 1.4.0** (released 10 December 2026): your own sample packs, FINGERPAINT's own program on the
-Lightpad, a PAD FEEL that runs the right way, and every knob with a job.
-
-- **PACKS** (the SOUND page's sixth tab, or K2 there) plays **SFZ instruments and ROLI NOISE packs from your own
-  folder**: the VIBE's card or a stick, or the folder you give the browser or the plugin. Each part has its own slot, so
-  four parts can hold four pack sounds. NOISE packs come with NOISE's layout and colours: melodic sounds with their
-  STRIKE, PRESS, GLIDE, SLIDE and LIFT wiring, kits pad for pad with their velocity layers. Nothing of a pack is built
-  into the firmware. See [Packs](#packs-your-own-sample-packs-noise-style-vibe-sdk-13).
-- **The Lightpad runs FINGERPAINT GRID**, FINGERPAINT's own program (details under 1.3.3 below): every part has its
-  own screen in NOISE's colours, the lightest tap plays at once and glows, and the side button held turns the pad into
-  the sixteen effects.
-- **PAD FEEL runs the right way.** On the Lightpad a lower press setting is the more sensitive one, so SOFT now sets
-  press 40 (it set 127, the least sensitive). Checked on a real pad: medium taps give about four to five times the
-  pressure they gave before, so pressure, trails and the sound's answer to pressure come in much sooner.
-- Everything in 1.3.2 and 1.3.3 below: every knob does something on every sound, and the fixes from a code review.
-
-**1.3.3**: every knob now does something on every sound. A knob audit (each knob at 0 against 1)
-found some that did next to nothing, and each one has a job now. Where they sit in the middle, which is how FINGERPAINT
-starts, nothing sounds different, the demo included:
-
-- **SPACE** past the middle also gives the dry sounds an echo and a room of their own: the basses and the kits had
-  almost none to turn up.
-- **ATTACK** on a kit: left of the middle the hit gets harder (a click, and a deeper pitch drop in the kick and toms);
-  right of it the hit gets softer (it fades in, up to 40 ms, like brushes). On every other sound, ATTACK's right half
-  now reaches at least 150 ms, also on sounds whose own attack is a click.
-- **DEPTH** in the seven effects that ignored it (REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE, FREEZE): left of the
-  middle the effect is blended with what plays. Right of the middle the effect is pushed further: a repeat, REVERSE
-  and HALF go lower (an octave at the far right), DOUBLE higher, and FREEZE sinks what plays under the frozen room.
-  Pressing on an effect does not bend the pitch: a press as you play leaves a repeat, REVERSE and HALF in tune, and
-  only a firm press, held a moment, drops them (DOUBLE: lifts it) a whole octave, with a quick glide; a hard strike
-  that settles does not. FREEZE goes deeper with pressure.
-- **DEPTH in PUMP**: left of the middle a light, quick dip on the beat; right of it the full pump, all the way down on
-  the beat and back only by the next one.
-- **REVERB** (FX page) is the room's size as well as its level: left of the middle a smaller room with a shorter tail,
-  right of it a bigger one with a tail about twice as long. SPACE is how much of a part goes into it.
-- **The Lightpad runs FINGERPAINT's own program** (FINGERPAINT GRID, `pad/`), loaded into its memory every time it
-  links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
-  ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
-  by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
-  pad. The lightest tap plays at once (at about a quarter, as NOISE) and glows; light touches count for more (a feather tap
-  carries no strength at all, the pad's own reading, so it never waits for one). The side button
-  is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
-  harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
-  works as in 1.3.
-
-The room's fit at very high host rates (1.3.2) now lives in the shared engine itself, so the FM-1 edition has it too.
-Up to 192 kHz, and on the FM-1, the room is laid out exactly as before.
-
-**1.3.2** changes no sound: all the test scenarios give the same samples as
-1.3.1. It is what a code review and hours of random playing under memory checkers found. A host running at
-352.8 or 384 kHz made the room write past its memory (its eight lines are now laid out to fit at any rate), and one
-note whose velocity arrived as "not a number" from a host silenced FINGERPAINT until it was loaded again (every value
-a host sends is now made a number on the way in). `test/host_test.sh` checks both, and GitHub builds and tests the
-VIBE edition on every push (the `vibe-build` workflow).
-
-**What is new in 1.3.1: MIDI OUT.** SETUP, SHIFT, encoder 2. What sounds goes out as MPE, the way a Lightpad sends
-it: each note on a channel of its own (2 to 16), its glide as pitch bend (48 semitones), its slide as controller 74,
-its press as channel pressure, its lift as the note-off's velocity. The loops' notes and the demo's too, so a DAW track
-records a whole performance and any MPE synth can play it (in the plugin it is the plugin's MIDI output). ALL PARTS,
-NO DRUMS, or THIS PART (the one selected: a part a track). A note lasts as long as its finger, also where
-FINGERPAINT's own sound has died away first. See [MIDI out](#midi-out).
-
-**What is new in 1.3 (the Lightpad overhaul, after a first real playtest on the pad):**
-
-- **It sets the pad up.** A Lightpad keeps whatever an app last gave it (Evan's was on one MIDI channel: no glide, no
-  pressure). FINGERPAINT asks for it in ROLI's BLOCKS SysEx and, once it answers, sets MPE on channels 2 to 16, bend 48,
-  slide counted from the touch, **PAD FEEL** (SETUP, SHIFT: SOFT lets the lightest touch through), and the grid, key,
-  scale and octave the screen shows, so the pad's own lights agree. It reads them back; SETUP says how the pad stands.
-  A kit gets the 4 x 4, the rest the 5 x 5, as ROLI's NOISE lays them out. The pad's **side button** is the next part.
-  In the web player and the plugin this needs nothing more than the pad's MIDI port: the SysEx goes out to it.
-- **The 1.3 engine** (shared with the FM-1 edition): light touches are heard (the lightest about 12 dB under the
-  hardest, not 23), leaning in swells every melodic sound by 9 dB or more, every sound answers all five touches, and
-  the sixteen effects follow pressure from the effect's own depth upward.
-- **Sustain:** CC 64 from any controller keeps what you let go ringing until it comes up.
-- **A pad left on one channel still expresses:** its slide reaches the keys' part as well as its bend and pressure.
-- **The stage plays like a Lightpad:** a square struck near its edge is harder than in its middle, held it leans in,
-  let go while still it rings on and flicked off it stops short. With nothing recorded a big **PLAY THE DEMO** button
-  sits on the grid (or press SPACE).
-- **Level:** 4 dB lower than 1.2.1, and the output limiter now watches the true peak (between the samples, as
-  ITU-R BS.1770 measures it): nothing passes -1 dBTP, also in an MP3.
-
-**What is new in 1.1:** FIELD, the fifth way to play (what you play stays painted and plays on by itself); DICE
-(DENSITY, DRIFT and a dice number for every part); MOTION (a glide between notes and a vibrato and tremolo that come
-late, as in a chip-game lead); thirty sounds instead of twenty; every value on exactly one knob. Settings saved by
-1.0 are taken over.
-
-**1.2.1:** with nothing recorded, the display and the stage say that PLAY plays the demo, and the web player's panel
-leads with it; a cheat sheet for the web player (`cheatsheet.html`); a
-[60-second video](https://evanlusky.com/fm1/vibes/fingerpaint/demo.mp4) rendered from the firmware itself.
-
-**What is new in 1.2:** PLAY with nothing recorded plays a 24-second demo built of real loops (play a note and the
-loops are yours to layer on; STOP or CLEAR ends it); a FIELD now listens to the order you play in and plays on in that style; in a
-DAW it follows the tempo, lays loops on the DAW's bars and starts, stops and jumps with it; HOME's help fits on two
-pages.
+**New in 1.7.0:** a modular's clock on the VIBE's rear **CLK IN** leads the loops. What changed in every
+version is in [Version history](#version-history) at the end.
 
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
 by Bluetooth MIDI or USB (8 voices, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
@@ -182,6 +65,27 @@ with SHIFT + STOP twice. The demo sets the four parts' sounds and a few FIELD an
 
 No pad at hand? Click and drag on the stage's grid: sideways glides, up and down slides, holding leans in, the mouse
 wheel presses harder. The VIBE's keys play too.
+
+## What FINGERPAINT does with the VIBE
+
+| On the VIBE | In FINGERPAINT |
+|---|---|
+| MIDI in: an MPE pad, any MPE controller, plain keys | every finger is its own voice, shaped by how it strikes, presses, glides, slides and lifts; a ROLI Lightpad on the MIDI out is set up by itself (MPE, its sensitivities, the grid, key and scale) |
+| The 480 × 320 touch screen | the page's values, the four parts and their loops; a tab opens, the grid plays, a part's tile is its loop button, a value drags |
+| Sixteen pads | the sixteen punch-in effects while held (double tap: latch) |
+| The keys | notes, or in PAINT the loop buttons and effects |
+| Encoders 1 to 4 and DATA | the four values of the page (SHIFT: its second row); DATA picks the effect F5 punches and walks PACKS |
+| The audio input (IN 1) | LIVE: a note you sing or play becomes the selected part's sound, tuned and looped |
+| Media: card, stick, folder | PACKS: ROLI NOISE packs and any folder of `.sfz` files, one sound per part |
+| The stage (Playground, plugin) | the whole instrument at 960 × 540: the grid plays with the mouse or a finger, the parts, the effects, PLAY THE DEMO |
+| MIDI out | what sounds, as MPE, the way a Lightpad sends it |
+| The DAW or a MIDI clock | the tempo, the bars, start and stop: loops land where the song is |
+| CV OUT, GATE OUT | the selected part to a modular: the gate while a note is held, CV its pitch at 1 V an octave with the glide (or the press, or the slide) |
+| CLK IN | a modular's clock, or your taps, leads the tempo and the loops |
+| VIBE FM Link | an FM-1's keys, pads, knobs and buttons play FINGERPAINT, and its screen shows the parts and their loops |
+| A pedal | switch: the selected part's loop button (held: undo); expression: effect depth |
+| Any sample rate | 22.05 to 192 kHz in any block size; half the voices on a second core where the host has one |
+| HOME | what every control does on this page |
 
 ## What the pad does
 
@@ -612,6 +516,130 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
   and long echo times halve (the engine's lines are 192 kHz long).
 - Nothing clips: a limiter keeps the true peak (the one between the samples too) under -1.5 dB and gives the level
   back in 60 ms. DRIVE saturates at the same loudness.
+
+## Version history
+
+Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.7.0**: **CLK IN**. A modular's clock (or your taps) on the VIBE's rear CLK IN now leads
+FINGERPAINT as a DAW does: before there is a loop the fields play at its tempo and on its beats, a first loop begins on
+the bar you press REC in and is 1, 2, 4 or 8 bars of it, and from then on the loops are held on its pulses, gently
+(never more than 3 % faster or slower, so nothing jumps and no note is cut): a clock that wanders a little is followed,
+pass after pass. PLAY starts the loops where the clock's bars are. Sixteenths, quarter-note taps and a clock of 24 a
+quarter are told apart by themselves. With no pulses the sound is the same as 1.6.0's. See
+[CLK IN](#clk-in-a-modulars-clock-leads-vibe).
+
+**What is new in 1.6.0** (released 11 December 2026): **CV OUT and GATE OUT**. FINGERPAINT plays a modular from the VIBE's rear jacks: GATE
+OUT opens while a note of the selected part is held (its loop's notes too), and CV OUT follows its newest note's pitch,
+1 V an octave, with the glide and the bend your finger gives it, so a slide on the pad is a slide on the oscillator.
+**CV out** (SETUP, SHIFT, encoder 3) can send the finger's press or its slide instead. The sound is the same as
+1.5.1's. See [CV OUT and GATE OUT](#cv-out-and-gate-out-vibe).
+
+**What is new in 1.5.1** (released 11 December 2026): the kits are balanced drum by drum, so the crash no longer drowns the kick and the snare
+and clap sit up in the mix (each drum within about 1 LU of where a drum machine puts it, the kick unchanged); and a
+Lightpad's colours follow KEY and SCALE as you change them.
+
+**What is new in 1.5.0** (released 11 December 2026): **LIVE**. Sing, whistle or play one note into IN 1 and FINGERPAINT turns it into the
+selected part's sound: every key, every pad and grid square, and every loop that part already has, plays your note
+at its own pitch, with pressure, slide and glide on it. It hears where your note begins, stops when you stop, finds
+its pitch and, when you held one note, loops it so a held key holds it. The take is kept: after a restart it is
+still there. On the SOUND page it is the seventh tab, **LIVE** (K2 three times), and on the stage the **LIVE** button
+beside the sound. See [LIVE](#live-sing-or-play-into-in-1-vibe).
+
+**What is new in 1.4.0** (released 10 December 2026): your own sample packs, FINGERPAINT's own program on the
+Lightpad, a PAD FEEL that runs the right way, and every knob with a job.
+
+- **PACKS** (the SOUND page's sixth tab, or K2 there) plays **SFZ instruments and ROLI NOISE packs from your own
+  folder**: the VIBE's card or a stick, or the folder you give the browser or the plugin. Each part has its own slot, so
+  four parts can hold four pack sounds. NOISE packs come with NOISE's layout and colours: melodic sounds with their
+  STRIKE, PRESS, GLIDE, SLIDE and LIFT wiring, kits pad for pad with their velocity layers. Nothing of a pack is built
+  into the firmware. See [Packs](#packs-your-own-sample-packs-noise-style-vibe-sdk-13).
+- **The Lightpad runs FINGERPAINT GRID**, FINGERPAINT's own program (details under 1.3.3 below): every part has its
+  own screen in NOISE's colours, the lightest tap plays at once and glows, and the side button held turns the pad into
+  the sixteen effects.
+- **PAD FEEL runs the right way.** On the Lightpad a lower press setting is the more sensitive one, so SOFT now sets
+  press 40 (it set 127, the least sensitive). Checked on a real pad: medium taps give about four to five times the
+  pressure they gave before, so pressure, trails and the sound's answer to pressure come in much sooner.
+- Everything in 1.3.2 and 1.3.3 below: every knob does something on every sound, and the fixes from a code review.
+
+**1.3.3**: every knob now does something on every sound. A knob audit (each knob at 0 against 1)
+found some that did next to nothing, and each one has a job now. Where they sit in the middle, which is how FINGERPAINT
+starts, nothing sounds different, the demo included:
+
+- **SPACE** past the middle also gives the dry sounds an echo and a room of their own: the basses and the kits had
+  almost none to turn up.
+- **ATTACK** on a kit: left of the middle the hit gets harder (a click, and a deeper pitch drop in the kick and toms);
+  right of it the hit gets softer (it fades in, up to 40 ms, like brushes). On every other sound, ATTACK's right half
+  now reaches at least 150 ms, also on sounds whose own attack is a click.
+- **DEPTH** in the seven effects that ignored it (REPEAT 1, 1/2 and 1/4, REVERSE, HALF, DOUBLE, FREEZE): left of the
+  middle the effect is blended with what plays. Right of the middle the effect is pushed further: a repeat, REVERSE
+  and HALF go lower (an octave at the far right), DOUBLE higher, and FREEZE sinks what plays under the frozen room.
+  Pressing on an effect does not bend the pitch: a press as you play leaves a repeat, REVERSE and HALF in tune, and
+  only a firm press, held a moment, drops them (DOUBLE: lifts it) a whole octave, with a quick glide; a hard strike
+  that settles does not. FREEZE goes deeper with pressure.
+- **DEPTH in PUMP**: left of the middle a light, quick dip on the beat; right of it the full pump, all the way down on
+  the beat and back only by the next one.
+- **REVERB** (FX page) is the room's size as well as its level: left of the middle a smaller room with a shorter tail,
+  right of it a bigger one with a tail about twice as long. SPACE is how much of a part goes into it.
+- **The Lightpad runs FINGERPAINT's own program** (FINGERPAINT GRID, `pad/`), loaded into its memory every time it
+  links, the way ROLI's NOISE app drove it: never saved as the pad's default and never its firmware, so unplugged it is
+  ROLI's own again. Every part has its own screen: a kit's pads each a colour, a melodic part in a two-colour gradient
+  by note with the root white and the notes outside the scale dim, as NOISE colours them. A new part sweeps across the
+  pad. The lightest tap plays at once (at about a quarter, as NOISE) and glows; light touches count for more (a feather tap
+  carries no strength at all, the pad's own reading, so it never waits for one). The side button
+  is FINGERPAINT's: a quick press is the next part, as before; held, the pad is the sixteen effects (a square each,
+  harder = deeper) while what you play rings on, and letting go plays again. A pad that will not take the program
+  works as in 1.3.
+
+The room's fit at very high host rates (1.3.2) now lives in the shared engine itself, so the FM-1 edition has it too.
+Up to 192 kHz, and on the FM-1, the room is laid out exactly as before.
+
+**1.3.2** changes no sound: all the test scenarios give the same samples as
+1.3.1. It is what a code review and hours of random playing under memory checkers found. A host running at
+352.8 or 384 kHz made the room write past its memory (its eight lines are now laid out to fit at any rate), and one
+note whose velocity arrived as "not a number" from a host silenced FINGERPAINT until it was loaded again (every value
+a host sends is now made a number on the way in). `test/host_test.sh` checks both, and GitHub builds and tests the
+VIBE edition on every push (the `vibe-build` workflow).
+
+**What is new in 1.3.1: MIDI OUT.** SETUP, SHIFT, encoder 2. What sounds goes out as MPE, the way a Lightpad sends
+it: each note on a channel of its own (2 to 16), its glide as pitch bend (48 semitones), its slide as controller 74,
+its press as channel pressure, its lift as the note-off's velocity. The loops' notes and the demo's too, so a DAW track
+records a whole performance and any MPE synth can play it (in the plugin it is the plugin's MIDI output). ALL PARTS,
+NO DRUMS, or THIS PART (the one selected: a part a track). A note lasts as long as its finger, also where
+FINGERPAINT's own sound has died away first. See [MIDI out](#midi-out).
+
+**What is new in 1.3 (the Lightpad overhaul, after a first real playtest on the pad):**
+
+- **It sets the pad up.** A Lightpad keeps whatever an app last gave it (Evan's was on one MIDI channel: no glide, no
+  pressure). FINGERPAINT asks for it in ROLI's BLOCKS SysEx and, once it answers, sets MPE on channels 2 to 16, bend 48,
+  slide counted from the touch, **PAD FEEL** (SETUP, SHIFT: SOFT lets the lightest touch through), and the grid, key,
+  scale and octave the screen shows, so the pad's own lights agree. It reads them back; SETUP says how the pad stands.
+  A kit gets the 4 x 4, the rest the 5 x 5, as ROLI's NOISE lays them out. The pad's **side button** is the next part.
+  In the web player and the plugin this needs nothing more than the pad's MIDI port: the SysEx goes out to it.
+- **The 1.3 engine** (shared with the FM-1 edition): light touches are heard (the lightest about 12 dB under the
+  hardest, not 23), leaning in swells every melodic sound by 9 dB or more, every sound answers all five touches, and
+  the sixteen effects follow pressure from the effect's own depth upward.
+- **Sustain:** CC 64 from any controller keeps what you let go ringing until it comes up.
+- **A pad left on one channel still expresses:** its slide reaches the keys' part as well as its bend and pressure.
+- **The stage plays like a Lightpad:** a square struck near its edge is harder than in its middle, held it leans in,
+  let go while still it rings on and flicked off it stops short. With nothing recorded a big **PLAY THE DEMO** button
+  sits on the grid (or press SPACE).
+- **Level:** 4 dB lower than 1.2.1, and the output limiter now watches the true peak (between the samples, as
+  ITU-R BS.1770 measures it): nothing passes -1 dBTP, also in an MP3.
+
+**What is new in 1.1:** FIELD, the fifth way to play (what you play stays painted and plays on by itself); DICE
+(DENSITY, DRIFT and a dice number for every part); MOTION (a glide between notes and a vibrato and tremolo that come
+late, as in a chip-game lead); thirty sounds instead of twenty; every value on exactly one knob. Settings saved by
+1.0 are taken over.
+
+**1.2.1:** with nothing recorded, the display and the stage say that PLAY plays the demo, and the web player's panel
+leads with it; a cheat sheet for the web player (`cheatsheet.html`); a
+[60-second video](https://evanlusky.com/fm1/vibes/fingerpaint/demo.mp4) rendered from the firmware itself.
+
+**What is new in 1.2:** PLAY with nothing recorded plays a 24-second demo built of real loops (play a note and the
+loops are yours to layer on; STOP or CLEAR ends it); a FIELD now listens to the order you play in and plays on in that style; in a
+DAW it follows the tempo, lays loops on the DAW's bars and starts, stops and jumps with it; HOME's help fits on two
+pages.
 
 ## Licence
 
