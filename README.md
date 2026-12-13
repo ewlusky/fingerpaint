@@ -18,8 +18,9 @@ Lightpad too.
 ![the stage](media/stage-lead.png)
 
 Watch: [media/fingerpaint-in-60-seconds.mp4](media/fingerpaint-in-60-seconds.mp4) (57 s, sound and picture
-straight from 1.7.2, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
-DICE, then one note sung into IN 1 and the lead's loop singing it back; the voice is made up for the video).
+straight from 1.8.0, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
+the FX PAD's zones (a filter swept, a repeat climbing, a room latched, a dub echo thrown), then one note sung into IN 1
+and the lead's loop singing it back; the voice is made up for the video).
 
 Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played by a script the way the pad plays:
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
