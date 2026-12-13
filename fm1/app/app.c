@@ -12,6 +12,7 @@
 #include "fpm_play.h"
 #include "fpm_pad.h"
 #include "fpm_grid.h"
+#include "spk_voice.h"                 /* the built-in speaker's voice (PIKOVIBE's, measured on an FM-1) */
 
 /* ---------------------------------------------------------------- settings --- */
 #define FA_MAGIC 0x46504133u             /* the settings record; another magic loads the defaults */
@@ -140,6 +141,13 @@ static volatile uint32_t fa_over_n;      /* blocks that took too long */
 static volatile uint8_t fa_speaker;      /* nothing in the headphone jack: the built-in speaker plays, and it plays the left
                                             channel only (measured 12-10: PAN R50 silent, PAN C as loud as L50), so the
                                             render goes out as one channel, both sides the same (the USB recording too) */
+static float fa_fold;                    /* that fold, glided: 0 stereo .. 0.5 mono */
+static spk_voice_t fa_sv;                /* the speaker's voice (spk_voice.h): the jack empty and no computer recording. What
+                                            the speaker can't play (under 270 Hz) out, half its 590 Hz bump, +7 dB, and a
+                                            limiter that only acts near the top of MASTER */
+static float fa_sv_buf[APP_BLOCK];
+static uint8_t fa_sv_on;                 /* fa_sv runs (else it starts afresh: its state would be stale) */
+static float fa_vmix;                    /* the voice's share, glided 0..1 */
 
 static void fa_job(uint32_t arg)         /* the second core's share: five voices, into a bus of their own */
 {
@@ -190,8 +198,8 @@ static void fa_sx_in(uint32_t pkt, uint32_t cin)
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t pkt, i;
-    int port, on2, mono = fa_speaker;
-    float gain = (float)master_q12 * (8300000.0f / 4096.0f);
+    int port, on2, spk = fa_speaker, sv;
+    float gain = (float)master_q12 * (8300000.0f / 4096.0f), gm;
     if (n > APP_BLOCK)
         n = APP_BLOCK;
     fpp_block((int)n);                               /* the panel's events, the settings, the held buttons */
@@ -214,13 +222,38 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (!on2 || plat_cpu2_wait() != 0)
         fa_job(0);                                   /* one core: its share here */
     fp_block_end(fa_l, fa_r);
+    sv = spk && !plat_usb_audio_rec();               /* a computer records the USB audio before MASTER and the speaker: it
+                                                        gets the sound as it is (folded, with the jack empty) */
+    if (sv || fa_vmix > 0.0005f) {
+        if (!fa_sv_on) {
+            spk_voice_init(&fa_sv);
+            fa_sv_on = 1;
+        }
+        gm = gain > fa_gain ? gain : fa_gain;        /* MASTER as it is or where it glides to, the louder: the voice runs
+                                                        before it, so it limits only what would clip at the output */
+        fa_sv.ceiling = gm * 16.0f > 8300000.0f ? SV_CEIL * (8300000.0f / gm) : SV_CEIL * 16.0f;
+        for (i = 0; i < n; i++)
+            fa_sv_buf[i] = 0.5f * (fa_l[i] + fa_r[i]);
+        spk_voice_block(&fa_sv, fa_sv_buf, (int)n);
+    } else {
+        fa_sv_on = 0;
+        fa_vmix = 0.0f;
+    }
     for (i = 0; i < n; i++) {
-        float l, r;
+        float l, r, d;
         fa_gain += (gain - fa_gain) * 0.004f;
-        l = fa_l[i] * fa_gain;
-        r = fa_r[i] * fa_gain;
-        if (mono)                                    /* (the speaker: what is panned right and the echo's right repeats too) */
-            l = r = 0.5f * (l + r);
+        fa_fold += ((spk ? 0.5f : 0.0f) - fa_fold) * 0.004f;
+        d = (fa_r[i] - fa_l[i]) * fa_fold;           /* mono: each side (l + r) / 2, so what is panned right and the echo's
+                                                        right repeats are heard on the speaker too */
+        l = fa_l[i] + d;
+        r = fa_r[i] - d;
+        if (fa_sv_on) {                              /* the voice in or out over a few ms */
+            fa_vmix += ((float)sv - fa_vmix) * 0.004f;
+            l += (fa_sv_buf[i] - l) * fa_vmix;
+            r += (fa_sv_buf[i] - r) * fa_vmix;
+        }
+        l *= fa_gain;
+        r *= fa_gain;
         lr[2 * i] = (int32_t)(l > 8388000.0f ? 8388000.0f : l < -8388000.0f ? -8388000.0f : l);
         lr[2 * i + 1] = (int32_t)(r > 8388000.0f ? 8388000.0f : r < -8388000.0f ? -8388000.0f : r);
     }
@@ -2152,6 +2185,8 @@ int app_expect(const char *what, int *got)
         *got = fa_mode;
     else if (!strcmp(what, "speaker"))              /* nothing in the jack: one channel out */
         *got = fa_speaker;
+    else if (!strcmp(what, "voice"))                /* the speaker's voice runs */
+        *got = fa_sv_on;
     else if (!strcmp(what, "here"))                 /* a pad is linked or has played */
         *got = fa_here;
     else if (!strcmp(what, "page"))

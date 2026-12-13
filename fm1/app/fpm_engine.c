@@ -1898,7 +1898,11 @@ void fp_engine_init(float sr)
   beat_len = sr * 0.5f;
   ec_time = beat_len * 0.375f; while (ec_time > FP_ECHO_N - 8) ec_time *= 0.5f;   /* as the render's own target: 0.75 of a beat is past the buffer's end */
   cho_d1 = 0.012f * sr; cho_d2 = 0.016f * sr;
+  /* every piece of loop memory free, and so no part holding any: a start again (the simulator's reboot) found the
+     parts still holding theirs and gave them back once more, one past the free list's end (an address checker, 12-12) */
+  memset(PP, 0, sizeof PP);
   ch_nfree = 0; for (int i = FP_EV_CHUNKS - 1; i >= 0; i--) ch_free[ch_nfree++] = (fp_chunk)i;
+  fx_pitch = 0.0f; fx_firm = 0; fx_firm_t = 0.0f;   /* (the pitch effects' push and firm press: from nothing too) */
   static const int DEF_SOUND[FP_PARTS] = { 27, 7, 0, 12 };
   for (int i = 0; i < FP_PARTS; i++) {
     fp_part_prm *p = &fp_prm.part[i];

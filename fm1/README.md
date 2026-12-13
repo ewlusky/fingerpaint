@@ -44,6 +44,15 @@ in the headphone jack the FM-1 sends one channel, the same on both sides: what i
 repeats, are heard too. Headphones in: stereo again. A computer recording over USB with nothing in the jack gets that
 one channel as well.
 
+**A voice for the speaker.** With nothing in the jack (and no computer recording over USB) the sound is made for the
+speaker, as PIKOVIBE's is: what it cannot play (under about 270 Hz) is left out instead of using up the headroom, half
+of its bump at 590 Hz is evened out, and it plays 7 dB louder, with a limiter that acts only near the top of MASTER.
+Headphones and USB recordings get the sound as before.
+
+**The newest fm1-base** (13 Dec): a last note-off or Stop coming in through the TRS MIDI jack is no longer lost (a hung
+note), and two different firmwares installed one after the other without switching off no longer risk the FM-1
+starting in its update mode.
+
 **BOWED and DRONE as loud as the other held sounds.** They were about 5.5 LU louder than every other held sound, so a
 chord of them pressed the output's ceiling (measured on Evan's FM-1: eight notes sat flat on the ceiling). Now BOWED
 is about 2 LU over the middle of the sounds and DRONE about 1, and an eight-note chord of either has the headroom
