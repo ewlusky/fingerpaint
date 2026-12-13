@@ -23,6 +23,8 @@ gets its vibrato late, then the effects and the dice).
 **New in 1.7.0:** a modular's clock on the VIBE's rear **CLK IN** leads the loops. What changed in every
 version is in [Version history](#version-history) at the end.
 
+**On one page:** every control, page and touch is in [cheatsheet.md](cheatsheet.md).
+
 **On the FM-1 itself:** [fm1/](fm1/) is FINGERPAINT as a firmware of its own for the M-VAVE FM-1, with the pad linked
 by Bluetooth MIDI or USB (8 voices, the FM-1's panel and screen; see [fm1/README.md](fm1/README.md)). Both editions
 play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twenty voices and longer lines.
