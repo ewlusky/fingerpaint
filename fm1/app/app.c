@@ -348,7 +348,9 @@ static int fa_read(fa_set_t *s)
             fa_mods_default(&s->md[i]);
     if (n == FA_SET_16A)                 /* (its parts 8 bytes apart: each to its place, the last first, no macros yet) */
         for (i = FP_PARTS - 1; i >= 0; i--) {
-            memmove(&s->md[i], (uint8_t *)s->md + 8 * i, 8);
+            int j;
+            for (j = 7; j >= 0; j--)     /* (back to front, as the places overlap: the FM-1 has no memmove) */
+                ((uint8_t *)&s->md[i])[j] = ((const uint8_t *)s->md)[8 * i + j];
             memset(s->md[i].mac, 0, sizeof s->md[i].mac);
             s->md[i].wander = 0;
         }
