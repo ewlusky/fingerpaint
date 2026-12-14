@@ -143,6 +143,8 @@ int fp_keep_size(void);                                      /* the bytes the lo
 int fp_keep_read(uint32_t off, uint8_t *dst, int n);         /* the kept bytes from off: n of them (fewer at the end) */
 int fp_keep_load(const uint8_t *src, int n);                 /* the loops from kept bytes, in place of any (1 = done,
                                                                 0 = not loops this version reads: none then) */
+int fp_keep_check(const uint8_t *src, int n);                /* (1.6) fp_keep_load's checks alone, nothing changed: 1 = it
+                                                                would load them (a file from a computer is tried first) */
 
 /* ---- the block -------------------------------------------------------------------------------------------------- */
 void fp_engine_init(float sr);

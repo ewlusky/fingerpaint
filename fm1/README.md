@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-269 checks listen to what they play), the whole firmware in fm1-base's host simulator (eighteen scripts press the
+269 checks listen to what they play), the whole firmware in fm1-base's host simulator (nineteen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -77,6 +77,16 @@ Lightpad) and sets it up only when the block on the cable says it is one (its se
 software checks). Anything else is left exactly as it is and plays as a keyboard; the screen says NOT A LIGHTPAD, LEFT
 AS IT IS, and PAD CHECK says "NO: LKB, NOT A PAD". A device that answers nothing (any other MIDI keyboard) is asked six
 times, then every 4 s, and gets nothing else. The VIBE edition has the same fix (1.8.1).
+
+**Your loops and settings, kept on a computer.** Plug the FM-1 into a computer and open the FM-1 companion page
+(fm1-base's, on [evanlusky.com/fm1/companion/](https://evanlusky.com/fm1/companion/), in Chrome or Edge) or run
+fm1-base's `tools/fm1_companion.py`: FINGERPAINT shows two files there, **loops** (what SAVE held kept, as it is in the
+FM-1) and **settings**. Save them to the computer, and put them back later, on this FM-1 or another one: after another
+firmware has been on it (installing PIKOVIBE wipes the kept loops), or to go back to a set of loops. A file put back is
+written beside the loops kept now, read back and checked whole, and only then counts, so a cable pulled half way or a
+file that is not FINGERPAINT's loops leaves the kept loops as they were. The loops come back stopped, as after a
+power-on (the screen says LOOPS FROM THE COMPUTER), and PLAY plays them. The FM-1 takes a file only while nothing plays
+(stop the loops first); it can be saved from any time.
 
 Two fixes from the code review of 9 December:
 

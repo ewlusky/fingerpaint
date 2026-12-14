@@ -1,0 +1,116 @@
+# FINGERPAINT FM-1 in the host simulator (1.6): backups to a computer. fm1-base's companion services give a computer
+# two files, "settings" and "loops" (what SAVE held kept). This drives the app's side of them as the companion does
+# (reads of 256 bytes, writes of 512): a backup read whole, refused writes (playing, a wrong CRC, a file that is not
+# loops, a cable pulled half way) that leave the kept loops as they were, a restore that brings the loops back stopped
+# and kept through a restart, and the settings applied when a computer writes them.
+wait 700
+master 4096
+listen
+expect filesize 0
+# part 3: a take and a layer; part 1: a take. Kept with SAVE held
+tap LFO
+tap REC
+wait 30
+tapkey 7
+wait 300
+tapkey 11
+wait 300
+tap REC
+wait 30
+tap REC
+wait 30
+tapkey 14
+wait 900
+tap REC
+wait 30
+expect takes2 2
+tap SEL
+tap REC
+wait 30
+tapkey 4
+wait 500
+tap REC
+wait 1400
+expect state0 2
+press SAVE
+wait 700
+release SAVE
+wait 50
+expect keeprc 0
+expect filesize >100
+# the backup, read whole while they play (reading is allowed any time)
+file get
+expect filegot >100
+expect filesame 1
+# playing: a computer may not write
+expect filebusy 1
+file put
+expect filerc -1
+expect fileputs 0
+# everything cleared, and the empty set kept: the FM-1 holds no loops now
+tap PLAY
+wait 30
+expect running 0
+press FX
+wait 20
+tap PLAY
+wait 20
+tap PLAY
+release FX
+wait 50
+expect looplen 0
+press SAVE
+wait 700
+release SAVE
+wait 50
+expect keeprc 0
+expect filesize 16
+expect filebusy 0
+# a wrong CRC, a file that is not loops, a write cut short: refused, the empty set still kept
+file put badcrc
+expect filerc -1
+expect filesize 16
+file put junk
+expect filerc -1
+expect filesize 16
+file put half
+expect filesize 16
+expect looplen 0
+# the backup put back: the loops are back, stopped, and they are what is kept
+file put
+wait 50
+expect filerc 0
+expect fileputs 1
+expect filesame 1
+expect running 0
+expect state2 2
+expect takes2 2
+expect state0 2
+expect takes0 1
+expect looplen >20000
+expect keepsame 1
+said LOOPS FROM
+shot restored.png
+# a restart: they come back from the flash
+reboot
+wait 700
+expect back 1
+expect takes2 2
+expect filesame 1
+# PLAY plays them
+peakreset
+tap PLAY
+wait 5
+expect running 1
+wait 2000
+expect peak_db_min -40
+tap PLAY
+wait 30
+# the settings from a computer: applied at once (TEMPO 99 here)
+expect settempo 120
+file settings
+expect filerc 0
+expect settempo 99
+expect dirty 0
+wait 50
+said SETTINGS FROM
