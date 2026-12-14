@@ -814,6 +814,9 @@ static int32_t fa_pad_who;                       /* what the linked device said 
 static uint32_t fa_pad_tx, fa_pad_tx_who;        /* SysEx sent to the linked device (the simulator's checks), and of those
                                                     ROLI's topology request (F0 00 21 10 77 00 01 01 00 5D F7) */
 static int fa_grid_feel = -1;
+#ifdef PLAT_HOST
+static int fa_host_acks;                         /* (the simulator: FINGERPAINT GRID's packets ACKed, as a pad does) */
+#endif
 static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
 {
     uint32_t o = 0;
@@ -823,6 +826,74 @@ static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
     return o;
 }
 static int fa_grid_pad(int sq, int g) { return (g - 1 - sq / g) * g + sq % g; }   /* a square (bottom left 0) -> the pad's own number */
+static uint32_t fa_grid_w[25];                   /* the last screen sent, by the pad's own numbers (the simulator's checks) */
+
+/* 1.6, LOOPS: a square's colour and look (sq: 0 = the bottom left one), in the pad's part colours or the screen's. A
+ * column a part, from the top: LOOP as its loop button (empty: an outline; recording: blinking red; a new layer: pulsing
+ * orange; playing: solid; stopped: a gradient), MUTE (red while muted), LAYER OFF and LAYER BACK (an outline while there
+ * is a layer to take off or put back, else dark), and the part (bright while the keys play it). The fifth column's top
+ * square is PLAY / STOP (green: solid while the loops play, an outline while they wait, dark with none), the rest dark. */
+static const uint32_t FA_SCOL[FP_PARTS] = { 0xFF606E, 0xFFBE40, 0x5AE196, 0x64AAFF };   /* (the screen's: FA_RGB) */
+static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
+{
+    int row = sq / 5, col = sq % 5, st;
+    uint32_t pc;
+    if (col == 4) {
+        if (row != FPP_LQ_LOOP)
+            return FGRID_OWN | FGRID_LOOK(FGRID_SOLID);
+        return FGRID_OWN | FGRID_LOOK(fp_st.master_len <= 0 ? FGRID_DARK : fp_st.running ? FGRID_SOLID : FGRID_OUTLINE) | 0x3CE070u;
+    }
+    pc = pcol[col];
+    st = fp_st.state[col];
+    if (row == FPP_LQ_LOOP)
+        return st == PS_REC ? FGRID_OWN | FGRID_LOOK(FGRID_BLINK) | 0xFF2A2Au
+             : st == PS_DUB ? FGRID_OWN | FGRID_LOOK(FGRID_PULSE) | 0xFF6A2Au
+             : st == PS_EMPTY ? FGRID_OWN | FGRID_LOOK(FGRID_OUTLINE) | pc
+             : FGRID_OWN | FGRID_LOOK(fp_st.running ? FGRID_SOLID : FGRID_GRADIENT) | pc;
+    if (row == FPP_LQ_MUTE)
+        return fp_prm.part[col].mute ? FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | 0xD02020u : FGRID_OWN | FGRID_LOOK(FGRID_OUTLINE) | 0x8080A0u;
+    if (row == FPP_LQ_OFF)
+        return FGRID_OWN | FGRID_LOOK(fp_st.takes[col] > 0 ? FGRID_OUTLINE : FGRID_DARK) | 0xFFB030u;
+    if (row == FPP_LQ_BACK)
+        return FGRID_OWN | FGRID_LOOK(fp_st.redo[col] > 0 ? FGRID_OUTLINE : FGRID_DARK) | 0x30E0C0u;
+    return col == (int)(fpp_st.sel & 3) ? FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | fa_mix(pc, 0xFFFFFFu, 110)
+                                        : FGRID_OWN | FGRID_LOOK(FGRID_GRADIENT) | pc;
+}
+
+static void fa_next_mode(void)                   /* the next way to play: ARP tapped, or the pad's side button twice */
+{
+    if (fa_here)
+        fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
+    else                                 /* no pad: the two ways the keys play alone */
+        fa_set.mode = fa_mode == FPM_DUO ? FPM_FIELD : FPM_DUO;
+    fa_dirty = 1;
+    fa_apply();
+    if (fa_mode == FPM_FXPAD)                /* (the FX PAD: the knobs say what its zones are) */
+        fa_set.kpage = FA_KP_XY;
+    else if (fa_set.kpage == FA_KP_XY)
+        fa_set.kpage = FA_KP_PLAY;
+    app_say("WAY TO PLAY", FPP_MODE_NAME[fa_mode]);
+}
+
+/* 1.6: the side button tapped twice (the second press within FA_SIDE_TWICE_MS of the first tap, which the player took
+ * as the next part): back to the part it left, and the next way to play, as ARP does. A tap is the player's to judge
+ * (quick, no effect played while held): its count moves when it took one. */
+#define FA_SIDE_TWICE_MS 350u
+static uint32_t fa_side_t, fa_side_taps;         /* when the last press went up (FINGERPAINT GRID) or down (ROLI's own
+                                                    program), 0 none; the player's taps when it went down */
+static int fa_side_twice;                        /* the press now down is a double tap's second: its release is nothing */
+static uint32_t fa_side_doubles;                 /* (the simulator's checks) */
+static int fa_side_double(uint32_t now)          /* a press now: the second of a double tap? Then it is done here */
+{
+    if (!fa_side_t || now - fa_side_t > FA_SIDE_TWICE_MS || fpp_st.side_taps == fa_side_taps)
+        return 0;
+    fa_side_t = 0;                       /* (a third press is a press again) */
+    fa_post(PE_SELECT, (int)fpp_st.side_from & (FP_PARTS - 1), 0);
+    fa_side_doubles++;
+    fa_next_mode();
+    return 1;
+}
+
 static void fa_grid(uint32_t now)
 {
     static const uint32_t KIT[4] = { 0, 0x4FA6F3, 0xFB8A4D, 0xCC55DE };
@@ -836,11 +907,20 @@ static void fa_grid(uint32_t now)
     }
     if (fgrid.down_n != fa_grid_down) {                  /* the side button: down, and up with how long it was held */
         fa_grid_down = fgrid.down_n;
-        fa_post(PE_SIDE_HOLD, 1, 0);
+        fa_side_twice = fa_side_double(now);
+        if (!fa_side_twice) {
+            fa_side_taps = fpp_st.side_taps;
+            fa_post(PE_SIDE_HOLD, 1, 0);
+        }
     }
     if (fgrid.up_n != fa_grid_up) {
         fa_grid_up = fgrid.up_n;
-        fa_post(PE_SIDE_HOLD, 0, (int)(now - fgrid.t_down));
+        if (fa_side_twice)
+            fa_side_twice = 0;
+        else {
+            fa_post(PE_SIDE_HOLD, 0, now - fgrid.t_down >= 1020u ? 255 : (int)((now - fgrid.t_down) >> 2));   /* (4 ms steps) */
+            fa_side_t = now | 1u;
+        }
     }
     f = fa_set.feel > 2u ? 2 : (int)fa_set.feel;         /* PAD FEEL: SOFT bends light touches up most, glows under the lightest */
     if (f != fa_grid_feel) {
@@ -854,6 +934,8 @@ static void fa_grid(uint32_t now)
     key = (uint32_t)fx << 20 | (uint32_t)sel << 16 | (uint32_t)(fp_prm.part[sel].sound & 0xFFF) << 4 | (uint32_t)g;
     if (!fx && fa_mode == FPM_FXPAD)                 /* (the FX PAD: its own screen, the part plays on the keys) */
         key = 1u << 21 | 1u;
+    else if (!fx && fa_mode == FPM_LOOPS)            /* (LOOPS: the loop pedal's screen) */
+        key = 1u << 22 | 5u;
     /* the screen, worked out every pass and sent when it differs: a KEY, a SCALE or a layout that moves the notes
        changes the colours without changing the part, the sound or the grid's size (the key above then says which way
        to sweep: none, the colours change where they are) */
@@ -877,6 +959,10 @@ static void fa_grid(uint32_t now)
                 w[4 + i] = 0x80000000u | (uint32_t)(clamp((int32_t)(x * 255.0f), 0, 255) << 8) | (uint32_t)clamp((int32_t)(y * 255.0f), 0, 255);
         }
         w[24] = 0x58595A01u;
+    } else if (fa_mode == FPM_LOOPS) {
+        n = 25;
+        for (i = 0; i < 25; i++)
+            w[fa_grid_pad(i, 5)] = fa_loops_word(i, FA_PCOL);
     } else if (drums) {
         n = g * g;
         for (i = 0; i < n; i++) {
@@ -901,13 +987,16 @@ static void fa_grid(uint32_t now)
         return;
     was_fx = (int)(fa_grid_key >> 20) & 1;
     was_sel = (int)(fa_grid_key >> 16) & 15;
-    sweep = fa_grid_key == 0xFFFFFFFFu || (key >> 21 & 1u) != (fa_grid_key >> 21 & 1u) ? FGRID_DOWN : fx && !was_fx ? FGRID_UP
+    sweep = fa_grid_key == 0xFFFFFFFFu || (key >> 21 & 3u) != (fa_grid_key >> 21 & 3u) ? FGRID_DOWN : fx && !was_fx ? FGRID_UP
+          : key >> 21 & 3u ? FGRID_NONE              /* (the FX PAD's and LOOPS' screens change where they are) */
           : sel != was_sel ? (sel == ((was_sel + 1) & (FP_PARTS - 1)) ? FGRID_RIGHT : FGRID_LEFT)
           : !fx && was_fx ? FGRID_DOWN : FGRID_NONE;
     fa_grid_key = key;
     fa_grid_h = h;
     fa_grid_n++;
-    if (!fx && !drums && fa_mode != FPM_FXPAD)
+    for (i = 0; i < 25; i++)
+        fa_grid_w[i] = i < n ? w[i] : 0u;
+    if (!fx && !drums && fa_mode != FPM_FXPAD && fa_mode != FPM_LOOPS)
         fgrid_colours(0xFFFFFFu, pc, 0x373744u);
     fgrid_screen(w, n, sweep);
 }
@@ -927,7 +1016,7 @@ static void fa_pad(uint32_t now)
             fpad_link(0, now);
             fgrid_link(0, now);
             if (fpp_st.fx_layer)
-                fa_post(PE_SIDE_HOLD, 0, 1000);          /* (gone with the button down: the effects let go) */
+                fa_post(PE_SIDE_HOLD, 0, 255);           /* (gone with the button down: the effects let go, no tap) */
         }
         fa_pad_set = 0;
         fa_pad_to = to;
@@ -984,6 +1073,10 @@ static void fa_pad(uint32_t now)
                 fa_pad_tx++;
                 if (n == 11 && m[6] == 0x01u && m[7] == 0x01u && m[8] == 0x00u)
                     fa_pad_tx_who++;
+#ifdef PLAT_HOST
+                if (fa_host_acks && fgrid_host_in_flight() >= 0)   /* (the simulator's "gridack": a pad that answers) */
+                    fgrid_hook(0x02, (uint32_t)fgrid_host_in_flight(), 0, 0, now);
+#endif
             }
         }
     }
@@ -994,9 +1087,14 @@ static void fa_pad(uint32_t now)
     fa_grid(now);
     if (fgrid.state == FGRID_ON)         /* (FINGERPAINT GRID: the side button goes as PE_SIDE_HOLD, fa_grid) */
         fa_ui.side_n = fpad.side_n;
-    else if (fpad.side_n != fa_ui.side_n) {   /* the side button (ROLI's own program): the next part (the player says which) */
+    else if (fpad.side_n != fa_ui.side_n) {   /* the side button (ROLI's own program): the next part (the player says which);
+                                                 twice, the next way to play */
         fa_ui.side_n = fpad.side_n;
-        fa_post(PE_SIDE, 0, 0);
+        if (!fa_side_double(now)) {
+            fa_side_taps = fpp_st.side_taps;
+            fa_post(PE_SIDE, 0, 0);
+            fa_side_t = now | 1u;
+        }
     }
 }
 
@@ -1511,17 +1609,7 @@ static void fa_input(uint32_t now)
             } else if (fa_ui.arp_long) {
                 fa_post(PE_SUSTAIN, 0, 0);
             } else if (fa_ui.arp_t) {
-                if (fa_here)
-                    fa_set.mode = (uint8_t)((fa_set.mode + 1u) % FPM_MODES);
-                else                                 /* no pad: the two ways the keys play alone */
-                    fa_set.mode = fa_mode == FPM_DUO ? FPM_FIELD : FPM_DUO;
-                fa_dirty = 1;
-                fa_apply();
-                if (fa_mode == FPM_FXPAD)                /* (the FX PAD: the knobs say what its zones are) */
-                    fa_set.kpage = FA_KP_XY;
-                else if (fa_set.kpage == FA_KP_XY)
-                    fa_set.kpage = FA_KP_PLAY;
-                app_say("WAY TO PLAY", FPP_MODE_NAME[fa_mode]);
+                fa_next_mode();
             }
             if (!down)
                 fa_ui.arp_t = fa_ui.arp_long = 0;
@@ -1674,6 +1762,62 @@ static void fa_xy_scene(void)
     }
 }
 
+static uint32_t fa_scene_t;                      /* when the pad's picture is drawn (what blinks and pulses on it) */
+static uint16_t fa_rgb16(uint32_t c, uint32_t lvl)   /* 0xRRGGBB at a brightness of 0..16 */
+{
+    return RGB(((c >> 16) & 255u) * lvl >> 4, ((c >> 8) & 255u) * lvl >> 4, (c & 255u) * lvl >> 4);
+}
+static void fa_frame(int32_t x, int32_t y, int32_t w, int32_t t, uint16_t c)   /* a square's frame, t thick */
+{
+    cv_rect(x, y, w, t, c);
+    cv_rect(x, y + w - t, w, t, c);
+    cv_rect(x, y + t, t, w - 2 * t, c);
+    cv_rect(x + w - t, y + t, t, w - 2 * t, c);
+}
+/* 1.6, LOOPS: the pad's squares as it shows them (in the screen's part colours), each with what it does: the loop (a
+ * dot), M, -1 and +1 (a layer off, a layer back), the part's number, PLAY or STOP; a square a finger holds framed white */
+static void fa_loops_scene(void)
+{
+    static const char *const MARK[5] = { 0, "+1", "-1", "M", 0 };   /* (by row from the bottom) */
+    uint32_t ph = (fa_scene_t >> 5) & 31u, pulse = ph > 15u ? 31u - ph : ph, blink = (fa_scene_t >> 8) & 1u;
+    int sq;
+    for (sq = 0; sq < 25; sq++) {
+        int r = sq / 5, c = sq % 5;
+        int32_t x = c * 24 + 1, y = FA_PAD - (r + 1) * 24 + 1, cx = x + 11, cy = y + 11;
+        uint32_t w = fa_loops_word(sq, FA_SCOL), rgb = w & 0xFFFFFFu, look = w >> 24 & 7u;
+        uint32_t lvl = look == FGRID_GRADIENT ? 9u : look == FGRID_DARK ? 2u : look == FGRID_PULSE ? 6u + pulse * 2u / 3u
+                     : look == FGRID_BLINK && !blink ? 0u : 16u;
+        uint16_t ink;
+        if (look == FGRID_OUTLINE)
+            fa_frame(x, y, 22, 2, fa_rgb16(rgb, 16u));
+        else if (lvl && rgb)
+            cv_rect(x, y, 22, 22, fa_rgb16(rgb, lvl));
+        ink = look == FGRID_OUTLINE || !lvl ? fa_rgb16(rgb, 16u) : look == FGRID_DARK ? fa_rgb16(rgb, 7u) : C_BLACK;
+        if (c == 4) {                    /* PLAY (a triangle) while the loops wait, STOP (a square) while they play */
+            if (r == FPP_LQ_LOOP && fp_st.running && fp_st.master_len > 0) {
+                cv_rect(cx - 4, cy - 4, 9, 9, ink);
+            } else if (r == FPP_LQ_LOOP) {
+                int k;
+                for (k = 0; k < 6; k++)
+                    cv_rect(cx - 2 + k, cy - 5 + k, 1, 11 - 2 * k, ink);
+            }
+        } else if (r == FPP_LQ_LOOP) {
+            fa_disc(cx, cy, 4, ink);
+        } else {
+            fa_txt t;
+            const char *m = MARK[r];
+            if (!m) {
+                fa_t0(&t);
+                fa_ti(&t, c + 1);
+                m = t.t;
+            }
+            cv_text(cx - (int32_t)text_w(&FONT_XS, m) / 2, cy - 7, &FONT_XS, m, ink);
+        }
+        if (fpp_st.loops_held >> sq & 1u)
+            fa_frame(x - 1, y - 1, 24, 1, C_WHITE);
+    }
+}
+
 /* the pad as it is played: its grid with the scale lit (a kit: its drums; SHAPE FX: the effects), the paint, a dot
  * for every sounding note – as big as it is pressed, moved by its glide, in its part's colour */
 static void fa_pad_scene(void)
@@ -1683,6 +1827,10 @@ static void fa_pad_scene(void)
     uint32_t mask = fp_fx_mask;
     if (mode == FPM_FXPAD && !fpp_st.fx_layer) {
         fa_xy_scene();
+        return;
+    }
+    if (mode == FPM_LOOPS && !fpp_st.fx_layer) {
+        fa_loops_scene();
         return;
     }
     for (r = 0; r < g; r++)
@@ -1755,10 +1903,11 @@ static void fa_pad_scene(void)
     }
 }
 
-static void fa_draw_pad(int all)
+static void fa_draw_pad(int all, uint32_t now)
 {
     int alive = fa_paint_step();
     uint32_t h = 2166136261u, b;
+    fa_scene_t = now;
     h = fa_h(h, (uint32_t)fpp_grid_n());
     h = fa_h(h, (uint32_t)fpp_st.layout);
     h = fa_h(h, (uint32_t)(fp_sel & 3));
@@ -1776,6 +1925,18 @@ static void fa_draw_pad(int all)
             if (fp_xy[z].on || fp_xy_level(z) > 0.0f)
                 alive = 1;
         }
+    }
+    if (fa_mode == FPM_LOOPS) {                      /* (the squares: what they show, the fingers on them, and while one
+                                                        blinks or pulses, eight times a second) */
+        int sq, moves = 0;
+        for (sq = 0; sq < 25; sq++) {
+            uint32_t w = fa_loops_word(sq, FA_SCOL), lk = w >> 24 & 7u;
+            h = fa_h(h, w);
+            moves |= lk == FGRID_BLINK || lk == FGRID_PULSE;
+        }
+        h = fa_h(h, fpp_st.loops_held);
+        if (moves)
+            h = fa_h(h, now >> 7);
     }
     if (!all && !alive && h == fa_ui.h_pad)
         return;
@@ -2208,7 +2369,7 @@ static void fa_draw(uint32_t now)
     if (fa_ui.page == FA_PG_MAIN) {
         if (all || now - fa_ui.pad_t >= 50u) {       /* the picture and the parts: twenty times a second */
             fa_ui.pad_t = now;
-            fa_draw_pad(all);
+            fa_draw_pad(all, now);
             for (i = 0; i < FP_PARTS; i++)
                 fa_draw_tile(i, all);
         }
@@ -2287,7 +2448,31 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         fgrid.state = FGRID_ON;
         return 1;
     }
+    if (!strcmp(cmd, "gridack")) {       /* from here on the pad ACKs FINGERPAINT GRID's packets (without, it gives up in 5 s) */
+        fa_host_acks = 1;
+        return 1;
+    }
+    if (!strcmp(cmd, "side")) {          /* side down|up: the pad's side button under FINGERPAINT GRID, as fgrid_hook counts it */
+        int down = !strcmp(a, "down");
+        if (down && !fgrid.held) {
+            fgrid.held = 1;
+            fgrid.down_n++;
+            fgrid.t_down = plat_ms();
+        } else if (!down && fgrid.held) {
+            fgrid.held = 0;
+            fgrid.up_n++;
+        }
+        return 1;
+    }
     return 0;
+}
+
+static int fa_num(const char *t)                 /* the number a check's name ends in */
+{
+    int v = 0;
+    while (*t >= '0' && *t <= '9')
+        v = v * 10 + (*t++ - '0');
+    return v;
 }
 
 int app_expect(const char *what, int *got)
@@ -2314,6 +2499,18 @@ int app_expect(const char *what, int *got)
         *got = (int)(fp_xy[i].y * 100.0f + 0.5f);
     else if (!strcmp(what, "gridxy"))               /* the pad's screen is the FX PAD's zones */
         *got = fa_grid_key == (1u << 21 | 1u);
+    else if (!strcmp(what, "gridloops"))            /* the pad's screen is LOOPS' */
+        *got = fa_grid_key == (1u << 22 | 5u);
+    else if (!strncmp(what, "padlook", 7))          /* padlookNN: the look of square NN (0 = the bottom left) as last sent */
+        *got = (int)(fa_grid_w[fa_grid_pad(fa_num(what + 7) % 25, 5)] >> 24 & 7u);
+    else if (!strncmp(what, "padrgb", 6))           /* padrgbNN: its colour (0xRRGGBB) */
+        *got = (int)(fa_grid_w[fa_grid_pad(fa_num(what + 6) % 25, 5)] & 0xFFFFFFu);
+    else if (!strcmp(what, "doubles"))              /* the side button's double taps */
+        *got = (int)fa_side_doubles;
+    else if (!strcmp(what, "sidetaps"))             /* its taps the player took as the next part */
+        *got = (int)fpp_st.side_taps;
+    else if (!strcmp(what, "loopsheld"))            /* LOOPS: the squares a finger holds (a bit each) */
+        *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "vnote"))
         *got = first < 0 ? -1 : fp_st.v_note[first];
     else if (!strcmp(what, "vpart"))

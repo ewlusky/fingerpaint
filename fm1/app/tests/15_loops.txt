@@ -1,0 +1,305 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: LOOPS, the seventh way to play, and the side button tapped twice.
+# The keys play; the Lightpad is the loop pedal, as ROLI Studio's drum grid shows its loop slots: a column a part, from
+# the top LOOP (as the part's loop button: record, play, a new layer; held a second, the last layer off), MUTE, LAYER
+# OFF, LAYER BACK and the part the keys play; the fifth column's top square PLAY / STOP. Every square from C3 (note 48,
+# the bottom left one): square = note - 48. The side button: a tap the next part and held the effects, as before; two
+# taps (the second within 350 ms) go back to the part it left and on to the next way to play, as ARP does.
+# (The pad linked and FINGERPAINT GRID running as in 12_fxpad.)
+wait 1300
+master 4096
+tap GLO
+expect page 1
+turn K1 1
+wait 50
+expect usb_host 1
+tap HOME
+expect page 0
+usbh plug Lightpad_Block
+wait 400
+expect usbh 2
+expect pad_to 1
+expect pad_sent 0
+# (it says it is a Lightpad M, as in 8_lightpad)
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04001010
+usbh pkt 04200000
+usbh pkt 04266826
+usbh pkt 04581859
+usbh pkt 04195A1A
+usbh pkt 045B1B5C
+usbh pkt 045C2061
+usbh pkt 0421400C
+usbh pkt 07003FF7
+wait 20
+expect pad_who 1
+# nothing for 0.6 s after the link, then a setting each 25 ms or so
+wait 1480
+expect pad_sent >16
+expect pad_done 1
+expect usbh_sysex >80
+expect_out USBH F0 00 21
+expect pad_set 0
+# the pad answers what it is asked: MPE on, the slide from the touch, bend 48, the 5 x 5
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04040400
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 070029F7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 040E0800
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 07003BF7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04064001
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 07002EF7
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04000043
+usbh pkt 04281400
+usbh pkt 04000000
+usbh pkt 04000000
+usbh pkt 04001001
+usbh pkt 04000000
+usbh pkt 070045F7
+wait 100
+expect pad_heard 5
+expect pad_answers 1
+expect pad_link 1
+gridon
+gridack
+wait 100
+expect gridon 1
+# ---- the side button tapped twice: back to the part, the next way to play (DUO -> PAINT) ----
+expect mode 0
+expect sel 0
+side down
+wait 80
+side up
+wait 60
+expect sel 1
+expect sidetaps 1
+side down
+wait 40
+expect doubles 1
+expect sel 0
+expect mode 1
+side up
+wait 400
+expect sel 0
+expect mode 1
+expect sidetaps 1
+# one tap, later: the next part only
+side down
+wait 80
+side up
+wait 400
+expect sel 1
+expect mode 1
+expect doubles 1
+# held (the effects), then a quick press: no double tap (the held one was no tap), the next part
+side down
+wait 500
+side up
+wait 100
+side down
+wait 60
+side up
+wait 60
+expect doubles 1
+expect sel 2
+expect mode 1
+wait 400
+# three quick taps: two of them a double tap, the third a tap again (the next part)
+side down
+wait 50
+side up
+wait 80
+side down
+wait 50
+side up
+wait 80
+side down
+wait 50
+side up
+wait 400
+expect doubles 2
+expect mode 2
+expect sel 3
+# ---- LOOPS: ARP round to it (SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS) ----
+tap ARP
+tap ARP
+tap ARP
+tap ARP
+wait 50
+expect mode 6
+expect playmode 6
+expect kpage 0
+expect gridloops 1
+# the pad's squares: every loop empty (an outline in its part's colour), PLAY dark (no loops), MUTE outlined, LAYER OFF
+# and BACK dark (nothing to take off or put back), the part the keys play (4) bright, the others a gradient
+expect padlook20 2
+expect padrgb20 0xFF4FA3
+expect padlook23 2
+expect padrgb23 0x5BE37A
+expect padlook24 5
+expect padlook15 2
+expect padrgb15 0x8080A0
+expect padlook10 5
+expect padlook5 5
+expect padlook3 1
+expect padlook0 0
+expect padrgb0 0xFF4FA3
+expect padlook4 1
+expect padrgb4 0
+expect padlook19 1
+expect padrgb19 0
+# part 1's LOOP square (top left, note 68): it records, blinking red, and the keys play part 1 now
+usbh midi 91 44 64
+wait 40
+expect state0 1
+expect sel 0
+expect padlook20 4
+expect padrgb20 0xFF2A2A
+expect padlook0 1
+expect loopsheld 1048576
+expect live 0
+usbh midi 81 44 40
+wait 40
+expect loopsheld 0
+expect state0 1
+key 7 down
+wait 200
+key 7 up
+wait 300
+key 9 down
+wait 200
+key 9 up
+wait 300
+# again: the loop closes and plays (solid), PLAY is lit, a layer to take off
+usbh midi 91 44 64
+wait 40
+usbh midi 81 44 40
+wait 60
+expect state0 2
+expect running 1
+expect takes0 1
+expect padlook20 1
+expect padrgb20 0xFF4FA3
+expect padlook24 1
+expect padrgb24 0x3CE070
+expect padlook10 2
+expect padrgb10 0xFFB030
+shot loops_playing.png
+# MUTE (note 63): muted (solid red), again: not
+usbh midi 92 3F 64
+wait 40
+expect mute0 1
+expect padlook15 1
+expect padrgb15 0xD02020
+expect loopsheld 32768
+usbh midi 82 3F 40
+wait 40
+usbh midi 92 3F 64
+wait 40
+usbh midi 82 3F 40
+wait 40
+expect mute0 0
+expect padlook15 2
+# LAYER OFF (note 58): the layer goes, LAYER BACK (note 53) is lit; then it comes back
+usbh midi 93 3A 64
+wait 40
+usbh midi 83 3A 40
+wait 60
+expect takes0 0
+expect padlook5 2
+expect padrgb5 0x30E0C0
+usbh midi 93 35 64
+wait 40
+usbh midi 83 35 40
+wait 60
+expect takes0 1
+expect padlook5 5
+# the part the keys play: part 3's square (note 50)
+usbh midi 94 32 64
+wait 40
+usbh midi 84 32 40
+wait 40
+expect sel 2
+expect padlook2 1
+expect padlook0 0
+# PLAY / STOP (top right, note 72): stopped (an outline, part 1's loop a gradient), then playing again
+usbh midi 95 48 64
+wait 40
+usbh midi 85 48 40
+wait 60
+expect running 0
+expect padlook24 2
+expect padlook20 0
+usbh midi 95 48 64
+wait 40
+usbh midi 85 48 40
+wait 60
+expect running 1
+expect padlook24 1
+# held a second on a playing part's LOOP square: its last layer off, and no new layer when it lifts
+usbh midi 91 44 64
+wait 1100
+expect takes0 0
+usbh midi 81 44 40
+wait 60
+expect takes0 0
+expect state0 0
+expect padlook20 2
+# (holding part 1's LOOP square made it the part the keys play.) The fifth column's other squares do nothing
+expect sel 0
+usbh midi 96 39 64
+wait 40
+usbh midi 86 39 40
+wait 40
+expect running 1
+expect sel 0
+expect state0 0
+expect fingers 0
+# the side button held on LOOPS: the effects (4 x 4), back to the loops when it comes up
+side down
+wait 400
+expect gridloops 0
+side up
+wait 60
+expect gridloops 1
+shot loops.png
+# two taps: on round to DUO, the part as it was
+side down
+wait 50
+side up
+wait 80
+side down
+wait 50
+side up
+wait 100
+expect mode 0
+expect sel 0
+expect doubles 3
+expect gridloops 0
+expect gridon 1

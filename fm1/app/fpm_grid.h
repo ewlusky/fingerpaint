@@ -33,6 +33,9 @@ enum { FGRID_GRADIENT, FGRID_SOLID, FGRID_OUTLINE, FGRID_PULSE, FGRID_BLINK, FGR
 enum { FGRID_UP, FGRID_DOWN, FGRID_LEFT, FGRID_RIGHT, FGRID_NONE = -1 };
 
 void fgrid_enable(int on);            /* load it at all (default on) */
+#ifdef PLAT_HOST
+int  fgrid_host_in_flight(void);      /* (the simulator, as a pad that answers: the packet waiting for its ACK, -1 none) */
+#endif
 void fgrid_link(int on, uint32_t ms); /* the pad linked (1) or went (0): with fpad_link */
 /* the next SysEx for the pad (its length, at most cap, 40..256), 0: nothing now. The app sends fpad_next's when this
    has nothing. */
