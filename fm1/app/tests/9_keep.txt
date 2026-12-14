@@ -56,6 +56,11 @@ expect keeprc 0
 expect kept >100
 expect keepseq 1
 expect keepsame 1
+expect keepn 1
+# the development readout (F0 7D 4C 47 F7 on a real FM-1): the load, the voices, this keep, at most 40 characters a line
+log
+expect loglines 3
+expect logwide <41
 release SAVE
 wait 50
 expect running 1
@@ -67,6 +72,7 @@ expect events0 >1
 reboot
 wait 700
 expect back 1
+expect keepn 0
 expect running 0
 expect state2 2
 expect takes2 2

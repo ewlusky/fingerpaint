@@ -15,6 +15,8 @@
 int fa_ble_off(void);
 #define APP_OVERLOAD                     /* a block that took too long: one voice fewer */
 void app_overload(void);
+#define APP_LOG                          /* the development readout (F0 7D 4C 47 F7): the load, the voices, the last keep */
+void app_log(void (*line)(const char *t));
 #define FM1B_ERASE_SLICED 1              /* 1.6: keeping the loops (SAVE held) erases the flash in windows of about 1 ms with
                                             the sound on between them, instead of one 17 ms silence a sector (fm1-base's
                                             sliced erase, beta; a flash part that will not pause its erase gets one window,
