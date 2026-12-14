@@ -274,23 +274,23 @@ void app_overload(void)                  /* audio interrupt: a block took over 9
 void app_panic(void) { fp_send(C_PANIC, 1, 0, 0, 0.0f, 0.0f); }
 
 /* --------------------------------------------------------------- settings --- */
-static void fa_defaults(void)
+static void fa_defaults_to(fa_set_t *s)  /* the settings an FM-1 starts with when none were saved */
 {
     static const uint8_t SND[FP_PARTS] = {0, 7, 12, 27};     /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808: as the VIBE FM edition */
     static const uint8_t PAN[FP_PARTS] = {42, 50, 58, 50};
     uint32_t i;
-    memset(&fa_set, 0, sizeof fa_set);
-    fa_set.magic = FA_MAGIC;
-    fa_set.key_press = 1;
-    fa_set.scale = 7;                                        /* PENTA MIN */
-    fa_set.auto_link = 1;
-    fa_set.fx_depth = 50;
-    fa_set.drive = 15;
-    fa_set.echo = 50;
-    fa_set.reverb = 50;
-    fa_set.tempo = 120;
+    memset(s, 0, sizeof *s);
+    s->magic = FA_MAGIC;
+    s->key_press = 1;
+    s->scale = 7;                                            /* PENTA MIN */
+    s->auto_link = 1;
+    s->fx_depth = 50;
+    s->drive = 15;
+    s->echo = 50;
+    s->reverb = 50;
+    s->tempo = 120;
     for (i = 0; i < FP_PARTS; i++) {
-        fa_part_t *p = &fa_set.part[i];
+        fa_part_t *p = &s->part[i];
         p->sound = SND[i];
         p->tone = p->attack = p->release = p->space = p->press = p->slide = 50;
         p->glide = 100;
@@ -302,6 +302,11 @@ static void fa_defaults(void)
         p->dice = 1;
         p->vdelay = 30;                                      /* MOTION: no glide, no vibrato or tremolo; when they come, after 0.36 s */
     }
+}                                                            /* (xy 0 0: the FX PAD's zones as they come, fa_set_t) */
+static void fa_defaults(void)
+{
+    uint32_t i;
+    fa_defaults_to(&fa_set);
     for (i = 0; i < FP_XY; i++)                              /* the FX PAD: a filter, a repeat, a dub echo, a room */
         fa_xyk[i] = (uint8_t)i;
 }
@@ -437,6 +442,21 @@ static int fa_store(void)                /* 0 = saved (a save stops the sound fo
     if (rc == 0)
         fa_dirty = 0;
     return rc;
+}
+
+/* A pad linked by Bluetooth is remembered at once (it is looked for at the next power-on), and nothing else is saved
+ * with it: the settings as they were last saved, with the pad's name in them (the defaults when none were). What was
+ * changed and not saved stays unsaved, SAVE still lit (before 1.6 the link saved every setting as it stood) */
+static int fa_store_pad(const char *nm)
+{
+    fa_set_t s;
+    uint32_t i;
+    if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) != (int)sizeof s || s.magic != FA_MAGIC)
+        fa_defaults_to(&s);
+    memset(s.pad_name, 0, sizeof s.pad_name);
+    for (i = 0; i < sizeof s.pad_name - 1u && nm[i]; i++)
+        s.pad_name[i] = nm[i];
+    return plat_store_save(OBJ_SETTINGS, &s, sizeof s);
 }
 
 int fa_ble_off(void) { return fa_set.ble_off; }
@@ -737,7 +757,7 @@ static void fa_link(uint32_t now)
                     for (i = 0; i < 20u && nm[i]; i++)
                         fa_set.pad_name[i] = nm[i];
                     fa_set.pad_name[i] = 0;
-                    fa_store();
+                    fa_store_pad(fa_set.pad_name);   /* (the pad only: what was not saved stays so) */
                 }
             } else if (ev == BTDEV_NO_ANSWER) {
                 if (!hunting)
@@ -2390,6 +2410,14 @@ int app_expect(const char *what, int *got)
         *got = fa_ui.hunt_until != 0u;
     else if (!strcmp(what, "padname"))
         *got = fa_set.pad_name[0] != 0;
+    else if (!strncmp(what, "savedsnd", 8) || !strcmp(what, "savedpad")) {   /* in the saved settings: part N's sound, a pad
+                                                                                 * named (-1: none saved) */
+        fa_set_t s;
+        if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) != (int)sizeof s || s.magic != FA_MAGIC)
+            *got = -1;
+        else
+            *got = what[5] == 'p' ? s.pad_name[0] != 0 : s.part[i].sound;
+    }
     else if (!strcmp(what, "limit"))
         *got = fp_voice_limit;
     else if (!strcmp(what, "midi_n"))

@@ -284,6 +284,17 @@ static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a h
 static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_note[ch][n] && sfx_note[ch][n] != 255) return 1; return 0; }
 static int xp_ch = -1, xp_part;                      /* SHAPE: the channel whose finger shapes the keys' notes */
 static int fingers;
+/* the fingers on the pad now, a bit a channel's note: what PAD CHECK counts and a channel's expression belongs to. Not
+   the notes that sound: under SUSTAIN a lifted finger's note rings on in its touch, a finger landing on it again is a
+   finger again, and a touch taken for a newer note (all of them held) still has its finger down */
+static uint8_t fdown[16][16];
+static int fdown_set(int ch, int note, int on)        /* its bit set or cleared; what it was */
+{
+  uint8_t *b = &fdown[ch][note >> 3], m = (uint8_t)(1u << (note & 7));
+  int was = (*b & m) != 0;
+  if (on) *b |= m; else *b &= (uint8_t)~m;
+  return was;
+}
 /* the grid: set by hand in SETUP; with a pad FINGERPAINT set up, the part's own (a kit 4 x 4, the rest 5 x 5, as NOISE
    lays its drums and its instruments out); else what the notes that come in tell (grid_follow) */
 static int layout(void)
@@ -393,7 +404,7 @@ static void surf_note(int ch, int note, int down, float vel)
   if (down) {
     fpp_st.mpe_seen |= 1u << ch;
     if (mode_now != FPM_FXPAD) grid_follow(note, m->fs ? m->cc74 : -1);
-    if (!sfx_note[ch][note] && ct_find(SRC_MPE, ch, note) < 0 && !(xz_of[ch] >= 0 && xz_note[ch] == note)) { m->nheld++; fingers++; }
+    if (!fdown_set(ch, note, 1)) { m->nheld++; fingers++; }   /* (a note-on again for a finger down: still one) */
     m->origin = m->fs ? m->cc74 : -1;
     tm[TM_STRIKE] = vel; tm[TM_PRESS] = m->fp ? m->press : 0; tm[TM_GLIDE] = m->fb ? m->bend : 0; tm[TM_SLIDE] = slide_of(m);
     if (mode_now == FPM_SHAPEFX || fx_layer) {           /* the pad's squares, from the bottom left: the effects in their order */
@@ -429,7 +440,6 @@ static void surf_note(int ch, int note, int down, float vel)
     if (ref >= 0) lift = f_clamp(0.2f + 1.5f * ref, 0.0f, 1.0f);
   }
   int xzh = xz_of[ch] >= 0 && xz_note[ch] == note;
-  int held = sfx_note[ch][note] || ct_find(SRC_MPE, ch, note) >= 0 || xzh;
   tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
   if (xzh) xz_lift(ch);
   if (sfx_note[ch][note] && sfx_note[ch][note] != 255) {
@@ -439,7 +449,7 @@ static void surf_note(int ch, int note, int down, float vel)
   sfx_note[ch][note] = 0;
   if (ch == xp_ch && m->nheld <= 1) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; fpp_st.shaping = 0; }
   ct_let_go(ct_find(SRC_MPE, ch, note), lift);
-  if (held) { if (m->nheld > 0) m->nheld--; if (fingers > 0) fingers--; }
+  if (fdown_set(ch, note, 0)) { if (m->nheld > 0) m->nheld--; if (fingers > 0) fingers--; }   /* (a note-off with no finger: none) */
   if (!m->nheld) { m->fb = m->fp = m->fs = 0; m->bend = 0; m->press = 0; m->pn = 0; }   /* what the channel said belongs to that finger only */
 }
 static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 1 press 0..1, 2 slide -1..1 */
@@ -455,7 +465,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
 static void surface_reset(void)
 {
   for (int c = 0; c < 16; c++) if (xz_of[c] >= 0) xz_lift(c);   /* (a latched zone stays) */
-  for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; }
+  for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; for (int n = 0; n < 16; n++) fdown[c][n] = 0; }
   fingers = 0; fx_src[FS_SURF] = 0; fp_fx_live = -1.0f;
   if (xp_ch >= 0) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
   fpp_st.shaping = 0;

@@ -24,6 +24,13 @@ wait 800
 tap SAVE
 wait 500
 expect ble_dev 4
+# (1.6) the link remembers the pad and nothing else: SWELL PAD above was never saved, so the saved settings are the
+# defaults (GLASS KEYS) with the pad's name, and SAVE stays lit for the sound
+expect padname 1
+expect savedpad 1
+expect savedsnd0 0
+expect sound0 19
+expect dirty 1
 midi BLE-DEV 91 3E 64
 wait 80
 expect fingers 1
