@@ -1,5 +1,5 @@
 # FINGERPAINT FM-1 1.3 in the host simulator: a ROLI Lightpad on the USB port (behind a powered hub), set up by
-# FINGERPAINT. When it links, FINGERPAINT's settings go out as ROLI's SysEx (MPE, channels, bend, slide, the
+# FINGERPAINT. When it links (and since 1.6 has said it is a Lightpad), FINGERPAINT's settings go out as ROLI's SysEx (MPE, channels, bend, slide, the
 # sensitivities, key, scale, octave, grid); the pad answers; its fingers then play on any channel (a pad left in
 # single-channel mode still glides); its side button steps the parts; ARP held sustains; OCT moves the pad's grid with
 # the keys, FX + OCT the key; PAD FEEL goes to the pad; HOME held opens PAD CHECK. (The simulator's USB host is the
@@ -18,8 +18,31 @@ wait 400
 expect usbh 2
 expect pad_to 1
 expect pad_sent 0
-# nothing for 0.6 s after the link, then a setting each 25 ms or so
-wait 1500
+# 1.6: nothing for 0.6 s after the link, then ROLI's topology request ("who are you?", a question: nothing on the device
+# changes). Only a block that says it is a Lightpad (its serial starts LPB or LPM) is set up: a LUMI Keys or a ROLI
+# Piano M answers the same SysEx and would keep FINGERPAINT's settings in its own memory (14_notpad)
+wait 600
+expect pad_topo 1
+expect pad_who 0
+expect pad_else 0
+expect_out USBH 01 01 00
+# the pad answers: one block, a Lightpad M
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04001010
+usbh pkt 04200000
+usbh pkt 04266826
+usbh pkt 04581859
+usbh pkt 04195A1A
+usbh pkt 045B1B5C
+usbh pkt 045C2061
+usbh pkt 0421400C
+usbh pkt 07003FF7
+wait 20
+expect pad_who 1
+# then a setting each 25 ms or so
+wait 900
 expect pad_sent >16
 expect pad_done 1
 expect usbh_sysex >80
@@ -67,7 +90,7 @@ usbh pkt 04001001
 usbh pkt 04000000
 usbh pkt 070045F7
 wait 100
-expect pad_heard 4
+expect pad_heard 5
 expect pad_answers 1
 expect pad_mpe 1
 expect pad_set 1

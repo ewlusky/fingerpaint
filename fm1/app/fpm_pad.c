@@ -17,7 +17,7 @@ const uint8_t FPAD_ID[FPAD_N] = { 2, 0, 1, 3, 6, 7, 15, 10, 11, 12, 13, 14, 22, 
 static int32_t want[FPAD_N], sent[FPAD_N];
 static uint8_t have_want[FPAD_N];
 #define NOT_SENT (-2000)
-static uint32_t t_tx, t_link, t_ping, t_grid_set, t_ask_grid, t_heard, t_first_ask, t_btn;
+static uint32_t t_tx, t_link, t_ping, t_grid_set, t_ask_grid, t_heard, t_first_ask, t_btn, t_topo;
 static int api, asks_unanswered, checked;
 
 /* ---- the encoder ------------------------------------------------------------------------------------------------ */
@@ -104,6 +104,7 @@ void fpad_link(int on, uint32_t ms)
   defaults();
   for (int i = 0; i < FPAD_N; i++) { sent[i] = NOT_SENT; fpad.got[i] = FPAD_UNKNOWN; }
   fpad.linked = on; fpad.answers = FPAD_ASK_NOT_YET; fpad.set_done = 0;
+  fpad.who = FPAD_WHO_ASKING; fpad.model[0] = 0; fpad.topo_n = 0; t_topo = ms;
   api = 0; asks_unanswered = 0; checked = 0;
   t_link = ms; t_tx = ms; t_ping = ms; t_ask_grid = ms; t_heard = ms; t_first_ask = 0; t_btn = ms - 10000u;
 }
@@ -113,10 +114,23 @@ void fpad_api(void) { api = 1; asks_unanswered = 0; }   /* ROLI's API mode was a
 /* ---- what goes out ---------------------------------------------------------------------------------------------- */
 #define GAP_MS 25u                                   /* (one message a connection event or two: the link's room is the fingers') */
 #define FIRST_MS 600u                                /* after the link: let the pad and the link settle */
+#define WHO_MS 400u                                  /* who is it? asked again after this while nothing answers ... */
+#define WHO_TRIES 6                                  /* ... this many times (ROLI's SDK asks 4 times), then */
+#define WHO_SLOW_MS 4000u                            /* every 4 s: a pad that answers late is still set up */
+#define WHO_KEEP_MS 2000u                            /* a device that said it is not a Lightpad: asked now and then (still there?) */
 int fpad_next(uint32_t ms, uint8_t *out)
 {
   if (!fpad.linked || ms - t_link < FIRST_MS || ms - t_tx < GAP_MS) return 0;
   int n = 0;
+  if (fpad.who != FPAD_WHO_PAD) {                    /* not known to be a Lightpad: only ROLI's topology request goes out */
+    if (fpad.who == FPAD_WHO_ASKING && fpad.topo_n >= WHO_TRIES && ms - t_topo >= WHO_MS) fpad.who = FPAD_WHO_SILENT;
+    uint32_t wait = fpad.who == FPAD_WHO_OTHER ? WHO_KEEP_MS : fpad.who == FPAD_WHO_SILENT ? WHO_SLOW_MS : WHO_MS;
+    if (fpad.topo_n && ms - t_topo < wait) return 0;
+    n = fpad_enc_cmd(1, out);
+    t_topo = ms; t_tx = ms;
+    fpad.topo_n = fpad.topo_n + 1u; fpad.sent_n = fpad.sent_n + 1u;
+    return n;
+  }
   if (api && ms - t_ping >= 1000u) { n = fpad_enc_cmd(3, out); t_ping = ms; }      /* API mode lasts 5 s without a ping */
   for (int i = 0; i < FPAD_N && !n; i++)
     if (have_want[i] && want[i] != sent[i]) {
@@ -175,6 +189,13 @@ static void config(int id, int32_t v, uint32_t ms)
     }
   }
 }
+static void who_is(const char *serial)              /* the block on this cable said its serial */
+{
+  int pad = serial[0] == 'L' && serial[1] == 'P' && (serial[2] == 'B' || serial[2] == 'M');
+  for (int i = 0; i < 3; i++) fpad.model[i] = serial[i] >= 'A' && serial[i] <= 'Z' ? serial[i] : serial[i] >= '0' && serial[i] <= '9' ? serial[i] : '?';
+  fpad.model[3] = 0;
+  fpad.who = pad ? FPAD_WHO_PAD : FPAD_WHO_OTHER;   /* (a pad: from here as before, every setting sent at the next turn) */
+}
 void fpad_rx(const uint8_t *m, int n, uint32_t ms)
 {
   if (n < 13 || m[0] != 0xF0 || m[1] || m[2] != 0x21 || m[3] != 0x10 || m[4] != 0x77 || m[n - 1] != 0xF7 || !(m[5] & 0x40)) return;
@@ -185,6 +206,22 @@ void fpad_rx(const uint8_t *m, int n, uint32_t ms)
   while (left(&r) >= 7) {
     int t = (int)get(&r, 7);
     if (!t) break;
+    if (t == 0x01 || t == 0x04) {                    /* ROLI's topology (0x04: more of it): the blocks, the one on this cable
+                                                        first, each a 16-letter serial, its index and battery; then the joins */
+      get(&r, 8);                                    /* (the protocol's version) */
+      int devices = (int)get(&r, 7), joins = (int)get(&r, 8);
+      if (left(&r) < devices * 125 + joins * 24) break;
+      for (int d = 0; d < devices; d++) {
+        char serial[16];
+        for (int i = 0; i < 16; i++) serial[i] = (char)get(&r, 7);
+        get(&r, 13);
+        if (d == 0 && t == 0x01) who_is(serial);
+      }
+      for (int j = 0; j < joins; j++) get(&r, 24);
+      continue;
+    }
+    if (t == 0x05) { get(&r, 8); continue; }         /* (the topology's end) */
+    if (fpad.who != FPAD_WHO_PAD) break;             /* (until it has said it is a Lightpad, nothing it says is read as one) */
     if (t == 0x02) { uint32_t c = get(&r, 10); if (fpad_hook) fpad_hook(t, c, 0, 0, ms); }   /* a packet acknowledged */
     else if (t == 0x20 || t == 0x21) {               /* a button, in API mode: the side button down / up */
       get(&r, 5); uint32_t id = get(&r, 12);
@@ -201,6 +238,6 @@ void fpad_rx(const uint8_t *m, int n, uint32_t ms)
       uint32_t a = get(&r, 32), b = get(&r, 32), c = get(&r, 32);
       if (fpad_hook) fpad_hook(t, a, b, c, ms);
     }
-    else break;                                      /* topology, version, name, touches: not ours */
+    else break;                                      /* version, name, touches: not ours */
   }
 }

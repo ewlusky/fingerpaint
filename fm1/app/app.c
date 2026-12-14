@@ -167,7 +167,7 @@ static volatile int32_t fa_pad_set;
 /* What the pad says in SysEx (its settings, its side button) is put together here, a USB-MIDI packet at a time, and
  * handed to the main loop whole (fpm_pad.c runs there): a ring the render writes and the main loop reads */
 #define FA_SX_N 4u
-#define FA_SX_LEN 96u                    /* (a settings reply is about 30 bytes; anything longer is not one of ours) */
+#define FA_SX_LEN 128u                   /* (a settings reply is about 30 bytes, a Lightpad's topology 36, five joined blocks' 121) */
 static uint8_t fa_sx[FA_SX_N][FA_SX_LEN], fa_sx_len[FA_SX_N], fa_sx_cur[FA_SX_LEN], fa_sx_bad;
 static uint32_t fa_sx_n;
 static volatile uint32_t fa_sx_w, fa_sx_r;
@@ -810,6 +810,9 @@ static void fa_sysex_send(const uint8_t *m, int n, uint32_t to)     /* F0 .. F7 
 static const uint32_t FA_PCOL[FP_PARTS] = { 0xFF4FA3, 0x35D0FF, 0xFFD23F, 0x5BE37A };
 static const uint32_t FA_FXCOL[4] = { 0x35D0FF, 0xFF9838, 0xFF4FA3, 0xA98BFF };   /* the effects, four to a colour */
 static uint32_t fa_grid_key = 0xFFFFFFFFu, fa_grid_h, fa_grid_down, fa_grid_up, fa_grid_n;   /* (n: screens sent) */
+static int32_t fa_pad_who;                       /* what the linked device said it is (FPAD_WHO_*), as last told on the screen */
+static uint32_t fa_pad_tx, fa_pad_tx_who;        /* SysEx sent to the linked device (the simulator's checks), and of those
+                                                    ROLI's topology request (F0 00 21 10 77 00 01 01 00 5D F7) */
 static int fa_grid_feel = -1;
 static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
 {
@@ -928,6 +931,7 @@ static void fa_pad(uint32_t now)
         }
         fa_pad_set = 0;
         fa_pad_to = to;
+        fa_pad_who = FPAD_WHO_ASKING;
         fpad_hook = fgrid_hook;
         if (to) {
             fpad_link(1, now);
@@ -943,6 +947,12 @@ static void fa_pad(uint32_t now)
         fpp_set.pad_link = 0;
         fpp_set.slide_rel = 0;
         return;
+    }
+    if (fpad.who != fa_pad_who) {        /* 1.6: a ROLI device that is no Lightpad (a LUMI Keys, a ROLI Piano M) keeps its own
+                                            settings in its memory: it gets none of ours, and is played as a keyboard */
+        fa_pad_who = fpad.who;
+        if (fa_pad_who == FPAD_WHO_OTHER)
+            app_say("NOT A LIGHTPAD", "LEFT AS IT IS");
     }
     fpp_pad_wants(&g, &h, &k, &o);       /* what the pad shows: the part's grid, FINGERPAINT's key, scale, octave */
     fpad_want(FPAD_GRID, g);
@@ -969,8 +979,12 @@ static void fa_pad(uint32_t now)
                 int cap = (int)(room - 2u) * 3;
                 n = fgrid_next(now, m, cap > 96 ? 96 : cap);
             }
-            if (n > 0)
+            if (n > 0) {
                 fa_sysex_send(m, n, to);
+                fa_pad_tx++;
+                if (n == 11 && m[6] == 0x01u && m[7] == 0x01u && m[8] == 0x00u)
+                    fa_pad_tx_who++;
+            }
         }
     }
     set = fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API;
@@ -2117,8 +2131,14 @@ static void fa_check_text(int row, fa_txt *l, fa_txt *r)
         break;
     case 1:
         fa_ts(l, "SET UP BY FINGERPAINT");
-        fa_ts(r, fa_pad_to ? ANS[clamp(fpad.answers, 0, 3)] : "-");
-        if (fa_pad_to && fpad.answers == FPAD_ASK_NOT_YET) {
+        if (fa_pad_to && fpad.who == FPAD_WHO_OTHER) {   /* (it said what it is: not a Lightpad, left as it is) */
+            fa_ts(r, "NO: ");
+            fa_ts(r, fpad.model);
+            fa_ts(r, ", NOT A PAD");
+            break;
+        }
+        fa_ts(r, !fa_pad_to ? "-" : fpad.who == FPAD_WHO_SILENT ? ANS[FPAD_ASK_NO] : ANS[clamp(fpad.answers, 0, 3)]);
+        if (fa_pad_to && fpad.answers == FPAD_ASK_NOT_YET && fpad.who != FPAD_WHO_SILENT) {
             fa_ts(r, " ");
             fa_ti(r, (int32_t)fpad.sent_n);
         }
@@ -2436,6 +2456,12 @@ int app_expect(const char *what, int *got)
         *got = fpad.answers;
     else if (!strcmp(what, "pad_sent"))             /* SysEx messages sent to the pad */
         *got = (int)fpad.sent_n;
+    else if (!strcmp(what, "pad_who"))              /* 0 asking, 1 a Lightpad, 2 another device (left as it is), 3 no answer */
+        *got = fpad.who;
+    else if (!strcmp(what, "pad_topo"))             /* of the SysEx sent, topology requests (ROLI's "who are you?") */
+        *got = (int)fpad.topo_n;
+    else if (!strcmp(what, "pad_else"))             /* SysEx sent to the device besides that: settings, asks, our program */
+        *got = (int)(fa_pad_tx - fa_pad_tx_who);
     else if (!strcmp(what, "pad_heard"))
         *got = (int)fpad.heard_n;
     else if (!strcmp(what, "pad_side"))

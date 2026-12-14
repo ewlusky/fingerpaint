@@ -25,12 +25,21 @@ extern const uint8_t FPAD_ID[FPAD_N];
 #define FPAD_UNKNOWN (-1000)
 
 enum { FPAD_ASK_NOT_YET, FPAD_ASK_YES, FPAD_ASK_API, FPAD_ASK_NO };   /* does the pad answer what we ask? */
+/* 1.6: who it is. ROLI's other BLOCKS devices take the same SysEx and keep what they are sent in their own memory (a
+ * LUMI Keys or ROLI Piano M: its key, mode, octave, scale and sensitivities, until someone sets them back), so nothing
+ * but ROLI's topology request (a question: nothing on the device changes) goes out until the device on this cable has
+ * said it is a Lightpad: the first block of its topology, whose serial starts LPB or LPM (roli_blocks_basics'
+ * isPadBlock, and how ROLI's SDK picks the block on the cable). Any other answer: it is left exactly as it is. */
+enum { FPAD_WHO_ASKING, FPAD_WHO_PAD, FPAD_WHO_OTHER, FPAD_WHO_SILENT };
 typedef struct {
   int32_t linked;                     /* a pad is linked */
+  int32_t who;                        /* FPAD_WHO_*: a Lightpad is set up, anything else is only asked who it is */
+  char model[4];                      /* the first three letters of its serial (LPM, LPB, LKB ...), "" not said yet */
   int32_t answers;                    /* FPAD_ASK_* */
   int32_t got[FPAD_N];                /* what the pad said it has (FPAD_UNKNOWN: not said yet) */
   uint32_t side_n;                    /* side button presses seen */
   uint32_t sent_n, heard_n;           /* SysEx sent to the pad, and BLOCKS messages heard from it */
+  uint32_t topo_n;                    /* of those sent, topology requests */
   int32_t set_done;                   /* every wanted setting has been sent at least once since the link */
 } fpad_state_t;
 extern fpad_state_t fpad;

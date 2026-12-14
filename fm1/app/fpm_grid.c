@@ -152,7 +152,7 @@ int fgrid_next(uint32_t ms, uint8_t *out, int cap)
   }
   switch (fgrid.state) {
   case FGRID_WAIT:                                    /* the pad set up and answering: begin */
-    if (!fpad.set_done || (fpad.answers != FPAD_ASK_YES && fpad.answers != FPAD_ASK_API)) return 0;
+    if (fpad.who != FPAD_WHO_PAD || !fpad.set_done || (fpad.answers != FPAD_ASK_YES && fpad.answers != FPAD_ASK_API)) return 0;
     gto(FGRID_API, ms);
     return fpad_enc_cmd(2, out);                      /* endAPIMode, then beginAPIMode (as ROLI's SDK) */
   case FGRID_API:

@@ -406,7 +406,8 @@ what it is.
 ## Setting up the pad
 
 A Lightpad Block whose MIDI port the host can send to (the web player sends SysEx to every port that is an input and an
-output; the plugin to its MIDI output) is set up by FINGERPAINT, every time it is found: MPE on channels 2 to 16, bend
+output; the plugin to its MIDI output) is set up by FINGERPAINT, every time it is found, once it has said it is a
+Lightpad (ROLI's topology request; a LUMI Keys, a ROLI Piano M or a Seaboard Block is left as it is): MPE on channels 2 to 16, bend
 48, slide on controller 74 counted from the touch, PAD FEEL, and the grid, key, scale and octave. SETUP's PAD line says
 "Lightpad set up" and what it is set to; "answers nothing" means the pad hears us but will not answer (set it up in
 ROLI Dashboard then). Keep ROLI Dashboard, Studio and Connect closed while you play: they set the pad up their own way.
@@ -524,7 +525,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_notpad` (1.8.1: a ROLI Piano M, serial LKB, answering as a Lightpad would: asked who it is, and given no setting, no API mode and no program; its transpose stays its own; its keys play), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it), `s_packs`
 (a made-up pack in NOISE's layout, `test/packs/TestPack` made by `tools/packs/make_testpack.py`, read through the SDK's
 own media host emulator: an Equator preset's set at the right pitch from a FLAC and a looped 24-bit WAV, a synth-only
@@ -579,6 +580,14 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.8.1** (a fix, not yet released): **only a Lightpad is set up.** ROLI's other devices answer the same
+SysEx as a Lightpad and keep what they are sent in their own memory: a LUMI Keys or a ROLI Piano M took FINGERPAINT's
+key, mode, octave, scale and sensitivities as its own (and our program into its memory), and kept them after
+FINGERPAINT was gone. Now FINGERPAINT first asks the device who it is (ROLI's topology request: a question, nothing on
+it changes) and sets it up only when the block on the cable says it is a Lightpad (its serial starts LPB or LPM).
+Anything else is left exactly as it is, plays as a keyboard, and SETUP's PAD line says "a ROLI device, not a Lightpad".
+The same fix is in the FM-1 edition 1.6. Everything else sounds as 1.8.0.
 
 **What is new in 1.8.0**: **FX PAD**, a sixth way to play (F1), from ROLI Studio's effects screen: while the keys play,
 the pad (or the stage's grid, with the mouse) is four XY effects, a zone a quarter. A finger brings its zone's effect

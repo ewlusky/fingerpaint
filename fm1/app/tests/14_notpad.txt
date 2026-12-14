@@ -1,0 +1,85 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: a ROLI device that is not a Lightpad. A LUMI Keys or a ROLI Piano M takes
+# ROLI's BLOCKS SysEx as a Lightpad does and keeps what it is sent in its own memory (its transpose, mode, octave, scale
+# and sensitivities, until someone sets them back). So FINGERPAINT first asks who it is (ROLI's topology request: a
+# question, nothing on the device changes) and sets up only a block that says it is a Lightpad (serial LPB or LPM).
+# This one says LKB: it gets nothing else, now or later; the screen and PAD CHECK say so; it plays as a keyboard. Then a
+# device that answers nothing (any USB MIDI keyboard): asked six times, then every 4 s, and nothing else either.
+wait 1300
+master 4096
+tap GLO
+expect page 1
+turn K1 1
+wait 50
+expect usb_host 1
+tap HOME
+expect page 0
+listen
+usbh plug ROLI_Piano_M
+wait 1000
+expect usbh 2
+expect pad_to 1
+expect pad_topo 1
+expect pad_else 0
+expect_out USBH 01 01 00
+# it answers: one block, its serial LKB...
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04001010
+usbh pkt 04200000
+usbh pkt 04662521
+usbh pkt 04581859
+usbh pkt 04195A1A
+usbh pkt 045B1B5C
+usbh pkt 045C2061
+usbh pkt 0421400C
+usbh pkt 070031F7
+wait 20
+expect pad_who 2
+said NOT A LIGHTPAD
+# asked who it is every 2 s (still there?), and nothing else: no setting, no question about its settings, no program
+wait 8000
+expect pad_topo >3
+expect pad_topo <7
+expect pad_else 0
+expect pad_set 0
+expect pad_link 0
+expect pad_answers 0
+expect gridon 0
+# PAD CHECK (HOME held) says what it is
+press HOME
+wait 800
+expect page 3
+release HOME
+wait 50
+shot notpad_check.png
+tap HOME
+expect page 0
+# its keys play, as a keyboard's (channel 1: the keys' part, not fingers)
+usbh midi 90 3C 64
+wait 60
+expect fingers 0
+expect vnote 60
+usbh midi 80 3C 00
+wait 60
+usbh unplug
+wait 100
+expect pad_to 0
+# a device that answers nothing: asked six times in 2.6 s, then every 4 s; nothing else
+usbh plug MPE_Pad
+wait 1000
+expect pad_topo 1
+wait 3700
+expect pad_who 3
+expect pad_topo 6
+expect pad_else 0
+usbh midi 91 3C 64
+wait 60
+expect fingers 1
+usbh midi 81 3C 00
+wait 60
+expect fingers 0
+usbh unplug
+wait 100
+expect pad_to 0
+expect cuts 0

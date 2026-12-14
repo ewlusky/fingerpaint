@@ -17,8 +17,23 @@ wait 400
 expect usbh 2
 expect pad_to 1
 expect pad_sent 0
+# (it says it is a Lightpad M, as in 8_lightpad)
+usbh pkt 04F00021
+usbh pkt 04107740
+usbh pkt 04520900
+usbh pkt 04001010
+usbh pkt 04200000
+usbh pkt 04266826
+usbh pkt 04581859
+usbh pkt 04195A1A
+usbh pkt 045B1B5C
+usbh pkt 045C2061
+usbh pkt 0421400C
+usbh pkt 07003FF7
+wait 20
+expect pad_who 1
 # nothing for 0.6 s after the link, then a setting each 25 ms or so
-wait 1500
+wait 1480
 expect pad_sent >16
 expect pad_done 1
 expect usbh_sysex >80
@@ -66,7 +81,7 @@ usbh pkt 04001001
 usbh pkt 04000000
 usbh pkt 070045F7
 wait 100
-expect pad_heard 4
+expect pad_heard 5
 expect pad_answers 1
 expect pad_link 1
 gridon

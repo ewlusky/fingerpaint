@@ -695,7 +695,7 @@ static int is_surface(int ch, int src)
   int m = mpe_mode();
   /* (AUTO with a Lightpad that answered: everything is a finger, channel 1 too – a pad another app left in one channel
      still glides, presses and slides; FINGERPAINT asks it for MPE anyway) */
-  return m == 1 ? 1 : m == 2 ? 0 : ch >= 1 || pad_on;
+  return m == 1 ? 1 : m == 2 ? 0 : ch >= 1 || (pad_on && fpad.who == FPAD_WHO_PAD);
 }
 /* A host without a profile for the controller turns notes 36-51 on MIDI channel 10 into pads. For an MPE surface
    channel 10 is a finger like any other: a pad that comes right with channel 10's glide / press / slide is that
@@ -899,14 +899,22 @@ static int pad_send(const uint8_t *m, int n)           /* 1: nothing waits (the 
   return ok;
 }
 static uint32_t ms_now(void) { return (uint32_t)(now_f() * 1000u / (uint64_t)(SR > 1000.0f ? SR : 48000.0f)); }
-int pad_ok(void) { return pad_on && (fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API); }
+int pad_ok(void) { return pad_on && fpad.who == FPAD_WHO_PAD && (fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API); }
+/* 1.8.1: a ROLI block answered; fpm_pad.c asks it who it is first and sets up only a Lightpad (its serial LPB or LPM). A
+   LUMI Keys or a ROLI Piano M answers the same SysEx and would keep FINGERPAINT's settings in its own memory: it is told
+   it is not a Lightpad, asked now and then whether it is still there, and played as a keyboard */
+static int32_t pad_who_said = FPAD_WHO_ASKING;
 static void pad_sysex(const uint8_t *b, int n)
 {
   if (n < 8 || b[0] != 0xF0 || b[1] != 0x00 || b[2] != 0x21 || b[3] != 0x10 || b[4] != 0x77 || !(b[5] & 0x40)) return;
   uint32_t ms = ms_now();
-  if (!pad_on) { pad_on = 1; fpad_hook = fgrid_hook; fpad_link(1, ms); fgrid_link(1, ms); pad_side_n = fpad.side_n; say("LIGHTPAD FOUND: SETTING IT UP"); }
+  if (!pad_on) { pad_on = 1; fpad_hook = fgrid_hook; fpad_link(1, ms); fgrid_link(1, ms); pad_side_n = fpad.side_n; pad_who_said = FPAD_WHO_ASKING; }
   pad_heard_t = ms;
   fpad_rx(b, n, ms);
+  if (fpad.who != pad_who_said && (fpad.who == FPAD_WHO_PAD || fpad.who == FPAD_WHO_OTHER)) {
+    pad_who_said = fpad.who;
+    say(fpad.who == FPAD_WHO_PAD ? "LIGHTPAD FOUND: SETTING IT UP" : "NOT A LIGHTPAD: LEFT AS IT IS");
+  }
 }
 /* 1.4: FINGERPAINT GRID, our own program, in the pad's memory (fm1/app/fpm_grid.c), the way NOISE drove it: every part
    its own screen (a kit's pads each their colour, a melodic part in the part's colour with its root lit), a sweep across
@@ -1035,9 +1043,10 @@ static void pad_tick(void)
     return;
   }
   if (ms - pad_heard_t > 4000u) {                    /* (it answers four times a second while it is there) */
+    int was_pad = fpad.who == FPAD_WHO_PAD;
     pad_on = 0; pad_slide_rel = 0; pad_qn = 0; fpad_link(0, ms); fgrid_link(0, ms); pad_probe_t = ms;
     if (fx_layer) { surface_reset_fx(); fx_layer = 0; }
-    say("LIGHTPAD GONE");
+    if (was_pad) say("LIGHTPAD GONE");
     return;
   }
   int g = grid_n(), small = g < 5, b = pint(P_BEND);
@@ -1071,6 +1080,8 @@ void pad_text(char *b, int n)                        /* the pad's state in a lin
 {
   b[0] = 0;
   if (!pad_on) { cat(b, "no Lightpad answered", n); return; }
+  if (fpad.who == FPAD_WHO_OTHER) { cat(b, "a ROLI device, not a Lightpad (", n); cat(b, fpad.model, n); cat(b, "): left as it is", n); return; }
+  if (fpad.who != FPAD_WHO_PAD) { cat(b, "a ROLI block answered: asking what it is", n); return; }
   if (fpad.answers == FPAD_ASK_NO) { cat(b, "Lightpad answers nothing: set it up in ROLI Dashboard", n); return; }
   if (!pad_ok() || !fpad.set_done) { cat(b, "Lightpad found: setting it up", n); return; }
   int32_t mp = fpad.got[FPAD_MPE], gr = fpad.got[FPAD_GRID];
