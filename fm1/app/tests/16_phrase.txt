@@ -1,0 +1,89 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: PLAY's phrase (AFTERGLOW's), heard without a pad. With no loop
+# recorded, PLAY plays a phrase of the selected part's kind, two bars of eighths at the tempo, in the key and the
+# scale, round and round until PLAY again: a kit a beat, a bass a line, a lead a tune, a pad a chord that swells, keys
+# a chord and its top note. REC takes the part (the phrase stops, the take begins). The keys play along.
+wait 1300
+master 4096
+listen
+expect looplen 0
+expect phrase 0
+# part 1, GLASS KEYS: the chord I (in C minor pentatonic, the first setting: C G Bb), then on round I vi IV V
+tap PLAY
+wait 30
+expect phrase 1
+said PHRASE
+wait 40
+expect live 3
+expect vnote >59
+expect vnote <71
+peakreset
+wav phrase_keys.wav
+wait 2200
+wavstop
+expect peak_db_min -40
+shot phrase.png
+# the keys play along
+key 7 down
+wait 60
+expect live >1
+key 7 up
+# PLAY again: it stops, and lets its notes go
+tap PLAY
+wait 30
+expect phrase 0
+said PHRASE
+wait 3000
+expect live 0
+# part 4, KIT 808: a beat (the kick and the hat first, 36 and 42)
+tap EDIT
+expect sel 3
+tap PLAY
+wait 40
+expect phrase 1
+expect live 2
+expect vnote >35
+expect vnote <43
+wait 2000
+tap PLAY
+wait 30
+expect phrase 0
+# part 2, SUB PRESS (a bass): its line, an octave down (the root C3 sent, C2 sounds)
+tap ENV
+expect sel 1
+tap PLAY
+wait 40
+expect vnote 36
+wait 1500
+tap PLAY
+wait 2000
+# part 3 as SWELL PAD: a chord that swells
+tap LFO
+expect sel 2
+turn PRESET 7
+expect sound2 19
+tap PLAY
+wait 40
+expect live 3
+wait 1500
+expect live 3
+# REC takes the part: the phrase stops and the take begins
+tap REC
+wait 30
+expect phrase 0
+expect state2 1
+key 7 down
+wait 300
+key 7 up
+wait 200
+tap REC
+wait 60
+expect state2 2
+# now there is a loop: PLAY stops and plays the loops, the phrase does not come back
+tap PLAY
+wait 30
+expect running 0
+expect phrase 0
+tap PLAY
+wait 30
+expect running 1
+expect phrase 0

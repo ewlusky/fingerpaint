@@ -38,13 +38,15 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { "TAKE", "CANCELLED" }, { "LAYER", "TAKEN OFF" }, { "LAYER", "BACK" }, { "NOTHING", "TO BRING BACK" }, { 0, "CLEARED" },
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
-    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" } };
+    { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" },
+    { "PHRASE", 0 } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (code == SAY_XY_LATCHED || code == SAY_XY_OFF) { int k = fp_prm.xy_kind[arg & 3]; *a = FP_XY_NAME[k < 0 || k >= XY_KINDS ? 0 : k]; return; }
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
   if (code == SAY_SIDE) *b = fp_sound_name(fp_prm.part[arg & 3].sound);
   else if (code == SAY_SUSTAIN) *b = arg ? "HELD" : "OFF";
+  else if (code == SAY_PHRASE) *b = arg ? "PLAYS" : "STOPS";
   else if (!*b) *b = FPP_LAYOUT_NAME[arg < 0 || arg >= LY_N ? 0 : arg];
 }
 
@@ -99,9 +101,13 @@ static void fx_hold(int src, int i, int down)
 /* ================================================================ the loop buttons ================================ */
 static int memory_short(void) { return fp_st.ev_free < 2 * FP_EV_CHUNK; }
 static void mute_toggle(int t) { int m = !fp_prm.part[t].mute; fp_prm.part[t].mute = m; say(m ? SAY_MUTED : SAY_UNMUTED, t); }
+static int phrase_on;                                /* 1.6: PLAY's phrase (below, with the touches) */
+static void phrase_go(void);
+static void phrase_stop(void);
 static void part_cycle(int t)
 {
   int st = fp_st.state[t];
+  if (phrase_on) phrase_stop();                      /* (a take begins: the phrase gives the part up) */
   if (st == PS_PLAY && fp_st.takes[t] >= FP_TAKES) { say(SAY_8_LAYERS, t); return; }
   if ((st == PS_PLAY || st == PS_EMPTY) && memory_short()) { say(SAY_MEMORY_FULL, t); return; }   /* a new layer: is there room for one? */
   if (fp_prm.part[t].mute) fp_prm.part[t].mute = 0;
@@ -125,11 +131,13 @@ static void part_clear(int t)                          /* the field first, when 
   fp_send_audio(C_CLEAR, t, paint && loop, 0, 0, 0);
   say(paint ? SAY_FIELD_CLEARED : SAY_PART_CLEARED, t);
 }
-static void play_stop(void)
+static void play_stop(void)                            /* PLAY: the phrase stops; the loops stop, or play from the top;
+                                                         with no loop, the phrase plays (1.6) */
 {
-  if (fp_st.running && fp_st.master_len > 0) { fp_send_audio(C_STOP, 0, 0, 0, 0, 0); say(SAY_STOP, 0); }
+  if (phrase_on) { phrase_stop(); say(SAY_PHRASE, 0); }
+  else if (fp_st.running && fp_st.master_len > 0) { fp_send_audio(C_STOP, 0, 0, 0, 0, 0); say(SAY_STOP, 0); }
   else if (fp_st.master_len > 0) { fp_send_audio(C_PLAY, 0, 0, 0, 0, 0); say(SAY_PLAY, 0); }
-  else say(SAY_NO_LOOPS, 0);
+  else { phrase_go(); say(SAY_PHRASE, 1); }
 }
 /* tap = record / play / a new layer; held a second = take the last layer off. A playing part waits for the button to
    come up before it starts a layer, so a hold never records one. */
@@ -207,7 +215,8 @@ static void loops_reset(void)                        /* the pad went (or the way
 /* ================================================================ touches ========================================= */
 /* A touch is one finger on the pad or one key. Each gets a slot; the engine is told when it begins, how it moves and
    when it ends. */
-enum { SRC_KEYS = 1, SRC_KEYB, SRC_MPE };           /* the FM-1's keys, a keyboard on MIDI, a finger on the pad */
+enum { SRC_KEYS = 1, SRC_KEYB, SRC_MPE, SRC_PHRASE };   /* the FM-1's keys, a keyboard on MIDI, a finger on the pad,
+                                                         PLAY's phrase */
 typedef struct { uint8_t on, src, ch, key, part, autop, drums, sus; uint32_t age; float lift; } ctouch;
 static ctouch CT[FP_TOUCH];
 static uint32_t ct_age;
@@ -247,8 +256,75 @@ static int ct_on(int src, int ch, int key, int note, int part, float vel, int au
   t->drums = (uint8_t)is_drums(part); t->age = ++ct_age;
   /* FIELD: what is played is painted as well, into the field of the part it plays */
   fp_send_audio(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, f_clamp(vel, 0.01f, 1.0f),
-                (float)((autop ? ON_AUTO : 0) | (mode_now == FPM_FIELD ? ON_PAINT : 0)));
+                (float)((autop ? ON_AUTO : 0) | (mode_now == FPM_FIELD && src != SRC_PHRASE ? ON_PAINT : 0)));
   return s;
+}
+
+/* ---- PLAY's phrase (1.6) ------------------------------------------------------------------------------------------ */
+/* What a sound is, heard without a pad (AFTERGLOW's): PLAY with no loop and the selected part plays a phrase of its
+   kind, two bars of eighths at the tempo, in the key and the scale, round and round until PLAY again (or REC, which
+   takes the part). Chords from the scale's degrees I vi IV V; a pad swells as it is pressed; a kit plays a beat. The
+   engine puts the part's and the sound's octave on (a bass an octave down). The keys play along. */
+static int phrase_step, phrase_left[6], phrase_t;
+static int sc_id(void);
+static int deg_note(int d, int base)                  /* a degree of the scale (0 = the root) from base (no integer divide) */
+{
+  int sc = sc_id(), N = SC_N[sc];
+  int o = (int)((float)(d + 40 * N) / (float)N + 0.0001f) - 40, i = d - o * N;
+  if (i < 0) { i += N; o--; }
+  if (i >= N) { i -= N; o++; }
+  return base + 12 * o + SC_IV[sc][i];
+}
+static void phrase_play(int k, int note, int len, float vel, int autop)
+{
+  if (phrase_left[k] > 0) ct_let_go(ct_find(SRC_PHRASE, 0, k), 0.5f);
+  ct_on(SRC_PHRASE, 0, k, note, sel, vel, autop);
+  phrase_left[k] = len;
+}
+static void phrase_go(void) { phrase_on = 1; phrase_step = 0; phrase_t = 0; fpp_st.phrase = 1; }
+static void phrase_stop(void)
+{
+  for (int k = 0; k < 6; k++) if (phrase_left[k] > 0) { ct_off(ct_find(SRC_PHRASE, 0, k), 0.5f); phrase_left[k] = 0; }
+  phrase_on = 0; fpp_st.phrase = 0;
+}
+static void phrase_tick(void)                         /* an eighth: the notes that end, then the step's notes */
+{
+  static const int8_t ROOT[4] = { 0, 5, 3, 4 };       /* I vi IV V */
+  static const int8_t LEAD[16] = { 7, 6, 4, 2, 4, 5, 4, 2, 0, 1, 2, 4, 2, 1, 0, -1 };
+  int st = phrase_step & 15, r = ROOT[st >> 2], cat = fp_sound_cat(sound_of(sel)), base = 60 + fpp_set.key;
+  for (int k = 0; k < 6; k++) if (phrase_left[k] > 0 && --phrase_left[k] == 0) ct_let_go(ct_find(SRC_PHRASE, 0, k), 0.5f);
+  if (is_drums(sel)) {                                /* (the kit's drums from 36: KICK, RIM, SNARE, CLAP, SNARE 2, .. HAT 42, OPEN HAT 46) */
+    if (st == 0 || st == 8 || st == 10) phrase_play(0, 36, 1, st == 10 ? 0.55f : 0.8f, 1);
+    if (st == 4 || st == 12) phrase_play(1, 38, 1, 0.75f, 1);
+    if (st == 12) phrase_play(2, 39, 1, 0.5f, 1);
+    if (st == 14) phrase_play(3, 46, 2, 0.5f, 1);
+    else if (!(st & 1)) phrase_play(4, 42, 1, st & 2 ? 0.35f : 0.5f, 1);
+    if (st == 15) phrase_play(5, 40, 1, 0.45f, 1);
+  } else if (cat == CAT_BASS) {                       /* (the engine takes a bass an octave down) */
+    if ((st & 3) == 0) phrase_play(0, deg_note(r, base - 12), 2, 0.75f, 1);
+    if ((st & 3) == 2) phrase_play(1, deg_note(r + 7, base - 12), 1, 0.55f, 1);
+    if ((st & 3) == 3) phrase_play(2, deg_note(r + 4, base - 12), 1, 0.6f, 1);
+  } else if (cat == CAT_LEAD) {                       /* (each note overlaps the next: legato) */
+    phrase_play(st & 1, deg_note(LEAD[st], base), 2, st & 1 ? 0.5f : 0.65f, 1);
+  } else if (cat == CAT_PAD) {                        /* a chord a bar, swelling as it is pressed */
+    if ((st & 7) == 0) for (int k = 0; k < 3; k++) phrase_play(k, deg_note((st >> 3 ? 3 : 0) + 2 * k, base), 8, 0.45f, 0);
+    for (int k = 0; k < 3; k++) {
+      int s = phrase_left[k] > 0 ? ct_find(SRC_PHRASE, 0, k) : -1;
+      if (s >= 0) fp_send_audio(C_PRESS, s, 0, 0, 0.3f + (float)(st & 7) * 0.09f, 0);
+    }
+  } else {                                            /* keys: the chord, then its top note again */
+    if ((st & 3) == 0) for (int k = 0; k < 3; k++) phrase_play(k, deg_note(r + 2 * k, base), 3, 0.6f, 1);
+    if ((st & 3) == 3) phrase_play(3, deg_note(r + 7, base), 1, 0.4f, 1);
+  }
+  phrase_step++;
+}
+static void phrase_block(int frames)
+{
+  if (!phrase_on) return;
+  float bpm = fp_st.bpm > 30.0f ? fp_st.bpm : (float)fp_prm.tempo;
+  int step = (int)(SR * 30.0f / (bpm < 40.0f ? 40.0f : bpm > 240.0f ? 240.0f : bpm));   /* an eighth, in frames */
+  phrase_t -= frames;
+  if (phrase_t <= 0) { phrase_t += step; if (phrase_t <= 0) phrase_t = step; phrase_tick(); }
 }
 
 /* ---- the FM-1's keys ---------------------------------------------------------------------------------------------- */
@@ -813,4 +889,5 @@ void fpp_block(int frames)
   }
   pqr = w;
   hold_tick();
+  phrase_block(frames);
 }

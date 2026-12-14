@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-269 checks listen to what they play), the whole firmware in fm1-base's host simulator (seventeen scripts press the
+269 checks listen to what they play), the whole firmware in fm1-base's host simulator (eighteen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -49,6 +49,25 @@ LOOPS. The second tap must come within 0.35 s of the first; the first tap's next
 play stays. **And a fix:** holding the side button for the effects and letting go without playing one counted as a tap
 when it was held longer than a quarter of a second (the time was sent in a byte and wrapped round), so the part changed
 under you. Now only a press under 0.3 s is a tap.
+
+**PLAY with nothing recorded plays a phrase.** Without a pad, or before the first loop, PLAY used to say NO LOOPS. Now
+the selected part plays a phrase of its kind (AFTERGLOW's): two bars of eighths at the tempo, in the key and the
+scale, round and round until PLAY again. A kit plays a beat, a bass a line, a lead a tune, a pad a chord that swells,
+keys a chord and its top note, over the chords I vi IV V. The keys play along, SEL changes who plays it, and REC takes
+the part: the phrase stops and the take begins. The part's tile says PHRASE and PLAY is lit while it plays.
+
+**Keeping the loops, the sound goes on.** SAVE held stops the loops and writes them into the flash, and every 4 KiB of
+flash erased for them held the whole FM-1 still for about 17 ms (measured on an FM-1 in 1.4), cutting whatever still
+rang: a held note, an echo's tail. Now each erase runs in windows of about 1 ms with the sound on between them
+(fm1-base's sliced erase, first used on a device here; a flash part that will not pause its erase gets the one silent
+window, as before). Not yet tried on an FM-1.
+
+**The pad's colours, tuned for its LEDs.** A Lightpad's green LEDs outshine its red and blue ones, so a colour that mixes
+green with red or blue came out greener than on the screen: part 3's yellow as lime, part 2's cyan as mint, the
+effects' orange as yellow. Every colour FINGERPAINT paints on the pad now has its green taken down the more it leans to
+red or blue, the way ROLI Studio picks its own LED colours (its screen yellow is cd7b16 on the pad, its cyan 4289f7);
+white, greys, greens and magentas stay as they are. The screen's colours do not change. The touch trails were already
+there (since 1.4, FINGERPAINT GRID lights where the finger is, between the LEDs, brighter as it presses).
 
 **Only a Lightpad is set up.** ROLI's other devices answer the same SysEx as a Lightpad and keep what they are sent in
 their own memory: a LUMI Keys or a ROLI Piano M linked to the FM-1 (USB or Bluetooth) took FINGERPAINT's key, mode,
@@ -321,7 +340,7 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
-| PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
+| PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
