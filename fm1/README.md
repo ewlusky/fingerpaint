@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-258 checks listen to what they play), the whole firmware in fm1-base's host simulator (fourteen scripts press the
+258 checks listen to what they play), the whole firmware in fm1-base's host simulator (fifteen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -30,6 +30,17 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
+
+## Coming in 1.6
+
+Two fixes from the code review of 9 December:
+
+- **PAD CHECK counts the fingers on the pad**, not the notes that ring. With ARP held (SUSTAIN), a finger that landed
+  again on a note still ringing was not counted (one low), and a finger whose note had been taken for newer ones stayed
+  counted after it lifted (one high, until the pad was let go of).
+- **Linking a pad over Bluetooth remembers the pad and nothing else.** It used to save every setting as it stood, so a
+  change you had not kept with SAVE was kept anyway. Now the saved settings stay as you last saved them, with the
+  pad's name added so it is looked for at the next power-on, and SAVE stays lit for the rest.
 
 ## New in 1.5: the FX PAD
 
@@ -52,7 +63,8 @@ go ends once its sound has died away (BOWED, DRONE and the other strings kept th
 envelopes ended). When the chip runs out of time it still plays fewer voices (MAX on the bottom line) and gives them
 back.
 
-Not yet tried on a real FM-1: the chip's load with ten voices and the zones' effects, and the zones on the Lightpad.
+Measured on a real FM-1 on 13 December (the status above): ten voices and the four zones' effects at 64 % of the
+chip's time at most. Not yet played there with the Lightpad.
 
 ## New in 1.4
 

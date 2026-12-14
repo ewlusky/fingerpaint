@@ -1,0 +1,232 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: the two low QA notes of 12-09, fixed.
+# 1. PAD CHECK counts the fingers on the pad, not the notes that ring. With ARP held (SUSTAIN) a lifted finger's note
+# rings on; a finger landing on it again is a finger again (it read one low), and a finger still down whose touch was
+# taken for newer notes (every touch in use) is still counted until it lifts (it read one high for good).
+# 2. A pad linked over Bluetooth is remembered at once, and only the pad: the settings as last saved, with its name.
+wait 1300
+master 4096
+press ARP
+wait 400
+midi USB 91 3C 64
+wait 60
+expect fingers 1
+midi USB 81 3C 40
+wait 60
+expect fingers 0
+expect live 1
+midi USB 91 3C 64
+wait 60
+expect fingers 1
+midi USB 92 3E 64
+wait 60
+expect fingers 2
+midi USB 81 3C 40
+midi USB 82 3E 40
+wait 60
+expect fingers 0
+# one finger held while 40 others come and go under SUSTAIN: every touch is in use, the held one's taken too
+midi USB 93 30 64
+wait 30
+expect fingers 1
+midi USB 94 31 64
+wait 5
+midi USB 84 31 40
+wait 5
+midi USB 94 32 64
+wait 5
+midi USB 84 32 40
+wait 5
+midi USB 94 33 64
+wait 5
+midi USB 84 33 40
+wait 5
+midi USB 94 34 64
+wait 5
+midi USB 84 34 40
+wait 5
+midi USB 94 35 64
+wait 5
+midi USB 84 35 40
+wait 5
+midi USB 94 36 64
+wait 5
+midi USB 84 36 40
+wait 5
+midi USB 94 37 64
+wait 5
+midi USB 84 37 40
+wait 5
+midi USB 94 38 64
+wait 5
+midi USB 84 38 40
+wait 5
+midi USB 94 39 64
+wait 5
+midi USB 84 39 40
+wait 5
+midi USB 94 3A 64
+wait 5
+midi USB 84 3A 40
+wait 5
+midi USB 94 3B 64
+wait 5
+midi USB 84 3B 40
+wait 5
+midi USB 94 3C 64
+wait 5
+midi USB 84 3C 40
+wait 5
+midi USB 94 3D 64
+wait 5
+midi USB 84 3D 40
+wait 5
+midi USB 94 3E 64
+wait 5
+midi USB 84 3E 40
+wait 5
+midi USB 94 3F 64
+wait 5
+midi USB 84 3F 40
+wait 5
+midi USB 94 40 64
+wait 5
+midi USB 84 40 40
+wait 5
+midi USB 94 41 64
+wait 5
+midi USB 84 41 40
+wait 5
+midi USB 94 42 64
+wait 5
+midi USB 84 42 40
+wait 5
+midi USB 94 43 64
+wait 5
+midi USB 84 43 40
+wait 5
+midi USB 94 44 64
+wait 5
+midi USB 84 44 40
+wait 5
+midi USB 94 45 64
+wait 5
+midi USB 84 45 40
+wait 5
+midi USB 94 46 64
+wait 5
+midi USB 84 46 40
+wait 5
+midi USB 94 47 64
+wait 5
+midi USB 84 47 40
+wait 5
+midi USB 94 48 64
+wait 5
+midi USB 84 48 40
+wait 5
+midi USB 94 49 64
+wait 5
+midi USB 84 49 40
+wait 5
+midi USB 94 4A 64
+wait 5
+midi USB 84 4A 40
+wait 5
+midi USB 94 4B 64
+wait 5
+midi USB 84 4B 40
+wait 5
+midi USB 94 4C 64
+wait 5
+midi USB 84 4C 40
+wait 5
+midi USB 94 4D 64
+wait 5
+midi USB 84 4D 40
+wait 5
+midi USB 94 4E 64
+wait 5
+midi USB 84 4E 40
+wait 5
+midi USB 94 4F 64
+wait 5
+midi USB 84 4F 40
+wait 5
+midi USB 94 50 64
+wait 5
+midi USB 84 50 40
+wait 5
+midi USB 94 51 64
+wait 5
+midi USB 84 51 40
+wait 5
+midi USB 94 52 64
+wait 5
+midi USB 84 52 40
+wait 5
+midi USB 94 53 64
+wait 5
+midi USB 84 53 40
+wait 5
+midi USB 94 54 64
+wait 5
+midi USB 84 54 40
+wait 5
+midi USB 94 55 64
+wait 5
+midi USB 84 55 40
+wait 5
+midi USB 94 56 64
+wait 5
+midi USB 84 56 40
+wait 5
+midi USB 94 57 64
+wait 5
+midi USB 84 57 40
+wait 5
+midi USB 94 58 64
+wait 5
+midi USB 84 58 40
+wait 5
+expect fingers 1
+midi USB 83 30 40
+wait 60
+expect fingers 0
+release ARP
+wait 4000
+expect live 0
+# a sound saved (SAVE), then another picked and not saved; the pad linked: the saved settings keep the saved sound
+# with the pad's name, and SAVE stays lit for the other
+spin PRESET 19
+expect sound0 19
+tap SAVE
+wait 100
+expect dirty 0
+expect savedsnd0 19
+expect savedpad 0
+spin PRESET -14
+expect sound0 5
+expect dirty 1
+tap GLO
+expect page 1
+wait 800
+tap SAVE
+wait 500
+expect ble_dev 4
+expect padname 1
+expect savedpad 1
+expect savedsnd0 19
+expect sound0 5
+expect dirty 1
+tap HOME
+expect page 0
+# a restart: the saved sound, and the pad looked for and linked again by itself
+reboot
+wait 300
+expect sound0 19
+expect hunting 1
+wait 2500
+expect ble_dev 4
+expect hunting 0
+expect dirty 0
+expect cuts 0
