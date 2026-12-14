@@ -1,0 +1,220 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: Smart Chords and the arp, ROLI Studio's two note modules as AFTERGLOW
+# plays them, on the CHORDS and ARP knob pages (each part's own; after FX, before DICE: three clicks of ALGO to the
+# left of PLAY, DICE, ARP, then CHORDS). The key is C, the scale PENTA MIN as they come: SMART's chords are C minor's,
+# stacked in thirds.
+wait 1300
+expect live 0
+expect kpage 0
+turn ALGO -1
+expect kpage 5
+turn ALGO -1
+expect kpage 8
+turn ALGO -1
+expect kpage 7
+# ---- CHORDS, part 1 (GLASS KEYS): SMART, a triad, each in root position (VOICING ROOT)
+turn K1 1
+expect mdchord0 1
+turn K4 -1
+expect mdvoicing0 0
+key 7 down
+wait 40
+expect live 3
+expect lnote0 60
+expect lnote1 63
+expect lnote2 67
+expect chordn 1
+expect chordroot 60
+expect chordm 3
+shot chords.png
+key 7 up
+wait 1500
+expect live 0
+# SIZE: a seventh. C: Cm7 (C Eb G Bb); D: Dm7b5 (D F Ab C); C#, outside the key: a dominant (C#7)
+turn K2 1
+expect mdsize0 2
+key 7 down
+wait 40
+expect live 4
+expect lnote0 60
+expect lnote3 70
+key 7 up
+wait 1500
+key 9 down
+wait 40
+expect live 4
+expect lnote0 62
+expect lnote1 65
+expect lnote2 68
+expect lnote3 72
+key 9 up
+wait 1500
+key 8 down
+wait 40
+expect lnote0 61
+expect lnote1 65
+expect lnote2 68
+expect lnote3 71
+key 8 up
+wait 1500
+# VOICING SMOOTH: F after C (Fm7, F Ab C Eb) takes the inversion nearest Cm7, under F
+turn K4 1
+expect mdvoicing0 1
+key 7 down
+wait 40
+key 7 up
+wait 1500
+key 12 down
+wait 40
+expect live 4
+expect lnote0 <65
+key 12 up
+wait 1500
+# SMOOTH+BASS: the root an octave under the chord too
+turn K4 2
+expect mdvoicing0 3
+key 7 down
+wait 40
+expect live 5
+expect lnote0 48
+key 7 up
+wait 1500
+turn K4 -2
+# STRUM up, 120 ms between two notes: the lowest at once, the rest one by one
+turn K3 25
+expect mdstrum0 100
+key 7 down
+wait 40
+expect live 1
+wait 400
+expect live 4
+key 7 up
+wait 1500
+turn K3 -50
+expect mdstrum0 0
+key 7 down
+wait 40
+expect live 1
+expect lnote0 >63
+key 7 up
+wait 1500
+turn K3 25
+expect mdstrum0 50
+# ---- a kit plays no chords; a sound of one voice its root alone
+tap EDIT
+expect sel 3
+turn K1 1
+key 7 down
+wait 40
+expect live 1
+key 7 up
+wait 1000
+tap ENV
+expect sel 1
+turn K1 1
+key 7 down
+wait 40
+expect live 1
+key 7 up
+wait 1000
+tap SEL
+expect sel 0
+# ---- ARP, part 1: BASIC 16THS (sixteenths, up and down), the held notes; with no loop its first note at once
+turn ALGO 1
+expect kpage 8
+turn K1 1
+expect mdarp0 1
+turn ALGO -1
+turn K1 -1
+expect mdchord0 0
+turn ALGO 1
+expect kpage 8
+key 7 down
+wait 20
+expect arprun 1
+expect live 1
+expect lnote0 60
+wait 1000
+expect arpn >7
+expect arpn <11
+shot arp.png
+key 7 up
+wait 30
+expect arprun 0
+wait 1500
+expect live 0
+# two keys: the notes alternate; the chords and the arp together: the chord's notes arpeggiated
+key 7 down
+key 11 down
+wait 1000
+key 7 up
+key 11 up
+wait 30
+expect arprun 0
+turn ALGO -1
+turn K1 1
+expect mdchord0 1
+turn ALGO 1
+key 7 down
+wait 30
+expect chordm 4
+wait 1000
+key 7 up
+wait 1500
+turn ALGO -1
+turn K1 -1
+turn ALGO 1
+# OCTAVES 2: the held notes, then again an octave up; PATTERN UP
+turn K4 1
+expect mdoctaves0 1
+turn K2 1
+expect mdpattern0 1
+key 7 down
+wait 1000
+key 7 up
+wait 1500
+turn K4 -1
+turn K2 -1
+# ---- SUSTAIN (ARP held) latches the arp: the lifted key's notes play on, and stop when SUSTAIN comes up
+press ARP
+wait 400
+key 7 down
+wait 300
+key 7 up
+wait 500
+expect arprun 1
+release ARP
+wait 30
+expect arprun 0
+wait 1500
+# ---- REC while an arp plays: a first loop waits for the bar, and is whole bars long
+key 7 down
+wait 600
+tap REC
+wait 30
+expect recwait 1
+expect state0 0
+expect lock 1
+wait 1600
+expect recwait 0
+expect state0 1
+wait 3600
+tap REC
+wait 30
+key 7 up
+wait 200
+expect looplen 176400
+expect state0 2
+expect lock 0
+wait 2000
+tap PLAY
+wait 2000
+# ---- the settings: kept with SAVE; a record from before 1.6 loads with the chords and the arp off
+tap SAVE
+wait 300
+expect mdarp0 1
+file old
+wait 100
+expect tempo 98
+expect mdarp0 0
+expect mdsize0 1
+expect mddensity0 50

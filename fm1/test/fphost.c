@@ -9,7 +9,8 @@
  *                           space press slide glide level pan porta vib vdelay trem (as the engine takes them: 0..1, pan -1..1), oct, mute,
  *                           density drift (0..1), rate stay (their steps), dice (1..99). The whole instrument's: fx_depth drive echo
  *                           reverb volume after latency tempo. The player's: mode keys_part key_press octave mpe bend
- *                           slide_abs grid key scale grid_oct
+ *                           slide_abs grid key scale grid_oct; a part's Smart Chords and arp (1.6, fpp_mods_t, with the
+ *                           part's number): chord csize strum voicing arp pattern adensity octaves
  *   key K VEL               the FM-1's key K (0..26) goes down with VEL 1..127; VEL 0: it comes up
  *   kpress K P              a held key leans in, P 0..127
  *   btn NAME 0|1            FX PART1 PART2 PART3 PART4 REC PLAY REDO: down, up
@@ -86,6 +87,7 @@ static void run_block(void)
         if (mq[i][3]) fpp_midi_pad(mq[i][0], mq[i][1], mq[i][2]);
         else fpp_midi(mq[i][0], mq[i][1], mq[i][2]);
     mqn = 0;
+    fpp_mods(block);
     fp_block_begin(block);
     fp_block_voices(0, FP_SPLIT, 0);
     fp_block_voices(FP_SPLIT, FP_VOICES, 1);
@@ -127,6 +129,11 @@ static int set_part(const char *n, double v)
     if (len < 2 || i < 0 || i >= FP_PARTS)
         return 0;
     fp_part_prm *p = &fp_prm.part[i];
+    fpp_mods_t *md = &fpp_set.md[i];
+#define M(nm, fld) if (!strncmp(n, nm, len - 1) && strlen(nm) == len - 1) { md->fld = (int32_t)v; return 1; }
+    M("chord", chord) M("csize", size) M("strum", strum) M("voicing", voicing) M("arp", arp) M("pattern", pattern)
+    M("adensity", density) M("octaves", octaves)
+#undef M
 #define F(nm, fld) if (!strncmp(n, nm, len - 1) && strlen(nm) == len - 1) { p->fld = (float)v; return 1; }
 #define I(nm, fld) if (!strncmp(n, nm, len - 1) && strlen(nm) == len - 1) { p->fld = (int32_t)v; return 1; }
     I("sound", sound) I("oct", oct) I("mute", mute)
@@ -244,6 +251,9 @@ int main(int argc, char **argv)
     fp_engine_init(rate);
     fpp_set.key_press = 1;
     fpp_set.scale = 7;
+    for (int i = 0; i < FP_PARTS; i++) {               /* (the chords and the arp off, as the app's defaults set them) */
+        fpp_set.md[i].size = FPC_TRIAD; fpp_set.md[i].voicing = FPC_AUTO; fpp_set.md[i].density = 50; fpp_set.md[i].octaves = 1;
+    }
     fp_prm.latency = 2 * block;
     fpp_init(rate);
     while (fgets(line, sizeof line, f)) {

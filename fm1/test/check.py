@@ -41,6 +41,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "..", "app")
 OUT = os.path.join(HERE, "..", "out", "check")
 SR = 44100
+FP_SUB = 32                                     # the engine's step inside a block (fpm_engine.h)
 HOST = os.path.join(OUT, "fphost")
 fails = []
 ran = 0
@@ -1164,7 +1165,159 @@ def xy_state_n(tr, n):
     return o
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad)]
+# ------------------------------------------------------------------------- Smart Chords and the arp (1.6) ----
+# fpm_mods.h: ROLI Studio's two note modules as AFTERGLOW plays them. The key C; the keys from key 7 = C4 (60).
+MD = ["set sound0 %d" % ix("GLASS KEYS"), "set key 0", "set scale 1", "set voicing0 0"]
+Q16 = SR * 60 / 120 / 4                                  # a sixteenth at 120 (the tempo with no loop)
+
+
+def chord_at(tr, t0=None):
+    """the touches' notes that started at the first start (from t0 on): a set"""
+    on = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "T" and (t0 is None or int(l[1]) >= t0)]
+    return sorted(n for f, n in on if f == on[0][0]) if on else []
+
+
+def chord_of(sets, keys, name, vel=100):
+    sc = MD + list(sets)
+    for k in keys:
+        sc += ["mark k%d" % k, "key %d %d" % (k, vel), "wait 300", "key %d 0" % k, "wait 1500"]
+    _, tr = run(sc, name)
+    mk = marks(tr)
+    return [chord_at(tr, mk["k%d" % k]) for k in keys], tr
+
+
+def offgrid(fs, top, q):
+    """the furthest of frames fs from a grid of q from top"""
+    return max((abs(((f - top) % q + q / 2) % q - q / 2) for f in fs), default=0)
+
+
+def check_mods():
+    # SMART: the key's own chord on every note, stacked in thirds from the scale; outside the key a dominant
+    c, _ = chord_of(["set chord0 1", "set csize0 1"], (7, 9, 8, 10, 12), "md_smart")
+    ok(c == [[60, 63, 67], [62, 65, 68], [61, 65, 68], [63, 67, 70], [65, 68, 72]],
+       "mods: SMART in C minor: Cm, Ddim, C# (outside: a dominant's triad), Eb, Fm", str(c))
+    c, _ = chord_of(["set scale 0", "set chord0 1", "set csize0 2"], (7, 9, 11, 14, 18), "md_major")
+    ok(c == [[60, 64, 67, 71], [62, 65, 69, 72], [64, 67, 71, 74], [67, 71, 74, 77], [71, 74, 77, 81]],
+       "mods: SMART sevenths in C major: Cmaj7 Dm7 Em7 G7 Bm7b5", str(c))
+    c, _ = chord_of(["set scale 7", "set chord0 1", "set csize0 1"], (7, 10, 12), "md_penta")
+    ok(c == [[60, 63, 67], [63, 67, 70], [65, 68, 72]], "mods: PENTA MIN takes its chords from C minor", str(c))
+    c, _ = chord_of(["set scale 9", "set chord0 1", "set csize0 1"], (8,), "md_chrom")
+    ok(c == [[61, 65, 68]], "mods: CHROMATIC: a major shape on every note", str(c))
+    c, _ = chord_of(["set chord0 8", "set csize0 1"], (7,), "md_sus4")
+    ok(c == [[60, 65, 67]], "mods: a shape on every note (SUS4)", str(c))
+    c, _ = chord_of(["set chord0 1", "set csize0 0"], (7,), "md_fifth")
+    c2, _ = chord_of(["set chord0 1", "set csize0 4"], (7,), "md_eleventh")
+    ok(c == [[60, 67]] and c2 == [[60, 63, 67, 70, 74, 77]], "mods: SIZE: a fifth, an eleventh (Cm11)", str(c + c2))
+    c, _ = chord_of(["set chord0 1", "set csize0 5"], (7,), "md_dyn_soft", vel=30)
+    c2, _ = chord_of(["set chord0 1", "set csize0 5"], (7,), "md_dyn_hard", vel=125)
+    ok(len(c[0]) == 3 and len(c2[0]) == 5, "mods: DYNAMIC: a triad struck soft, a ninth struck hard", str(c + c2))
+    c, _ = chord_of(["set chord0 1", "set csize0 1", "set voicing0 2"], (7,), "md_bass")
+    ok(c == [[48, 60, 63, 67]], "mods: BASS: the root an octave under the chord", str(c))
+    c, _ = chord_of(["set chord0 1", "set csize0 1", "set voicing0 1"], (7, 12, 14), "md_smooth")
+    ok(c == [[60, 63, 67], [60, 65, 68], [62, 67, 70]], "mods: SMOOTH: Cm, then Fm and Gm in the inversions nearest it", str(c))
+    # STRUM: 120 ms between two notes at 100, up from the lowest; down from the highest
+    for st, name in ((100, "up"), (-100, "down")):
+        _, tr = run(MD + ["set chord0 1", "set csize0 2", "set strum0 %d" % st, "mark k", "key 7 100", "wait 800", "key 7 0", "wait 1s"], "md_strum_" + name)
+        on = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "T"]
+        gap = SR * 0.12
+        order = [n for f, n in on]
+        ok(len(on) == 4 and order == sorted(order, reverse=st < 0) and all(abs(on[j][0] - on[0][0] - j * gap) <= FP_SUB for j in range(4)),
+           "mods: STRUM %s: 120 ms between two notes, %s" % (name.upper(), "the lowest first" if st > 0 else "the highest first"), str(on))
+    # a kit plays no chords; a sound of one voice its root alone
+    c, _ = chord_of(["set sound0 %d" % ix("KIT 808"), "set chord0 1"], (7,), "md_kit")
+    c2, _ = chord_of(["set sound0 %d" % ix("SUB PRESS"), "set chord0 1"], (7,), "md_mono")
+    ok(len(c[0]) == 1 and len(c2[0]) == 1, "mods: a kit plays no chord, a sound of one voice its root", str(c + c2))
+
+    # the arp: BASIC 16THS, two keys: up and down, a sixteenth apart, the first at the touch (nothing else in time)
+    _, tr = run(MD + ["set arp0 1", "wait 100", "mark k", "key 7 100", "key 11 100", "wait 2s", "key 7 0", "key 11 0", "wait 1s"], "md_arp")
+    t0 = marks(tr)["k"]
+    on = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "T"]
+    fs = [f for f, n in on]
+    ok(on and on[0][0] == t0 and offgrid(fs, t0, Q16) <= FP_SUB and len(on) in (15, 16, 17)
+       and [n for f, n in on[:4]] in ([60, 64, 60, 64], [64, 60, 64, 60]),
+       "mods: the arp: the held notes up and down, a sixteenth apart, the first at once", str(on[:6]))
+    ok(all(f < t0 + SR * 2 + 2 * 256 for f in fs), "mods: the arp stops when the keys come up", str(fs[-2:]))
+    # UP over a triad and two octaves
+    _, tr = run(MD + ["set arp0 1", "set chord0 1", "set pattern0 1", "set octaves0 2", "wait 100", "key 7 100", "wait 1400", "key 7 0", "wait 1s"], "md_arp_up")
+    ns = [int(l[3]) for l in lines(tr, "on") if l[5] == "T"]
+    ok(ns[:8] == [60, 63, 67, 72, 75, 79, 60, 63], "mods: the arp UP over a chord's notes, two octaves", str(ns[:8]))
+    # 2 PART 16THS and 3 PART LINEAR: layers whose hits add up to every step fill each sixteenth once
+    for pre, name, low, high in ((3, "2 PART 16THS", 4, 0), (7, "3 PART LINEAR", 3, 3)):
+        _, tr = run(MD + ["set arp0 %d" % pre, "wait 100", "mark k", "key 7 100", "wait 4s", "key 7 0", "wait 1s"], "md_arp_p%d" % pre)
+        t0 = marks(tr)["k"]
+        on = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "T" and int(l[1]) < t0 + 2 * 16 * Q16 - 100]
+        steps = sorted(set(int((f - t0) / Q16 + 0.5) for f, n in on))
+        lo = sum(1 for f, n in on if n == 48) // 2
+        hi = sum(1 for f, n in on if n == 72) // 2
+        ok(len(on) == 32 and steps == list(range(32)) and offgrid([f for f, n in on], t0, Q16) <= FP_SUB and lo == low and hi == high,
+           "mods: %s: one note a sixteenth, %d a bar an octave down, %d up" % (name, low, high), "%d notes, %d low %d high" % (len(on), lo, hi))
+    # SUSTAIN latches it: the key's notes play on after it comes up; a new key once all are up takes their place
+    _, tr = run(MD + ["set arp0 1", "sustain 1", "wait 50", "key 7 100", "wait 300", "key 7 0", "mark up", "wait 1s",
+                      "key 9 100", "wait 300", "key 9 0", "mark new", "wait 1s", "sustain 0", "mark off", "wait 1s"], "md_latch")
+    mk = marks(tr)
+    on = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "T"]
+    after_up = [n for f, n in on if mk["up"] + 0.3 * SR < f < mk["new"] - 0.4 * SR]
+    after_new = [n for f, n in on if mk["new"] + 0.3 * SR < f < mk["off"]]
+    ok(after_up and set(after_up) == {60} and after_new and set(after_new) == {62} and not [f for f, n in on if f > mk["off"] + 512],
+       "mods: SUSTAIN latches the arp; a new key takes the latched one's place; SUSTAIN up stops it", str((set(after_up), set(after_new))))
+
+    # on the loops' beat: a loop of four beats laid first, then the arp: its notes on the loop's sixteenths
+    _, tr = run(MD + ["wait 100", "mark top", "tap REC", "key 0 100", "wait 300", "key 0 0", "wait 1700", "tap REC", "wait 1300",
+                      "set arp0 1", "mark k", "key 7 100", "wait 3s", "key 7 0", "wait 500", "print st"], "md_arp_loop")
+    mk = marks(tr)
+    st = lines(tr, "st")[-1]
+    M, beats = int(st[5]), int(st[7])
+    fs = [int(l[1]) for l in lines(tr, "on") if l[5] == "T" and int(l[1]) > mk["k"]]
+    q = M / beats / 4
+    ok(M > 0 and len(fs) > 10 and offgrid(fs, mk["top"], q) <= FP_SUB + 2,
+       "mods: an arp joins the loops' beat", "M %d beats %d off %.0f" % (M, beats, offgrid(fs, mk["top"], q)))
+
+    # REC while an arp plays: it waits for the bar; the loop is whole bars, its top on the bar line, the arp's notes in it
+    # where they were played (the one on the bar line too), every round
+    _, tr = run(MD + ["set arp0 1", "wait 100", "mark k", "key 7 100", "key 11 100", "wait 600", "mark rec", "tap REC",
+                      "wait 1600", "wait 4000", "mark close", "tap REC", "wait 200", "key 7 0", "key 11 0", "wait 6s", "print st"], "md_arp_rec")
+    mk = marks(tr)
+    st = lines(tr, "st")[-1]
+    M = int(st[5])
+    top = mk["k"] + 4 * 4 * Q16                      # (the bar after the one REC came in)
+    live = [int(l[1]) for l in lines(tr, "on") if l[5] == "T"]
+    looped = [(int(l[1]), int(l[3])) for l in lines(tr, "on") if l[5] == "L"]
+    fs = [f for f, n in looped]
+    first = min((f for f in live if f >= top - 300), default=-1)
+    ok(M == 2 * 4 * 4 * Q16 and abs(first - top) <= FP_SUB, "mods: REC under the arp waits for the bar: two bars, the top on the line",
+       "M %d, first note after REC at %+d" % (M, first - top))
+    # (closed after the next bar line: what came after it is the loop's top again, not laid twice; the last sixteenth
+    # before the line falls a step early, and is the top's own. A note starts on a block's 32-frame step: the arp's
+    # on the one its sixteenth falls in, the loop's on the one its note falls in again: two steps at most)
+    near = min((abs(f - top - 2 * M) for f in fs), default=-1)
+    twice = sum(1 for a, b in zip(fs, fs[1:]) if b - a < Q16 / 2)
+    ok(len(fs) >= 40 and offgrid(fs, top, Q16) < 2 * FP_SUB and 0 <= near <= FP_SUB and not twice,
+       "mods: the loop plays the arp's notes on its sixteenths, each once, the bar line's too",
+       "%d notes, %d twice, top's %d off" % (len(fs), twice, near))
+    # an arp laid over a loop, held round it twice: its notes go in where they fell (not earlier by the ear's lag, as a
+    # finger's), each once
+    _, tr = run(MD + ["wait 100", "mark top", "tap REC", "key 0 100", "wait 300", "key 0 0", "wait 1700", "tap REC", "wait 300",
+                      "set arp0 1", "key 7 100", "wait 200", "tap REC", "wait 4500", "tap REC", "key 7 0", "mark close", "wait 4s", "print st"], "md_arp_dub")
+    mk = marks(tr)
+    st = lines(tr, "st")[-1]
+    M, beats = int(st[5]), int(st[7])
+    q = M / beats / 4
+    fs = [int(l[1]) for l in lines(tr, "on") if l[5] == "L" and int(l[3]) == 60 and int(l[1]) > mk["close"]]
+    twice = sum(1 for a, b in zip(fs, fs[1:]) if b - a < q / 2)
+    ok(M > 0 and len(fs) >= 28 and offgrid(fs, mk["top"], q) < 2 * FP_SUB and not twice,
+       "mods: an arp laid over a loop goes in on its sixteenths, each once", "%d notes, %d twice, off %.0f" % (len(fs), twice, offgrid(fs, mk["top"], q)))
+    # the loops stop under the arp: it plays on in their beat
+    _, tr = run(MD + ["wait 100", "mark top", "tap REC", "key 0 100", "wait 300", "key 0 0", "wait 1700", "tap REC", "wait 900",
+                      "set arp0 1", "key 7 100", "wait 1500", "mark stop", "tap PLAY", "wait 2s", "key 7 0", "wait 500", "print st"], "md_arp_stop")
+    mk = marks(tr)
+    st = lines(tr, "st")[-1]
+    M, beats = int(st[5]), int(st[7])
+    fs = [int(l[1]) for l in lines(tr, "on") if l[5] == "T" and int(l[1]) > mk["stop"] + 600]
+    ok(M > 0 and int(st[3]) == 0 and len(fs) > 8 and offgrid(fs, mk["top"], M / beats / 4) <= FP_SUB + 2,
+       "mods: the loops stopped, the arp plays on in their beat", "off %.0f" % offgrid(fs, mk["top"], M / beats / 4))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

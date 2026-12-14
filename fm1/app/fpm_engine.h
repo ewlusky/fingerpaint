@@ -53,6 +53,25 @@ enum { C_ON = 1, C_OFF, C_BEND, C_PRESS, C_SLIDE,           /* a touch: a = its 
 typedef struct { uint8_t cmd, a, b, c; float v, w; } fp_cmd;
 void fp_send(int cmd, int a, int b, int c, float v, float w);         /* the main loop only */
 void fp_send_audio(int cmd, int a, int b, int c, float v, float w);   /* the audio interrupt only, before fp_block_begin */
+#ifndef FP_HOST
+/* ---- (1.6, the FM-1's arp and strums) the player's notes on the beat ------------------------------------------
+   A touch's C_ON, C_OFF and moves may fall inside the block: b's high bits say on which of its steps (FP_SUB frames
+   each; C_ON keeps its part in b's low two), FP_AT(step). What comes later for that touch never comes before it, and
+   C_PANIC forgets what was still to come. C_PHASE starts the free beat clock's bar at this block's first frame (an
+   arp's first note, with nothing in time playing). The engine says where its beat clock is where the next block
+   begins (running: from the first loop's top; else the free clock): fp_beat_n whole beats and fp_beat_pos frames into
+   the next one, fp_beat_len frames a beat. fp_lock (the player): an arp plays in time, so a first loop begins on the
+   bar REC came in (as with a host) and is 1, 2, 4 or 8 whole bars long (as with a field). */
+enum { C_PHASE = C_PANIC + 1 };
+#define FP_AT(step) ((step) << 2)
+#define ON_CLOCK 4                    /* C_ON flag: a note the arp put on the beat. A layer lays it where it fell (a
+                                         finger's notes go in earlier by what the ear hears them late; this one is not
+                                         late), and lays it once: the same note at the same place again is not laid */
+extern volatile uint32_t fp_beat_n;
+extern volatile float fp_beat_pos, fp_beat_len;
+extern volatile int32_t fp_lock;
+int fp_sound_mono(int s);             /* one voice a part: a chord would be its last note alone */
+#endif
 
 /* ---- what the knobs say (the main loop writes, a block reads once) ------------------------------------------- */
 typedef struct {

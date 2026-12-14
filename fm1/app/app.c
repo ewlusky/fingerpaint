@@ -22,6 +22,10 @@ typedef struct {
     uint8_t rate, stay, dice, rsv;       /* its field: the step, how long paint stays, the dice number 1..FP_DICE */
     uint8_t porta, vib, vdelay, trem;    /* MOTION: GLIDE, VIBRATO, DELAY, TREMOLO, 0..100 */
 } fa_part_t;
+typedef struct {                         /* 1.6, a part's Smart Chords and arp (fpp_mods_t) */
+    uint8_t chord, size, strum, voicing; /* CHORDS: 0 OFF or 1 + FPC_*, FPC_*, 0..100 (50 at once), FPC_AUTO | FPC_BASS */
+    uint8_t arp, pattern, density, octaves;   /* ARP: 0 OFF or 1 + a preset, FPA_*, 0..100 (50 the preset's), 0..3 (1..4) */
+} fa_mods_t;
 typedef struct {
     uint32_t magic;
     uint8_t mode, keys_part, key_press, after, mpe, bend, slide_abs, grid, key, scale, ble_off, auto_link, usb_host,
@@ -36,8 +40,11 @@ typedef struct {
     uint8_t xy[2];                       /* 1.5, the FX PAD's zones, a nibble each: what it is, XOR its place (0 0: FILTER,
                                             REPEAT, DUB ECHO, SPACE, as settings saved before 1.5 have it: these two bytes
                                             were the record's padding, so its size is as it was) */
+    fa_mods_t md[FP_PARTS];              /* 1.6: added at the end. A record saved before (132 bytes) loads with these as they
+                                            come; an older FM-1 loads a newer record's first 132 bytes (plat_store_load) */
 } fa_set_t;
-typedef char fa_set_size_kept[sizeof(fa_set_t) == 132 ? 1 : -1];
+#define FA_SET_OLD 132                   /* the record before 1.6 */
+typedef char fa_set_size_kept[sizeof(fa_set_t) == FA_SET_OLD + 8 * FP_PARTS ? 1 : -1];
 static fa_set_t fa_set;
 static uint8_t fa_xyk[FP_XY];            /* the zones' kinds, unpacked (the FX PAD knob page turns these) */
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
@@ -49,8 +56,8 @@ static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once th
                                             loops are written to the flash) */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N, FA_PG_CHECK = FA_PG_N };   /* (PAD CHECK: HOME held) */
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_XY, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE", "FX PAD"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_XY, FA_KP_CHORDS, FA_KP_ARP, FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE", "FX PAD", "CHORDS", "ARP"};
 #define FA_TEMPO_LO 75
 #define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
@@ -221,6 +228,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 fpp_midi((int)st, (int)((pkt >> 16) & 0x7Fu), (int)((pkt >> 24) & 0x7Fu));
         }
     }
+    fpp_mods((int)n);                                /* then Smart Chords' strums and the arps' notes in this block */
     fp_block_begin((int)n);
     on2 = fa_two && plat_cpu2_on() && plat_cpu2_run(fa_job, 0);
     fp_block_voices(0, FP_SPLIT, 0);
@@ -274,6 +282,14 @@ void app_overload(void)                  /* audio interrupt: a block took over 9
 void app_panic(void) { fp_send(C_PANIC, 1, 0, 0, 0.0f, 0.0f); }
 
 /* --------------------------------------------------------------- settings --- */
+static void fa_mods_default(fa_mods_t *m)
+{
+    memset(m, 0, sizeof *m);
+    m->size = FPC_TRIAD;
+    m->strum = 50;
+    m->voicing = FPC_AUTO;
+    m->density = 50;
+}
 static void fa_defaults_to(fa_set_t *s)  /* the settings an FM-1 starts with when none were saved */
 {
     static const uint8_t SND[FP_PARTS] = {0, 7, 12, 27};     /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808: as the VIBE FM edition */
@@ -302,6 +318,9 @@ static void fa_defaults_to(fa_set_t *s)  /* the settings an FM-1 starts with whe
         p->dice = 1;
         p->vdelay = 30;                                      /* MOTION: no glide, no vibrato or tremolo; when they come, after 0.36 s */
     }
+    for (i = 0; i < FP_PARTS; i++)                           /* no chords, no arp; when they come: triads, at once, each near
+                                                                the one before; the preset's hits, an octave */
+        fa_mods_default(&s->md[i]);
 }                                                            /* (xy 0 0: the FX PAD's zones as they come, fa_set_t) */
 static void fa_defaults(void)
 {
@@ -314,10 +333,22 @@ static void fa_defaults(void)
 static uint8_t fa_lim(uint32_t v, uint32_t max) { return (uint8_t)(v > max ? max : v); }
 static int8_t fa_lim8(int32_t v, int32_t lo, int32_t hi) { return (int8_t)(v < lo ? lo : v > hi ? hi : v); }
 
+/* the saved record into s: 1 when it is one (the record before 1.6 too, with what came after it as it comes) */
+static int fa_read(fa_set_t *s)
+{
+    int n = plat_store_load(OBJ_SETTINGS, s, sizeof *s), i;
+    if ((n != (int)sizeof *s && n != FA_SET_OLD) || s->magic != FA_MAGIC)
+        return 0;
+    if (n == FA_SET_OLD)
+        for (i = 0; i < FP_PARTS; i++)
+            fa_mods_default(&s->md[i]);
+    return 1;
+}
+
 static void fa_load(void)                /* the saved settings, or the defaults when there are none or they are wrong */
 {
     uint32_t i;
-    if (plat_store_load(OBJ_SETTINGS, &fa_set, sizeof fa_set) != (int)sizeof fa_set || fa_set.magic != FA_MAGIC) {
+    if (!fa_read(&fa_set)) {
         fa_defaults();
         return;
     }
@@ -372,6 +403,17 @@ static void fa_load(void)                /* the saved settings, or the defaults 
         p->vdelay = fa_lim(p->vdelay, 100);
         p->trem = fa_lim(p->trem, 100);
     }
+    for (i = 0; i < FP_PARTS; i++) {
+        fa_mods_t *m = &fa_set.md[i];
+        m->chord = fa_lim(m->chord, FPC_TYPES);
+        m->size = fa_lim(m->size, FPC_SIZES - 1);
+        m->strum = fa_lim(m->strum, 100);
+        m->voicing = fa_lim(m->voicing, 3);
+        m->arp = fa_lim(m->arp, FPA_PRESETS);
+        m->pattern = fa_lim(m->pattern, FPA_PATS - 1);
+        m->density = fa_lim(m->density, 100);
+        m->octaves = fa_lim(m->octaves, 3);
+    }
     fa_set.pad_name[20] = 0;
 }
 
@@ -420,6 +462,18 @@ static void fa_apply(void)
         p->vdelay = (float)s->vdelay * 0.01f;
         p->trem = (float)s->trem * 0.01f;
     }
+    for (i = 0; i < FP_PARTS; i++) {
+        const fa_mods_t *m = &fa_set.md[i];
+        fpp_mods_t *d = &fpp_set.md[i];
+        d->chord = m->chord;
+        d->size = m->size;
+        d->strum = 2 * (int32_t)m->strum - 100;
+        d->voicing = m->voicing;
+        d->arp = m->arp;
+        d->pattern = m->pattern;
+        d->density = m->density;
+        d->octaves = 1 + (int32_t)m->octaves;
+    }
     for (i = 0; i < FP_XY; i++) {
         fa_xyk[i] = (uint8_t)(fa_xyk[i] < XY_KINDS ? fa_xyk[i] : i);
         fp_prm.xy_kind[i] = fa_xyk[i];
@@ -451,7 +505,7 @@ static int fa_store_pad(const char *nm)
 {
     fa_set_t s;
     uint32_t i;
-    if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) != (int)sizeof s || s.magic != FA_MAGIC)
+    if (!fa_read(&s))
         fa_defaults_to(&s);
     memset(s.pad_name, 0, sizeof s.pad_name);
     for (i = 0; i < sizeof s.pad_name - 1u && nm[i]; i++)
@@ -1460,12 +1514,19 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
                                                  {"PART 1", "PART 2", "PART 3", "PART 4"},
                                                  {"DEPTH", "ECHO", "REVERB", "DRIVE"},
                                                  {"DENSITY", "DRIFT", "RATE", "STAY BARS"},
-                                                 {"ZONE 1", "ZONE 2", "ZONE 3", "ZONE 4"}};
+                                                 {"ZONE 1", "ZONE 2", "ZONE 3", "ZONE 4"},
+                                                 {"CHORD", "SIZE", "STRUM", "VOICING"},
+                                                 {"ARP", "PATTERN", "DENSITY", "OCTAVES"}};
     fa_part_t *p = &fa_set.part[part & 3];
+    fa_mods_t *m = &fa_set.md[part & 3];
     *name = NAME[page][i];
     switch (page) {
     case FA_KP_XY:
         return &fa_xyk[i & 3];
+    case FA_KP_CHORDS:
+        return i == 0 ? &m->chord : i == 1 ? &m->size : i == 2 ? &m->strum : &m->voicing;
+    case FA_KP_ARP:
+        return i == 0 ? &m->arp : i == 1 ? &m->pattern : i == 2 ? &m->density : &m->octaves;
     case FA_KP_PLAY:
         return i == 0 ? &p->tone : i == 1 ? &p->space : i == 2 ? &p->press : &p->slide;
     case FA_KP_SOUND:
@@ -1483,8 +1544,11 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
 
 static int32_t fa_knob_max(int page, int i)          /* a knob runs 0..100, but a field's step and its paint's stay: a click each */
 {
+    static const uint8_t MODS[2][4] = {{FPC_TYPES, FPC_SIZES - 1, 100, 3}, {FPA_PRESETS, FPA_PATS - 1, 100, 3}};
     if (page == FA_KP_XY)
         return XY_KINDS - 1;
+    if (page == FA_KP_CHORDS || page == FA_KP_ARP)
+        return MODS[page == FA_KP_ARP][i & 3];
     return page != FA_KP_DICE || i < 2 ? 100 : i == 2 ? FP_RATES - 1 : FP_STAYS - 1;
 }
 
@@ -1501,6 +1565,31 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
     if (page == FA_KP_XY) {                          /* the FX PAD: what a zone is */
         fa_ts(o, FP_XY_NAME[v < XY_KINDS ? v : 0u]);
+    } else if (page == FA_KP_CHORDS) {               /* CHORD SIZE STRUM VOICING */
+        static const char *const VOI[4] = {"ROOT", "SMOOTH", "ROOT+BASS", "SMOOTH+BASS"};
+        if (i == 0)
+            fa_ts(o, v ? FPC_TYPE_NAME[v - 1u < FPC_TYPES ? v - 1u : 0u] : "OFF");
+        else if (i == 1)
+            fa_ts(o, FPC_SIZE_NAME[v < FPC_SIZES ? v : 0u]);
+        else if (i == 2 && v == 50u)
+            fa_ts(o, "OFF");
+        else if (i == 2) {                           /* up from the lowest note, or down from the highest: ms between two */
+            fa_ts(o, v > 50u ? "UP " : "DN ");
+            fa_ti(o, (int32_t)((v > 50u ? v - 50u : 50u - v) * 12u / 5u));
+            fa_ts(o, "MS");
+        } else
+            fa_ts(o, VOI[v & 3u]);
+    } else if (page == FA_KP_ARP) {                  /* ARP PATTERN DENSITY OCTAVES */
+        static const char *const PRE[FPA_PRESETS] = {"16THS", "TRIPLETS", "2PT 16THS", "2PT DOTTED", "2PT LINEAR",
+                                                     "2PT DESCEND", "3PT LINEAR", "MY TRIPLETS", "TRIP MARCH", "WONKY"};
+        if (i == 0)
+            fa_ts(o, v ? PRE[v - 1u < FPA_PRESETS ? v - 1u : 0u] : "OFF");
+        else if (i == 1)
+            fa_ts(o, FPA_PAT_NAME[v < FPA_PATS ? v : 0u]);
+        else if (i == 3)
+            fa_ti(o, (int32_t)v + 1);
+        else
+            fa_ti(o, (int32_t)v);
     } else if (page == FA_KP_DICE && i == 2) {       /* RATE: 1/4 .. 1/32 */
         fa_ts(o, FP_RATE_NAME[v < FP_RATES ? v : 0u]);
     } else if (page == FA_KP_DICE && i == 3) {       /* STAY BARS: 1 2 4 8 16 ALWAYS */
@@ -1531,12 +1620,21 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
-static void fa_kpage(int32_t d)          /* the knobs' page: PLAY, SOUND, MOTION, MIX, FX, DICE and round (FX PAD after
-                                            DICE while the FX PAD is the way to play) */
+/* the knobs' pages in turn: PLAY, SOUND, MOTION, MIX, FX, CHORDS, ARP, DICE and round (FX PAD after DICE while the FX
+   PAD is the way to play), so DICE (or the FX PAD) stays a click of ALGORITHM to the left of PLAY. (1.6: CHORDS and ARP
+   came in before DICE; the numbers kept in the settings stay as they were) */
+static const uint8_t FA_KP_TURN[FA_KP_N] = {FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX,
+                                            FA_KP_CHORDS, FA_KP_ARP, FA_KP_DICE, FA_KP_XY};
+static void fa_kpage(int32_t d)
 {
-    do
-        fa_set.kpage = (uint8_t)(((int32_t)fa_set.kpage + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N);
-    while (fa_set.kpage == FA_KP_XY && fa_mode != FPM_FXPAD);
+    int at = 0;
+    for (int i = 0; i < FA_KP_N; i++)
+        if (FA_KP_TURN[i] == fa_set.kpage)
+            at = i;
+    do {
+        at = (at + (d < 0 ? FA_KP_N - 1 : 1)) % FA_KP_N;
+        fa_set.kpage = FA_KP_TURN[at];
+    } while (fa_set.kpage == FA_KP_XY && fa_mode != FPM_FXPAD);
     app_say("KNOBS", FA_KP_NAME[fa_set.kpage]);
 }
 
@@ -2280,9 +2378,26 @@ static void fa_draw_status(uint32_t now, int all)
             fa_ts(&a, " ");
             fa_ti(&a, fa_set.part[sel].dice);
         }
-        if (fa_set.kpage < FA_KP_MIX || fa_set.kpage == FA_KP_DICE) {
+        if (fa_set.kpage < FA_KP_MIX || fa_set.kpage == FA_KP_DICE || fa_set.kpage >= FA_KP_CHORDS) {
             fa_ts(&a, ", ");
             fa_part_text(&a, sel);
+        }
+        if (fa_set.kpage == FA_KP_CHORDS) {          /* (1.6) the last chord the part played: "PART 1  Cm7" */
+            char nm[16];
+            int32_t root, m, part;
+            uint32_t ivs, n0;
+            do {                                     /* (read whole: the audio writes it) */
+                n0 = fpp_st.ch_n;
+                root = fpp_st.ch_root;
+                ivs = fpp_st.ch_ivs;
+                m = fpp_st.ch_m;
+                part = fpp_st.ch_part;
+            } while (n0 != fpp_st.ch_n);
+            if (n0 && root >= 0 && part == sel && fa_set.md[sel].chord) {
+                fpp_chord_name(root, ivs, m, nm);
+                fa_ts(&a, "  ");
+                fa_ts(&a, nm);
+            }
         }
     }
     fa_t0(&b);
@@ -2692,15 +2807,15 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         fa_host_acks = 1;
         return 1;
     }
-    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings */
+    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings | old */
         if (!strcmp(a, "get"))
             fa_hf_n = fa_host_file_read(fa_hf);
         else if (!strcmp(a, "put"))
             fa_hf_rc = fa_host_file_put(b ? b : "");
-        else if (!strcmp(a, "settings")) {
+        else if (!strcmp(a, "settings") || !strcmp(a, "old")) {   /* (old: a record from before 1.6, 132 bytes) */
             fa_set_t x = fa_set;
-            x.tempo = 99;
-            fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, sizeof x);
+            x.tempo = a[0] == 'o' ? 98 : 99;
+            fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, a[0] == 'o' ? FA_SET_OLD : sizeof x);
             app_file_changed(OBJ_SETTINGS);
         } else
             return 0;
@@ -2772,6 +2887,49 @@ int app_expect(const char *what, int *got)
         *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */
         *got = fpp_st.phrase;
+    else if (!strcmp(what, "chordn"))               /* (1.6) chords heard, */
+        *got = (int)fpp_st.ch_n;
+    else if (!strcmp(what, "chordroot"))            /*   the last one's note, */
+        *got = fpp_st.ch_root;
+    else if (!strcmp(what, "chordm"))               /*   its notes (not its bass) */
+        *got = fpp_st.ch_m;
+    else if (!strcmp(what, "arprun"))               /* a bit a part whose arp plays */
+        *got = (int)fpp_st.arp_run;
+    else if (!strcmp(what, "arpn"))                 /* the notes the arps have played */
+        *got = (int)fpp_st.arp_n;
+    else if (!strcmp(what, "recwait"))              /* a part (+1) whose first loop waits for the bar */
+        *got = fpp_st.rec_wait;
+    else if (!strcmp(what, "lock"))                 /* an arp plays in time: a first loop is whole bars */
+        *got = fp_lock;
+    else if (!strncmp(what, "lnote", 5)) {          /* lnoteK: the K-th lowest note played now (not a loop's), -1: none */
+        int nn[FP_VOICES], k = 0, j, x;
+        for (v = 0; v < FP_VOICES; v++)
+            if (fp_st.v_part[v] >= 0 && !fp_st.v_loop[v])
+                nn[k++] = fp_st.v_note[v];
+        for (v = 1; v < k; v++)                     /* (a few: insertion) */
+            for (j = v; j > 0 && nn[j - 1] > nn[j]; j--) {
+                x = nn[j];
+                nn[j] = nn[j - 1];
+                nn[j - 1] = x;
+            }
+        *got = i < k ? nn[i] : -1;
+    }
+    else if (!strncmp(what, "mdchord", 7))          /* part N's CHORD SIZE STRUM VOICING ARP PATTERN DENSITY OCTAVES */
+        *got = fa_set.md[i].chord;
+    else if (!strncmp(what, "mdsize", 6))
+        *got = fa_set.md[i].size;
+    else if (!strncmp(what, "mdstrum", 7))
+        *got = fa_set.md[i].strum;
+    else if (!strncmp(what, "mdvoicing", 9))
+        *got = fa_set.md[i].voicing;
+    else if (!strncmp(what, "mdarp", 5))
+        *got = fa_set.md[i].arp;
+    else if (!strncmp(what, "mdpattern", 9))
+        *got = fa_set.md[i].pattern;
+    else if (!strncmp(what, "mddensity", 9))
+        *got = fa_set.md[i].density;
+    else if (!strncmp(what, "mdoctaves", 9))
+        *got = fa_set.md[i].octaves;
     else if (!strcmp(what, "vnote"))
         *got = first < 0 ? -1 : fp_st.v_note[first];
     else if (!strcmp(what, "vpart"))
@@ -2891,7 +3049,7 @@ int app_expect(const char *what, int *got)
     else if (!strncmp(what, "savedsnd", 8) || !strcmp(what, "savedpad")) {   /* in the saved settings: part N's sound, a pad
                                                                                  * named (-1: none saved) */
         fa_set_t s;
-        if (plat_store_load(OBJ_SETTINGS, &s, sizeof s) != (int)sizeof s || s.magic != FA_MAGIC)
+        if (!fa_read(&s))
             *got = -1;
         else
             *got = what[5] == 'p' ? s.pad_name[0] != 0 : s.part[i].sound;
