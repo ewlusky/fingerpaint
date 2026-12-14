@@ -26,6 +26,20 @@ void app_log(void (*line)(const char *t));
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
 
+/* (1.6) backups to a computer: fm1-base's companion services (fm1.toml companion = true; its docs/COMPANION.md, the
+ * site's /fm1/companion/ page, tools/fm1_companion.py) give a computer two files, "settings" (the store's object) and
+ * "loops" (what SAVE held kept), to keep and to put back (app.c: the computer's files) */
+#define APP_FILE_OBJS {{OBJ_SETTINGS, PLAT_FK_SETTINGS, PLAT_FF_READ | PLAT_FF_WRITE, "settings"}}
+void app_file_changed(uint32_t obj);
+#define APP_FILES
+int app_file(uint32_t i, plat_file_info_t *f);
+int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n);
+int app_file_begin(uint32_t i, uint32_t size);
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n);
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc);
+int app_file_delete(uint32_t i);
+int app_file_busy(void);
+
 /* the contract: the platform calls these */
 void app_init(void);
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12);

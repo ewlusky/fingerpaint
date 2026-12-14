@@ -565,10 +565,12 @@ static int fa_keep_write(void)           /* the loops into the older copy: 0 = k
     return 0;
 }
 
+static void fa_cf_cancel(void);
 static void fa_keep_ask(uint32_t now)    /* SAVE held: the loops stop, and are kept at the next frame that finds them stopped */
 {
     if (fa_kp.step)
         return;
+    fa_cf_cancel();                      /* (a computer's write of the loops gives way: it goes to the same copy) */
     fa_kp.step = 1;
     fa_kp.t = now;
     fa_kp.was = fp_st.running && fp_st.master_len > 0;
@@ -651,6 +653,131 @@ static void fa_keep_load(void)           /* power-on: the newer whole copy's loo
     ok = fp_keep_load(plat_data(at + FA_KEEP_HEAD), (int)h->len);
     plat_unlock(lk);
     fa_kp.back = (uint8_t)(ok && fp_keep_size() > 16);
+}
+
+/* ------------------------------------------------------------ the computer's files (1.6) --- */
+/* With fm1-base's companion services (fm1.toml companion = true: the site's /fm1/companion/ page, or
+ * tools/fm1_companion.py) a computer keeps two files and puts them back: "settings" (the store's object: the platform
+ * reads and writes it, app_file_changed applies it) and "loops", what SAVE held kept, as the flash holds it after the
+ * copy's header (fpm_engine.c's kept format). A "loops" file from the computer goes into the copy that does not count,
+ * as a keep does (each sector erased as the data reaches it), is read back whole and checked (its CRC-32, then every
+ * record in it: fp_keep_check), and only then gets its header and counts: a cable pulled half way, or a file that is
+ * not FINGERPAINT's loops, leaves the loops kept before. Then they are the loops, stopped, as at a power-on. Written
+ * only while nothing plays (the loops and the phrase stopped, no key down, no keep under way: SAVE held gives a
+ * computer's write up); read any time */
+static struct {
+    uint8_t on;                          /* a computer's write under way */
+    uint32_t dst, end, size;             /* the copy written; erased up to; its bytes */
+    uint32_t puts;                       /* loops taken from a computer since power-on */
+} fa_cf;
+
+static void fa_cf_cancel(void) { fa_cf.on = 0; }
+
+int app_file(uint32_t i, plat_file_info_t *f)
+{
+    const fa_keep_t *h;
+    if (i > 0u)
+        return -1;
+    f->name = "loops";
+    f->kind = PLAT_FK_PROJECT;
+    f->flags = PLAT_FF_READ | PLAT_FF_WRITE;
+    f->size = fa_keep_now(&h) ? h->len : 0u;
+    f->room = FA_KEEP_N - FA_KEEP_HEAD;
+    return 0;
+}
+
+int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n)
+{
+    const fa_keep_t *h = 0;
+    uint32_t at = i == 0u ? fa_keep_now(&h) : 0u, len = at ? h->len : 0u;
+    const uint8_t *p = at ? plat_data(at + FA_KEEP_HEAD) : 0;
+    if (!p || off > len || n > len - off)
+        return -1;
+    memcpy(dst, p + off, n);
+    return 0;
+}
+
+int app_file_busy(void)
+{
+    return fp_st.running || fpp_st.phrase || fa_kp.step || fa_ui.keys != 0u;
+}
+
+int app_file_begin(uint32_t i, uint32_t size)
+{
+    const fa_keep_t *h;
+    fa_cf.on = 0;
+    if (i != 0u || size < 16u || size > FA_KEEP_N - FA_KEEP_HEAD || app_file_busy())
+        return -1;
+    fa_cf.dst = fa_keep_now(&h) == FA_KEEP_A ? FA_KEEP_B : FA_KEEP_A;   /* (never the copy that counts) */
+    if (plat_data_erase(fa_cf.dst))      /* its first sector (the header's) now, the others as the data reaches them */
+        return -1;
+    fa_cf.end = fa_cf.dst + 0x1000u;
+    fa_cf.size = size;
+    fa_cf.on = 1;
+    return 0;
+}
+
+int app_file_write(uint32_t i, uint32_t off, const uint8_t *src, uint32_t n)
+{
+    uint32_t at = fa_cf.dst + FA_KEEP_HEAD + off;
+    if (!fa_cf.on || i != 0u || off > fa_cf.size || n > fa_cf.size - off)
+        return -1;
+    while (fa_cf.end < at + n) {
+        if (plat_data_erase(fa_cf.end)) {
+            fa_cf.on = 0;
+            return -1;
+        }
+        fa_cf.end += 0x1000u;
+    }
+    if (n && plat_data_write(at, src, n)) {
+        fa_cf.on = 0;
+        return -1;
+    }
+    return 0;
+}
+
+int app_file_commit(uint32_t i, uint32_t size, uint32_t crc)
+{
+    const uint8_t *p = plat_data(fa_cf.dst + FA_KEEP_HEAD);
+    const fa_keep_t *h;
+    fa_keep_t nh;
+    uint32_t cur, lk;
+    if (!fa_cf.on || i != 0u || size != fa_cf.size || !p || fp_st.running)
+        return -1;
+    fa_cf.on = 0;
+    if (fa_crc(0, p, size) != crc || !fp_keep_check(p, (int)size))   /* (what the flash holds now) */
+        return -1;
+    cur = fa_keep_now(&h);
+    nh.magic = FA_KEEP_MAGIC;
+    nh.seq = cur ? h->seq + 1u : 1u;
+    nh.len = size;
+    nh.crc = crc;
+    nh.hcrc = fa_crc(0, (const uint8_t *)&nh, 16u);
+    if (plat_data_write(fa_cf.dst, &nh, sizeof nh) || !fa_keep_whole(fa_cf.dst))
+        return -1;
+    lk = plat_lock();                    /* (they are the loops now: stopped, as at a power-on) */
+    fp_keep_load(p, (int)size);
+    plat_unlock(lk);
+    fa_cf.puts++;
+    app_say(fp_keep_size() > 16 ? "LOOPS FROM" : "NO LOOPS FROM", "THE COMPUTER");
+    return 0;
+}
+
+int app_file_delete(uint32_t i)          /* (the loops are forgotten by SAVE held with nothing recorded, on the FM-1) */
+{
+    (void)i;
+    return -1;
+}
+
+void app_file_changed(uint32_t obj)      /* a computer wrote the settings: they are the settings now */
+{
+    if (obj != OBJ_SETTINGS)
+        return;
+    fa_load();
+    fa_apply();
+    fa_dirty = 0;
+    fa_ui.all = 1;
+    app_say("SETTINGS FROM", "THE COMPUTER");
 }
 
 void app_init(void)
@@ -2498,6 +2625,49 @@ void app_host_reboot(void)               /* the script's "reboot": what the pane
     fa_dirty = 0;
     fa_gain = 0.0f;
     memset(&fa_kp, 0, sizeof fa_kp);
+    memset(&fa_cf, 0, sizeof fa_cf);
+}
+
+/* the companion's side of the files, as it drives them (device/companion.c: reads of 256 bytes, writes of 512): "file
+ * get" keeps a backup of "loops" here; "file put [badcrc|junk|half]" writes it back, as it is or spoilt; "file settings"
+ * writes the settings object with another TEMPO and tells the app, as a computer's write does */
+static uint8_t fa_hf[FA_KEEP_N];
+static int fa_hf_n, fa_hf_rc;
+static int fa_host_file_read(uint8_t *dst)       /* the "loops" file now, whole: its bytes (-1: unreadable) */
+{
+    plat_file_info_t f;
+    uint32_t off, k;
+    if (app_file(0, &f) || f.size > sizeof fa_hf)
+        return -1;
+    for (off = 0; off < f.size; off += k) {
+        k = f.size - off > 256u ? 256u : f.size - off;
+        if (app_file_read(0, off, dst + off, k))
+            return -1;
+    }
+    return (int)f.size;
+}
+static int fa_host_file_put(const char *how)
+{
+    static uint8_t b[FA_KEEP_N];
+    uint32_t n = (uint32_t)fa_hf_n, off, k, crc;
+    int rc;
+    if (fa_hf_n <= 0)
+        return -2;
+    memcpy(b, fa_hf, n);
+    if (!strcmp(how, "junk")) {                  /* (another kind of file: its first word spoilt, its CRC right) */
+        b[0] ^= 0x5Au;
+    }
+    crc = fa_crc(0, b, n);
+    if (!strcmp(how, "badcrc"))
+        crc ^= 1u;
+    rc = app_file_begin(0, n);
+    if (!strcmp(how, "half"))                    /* (the cable pulled half way: no more, no commit) */
+        return rc ? rc : app_file_write(0, 0, b, n / 2u);
+    for (off = 0; !rc && off < n; off += k) {
+        k = n - off > 512u ? 512u : n - off;
+        rc = app_file_write(0, off, b + off, k);
+    }
+    return rc ? rc : app_file_commit(0, n, crc);
 }
 
 static int fa_log_lines, fa_log_wide;           /* the readout's lines, and the widest (fm1-base takes 40 at most) */
@@ -2520,6 +2690,20 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     }
     if (!strcmp(cmd, "gridack")) {       /* from here on the pad ACKs FINGERPAINT GRID's packets (without, it gives up in 5 s) */
         fa_host_acks = 1;
+        return 1;
+    }
+    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings */
+        if (!strcmp(a, "get"))
+            fa_hf_n = fa_host_file_read(fa_hf);
+        else if (!strcmp(a, "put"))
+            fa_hf_rc = fa_host_file_put(b ? b : "");
+        else if (!strcmp(a, "settings")) {
+            fa_set_t x = fa_set;
+            x.tempo = 99;
+            fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, sizeof x);
+            app_file_changed(OBJ_SETTINGS);
+        } else
+            return 0;
         return 1;
     }
     if (!strcmp(cmd, "log")) {           /* the development readout's lines, as F0 7D 4C 47 F7 gets them (printed) */
@@ -2772,6 +2956,23 @@ int app_expect(const char *what, int *got)
         *got = fa_keep_now(&h) && h->len == (uint32_t)size && off == (uint32_t)size && h->crc == crc;
     } else if (!strcmp(what, "keeprc"))
         *got = (int)fa_kp.last;
+    else if (!strcmp(what, "filesize")) {            /* the "loops" file's bytes now (0: none kept) */
+        plat_file_info_t f;
+        *got = app_file(0, &f) ? -1 : (int)f.size;
+    } else if (!strcmp(what, "filegot"))             /* the bytes "file get" read */
+        *got = fa_hf_n;
+    else if (!strcmp(what, "filesame")) {            /* the "loops" file now is byte for byte what "file get" read */
+        static uint8_t now[FA_KEEP_N];
+        int n = fa_host_file_read(now);
+        *got = n == fa_hf_n && n > 0 && !memcmp(now, fa_hf, (size_t)n);
+    } else if (!strcmp(what, "filerc"))              /* the last "file put" or "file settings": 0 taken, < 0 refused */
+        *got = fa_hf_rc;
+    else if (!strcmp(what, "fileputs"))
+        *got = (int)fa_cf.puts;
+    else if (!strcmp(what, "filebusy"))
+        *got = app_file_busy();
+    else if (!strcmp(what, "settempo"))
+        *got = fa_set.tempo;
     else if (!strcmp(what, "keepn"))                 /* keeps since power-on (the readout's) */
         *got = (int)fa_kp.n;
     else if (!strcmp(what, "loglines"))              /* the readout's lines at the last "log" */

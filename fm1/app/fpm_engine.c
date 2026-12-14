@@ -1384,6 +1384,41 @@ int fp_keep_read(uint32_t off, uint8_t *dst, int n)
 #undef KEEP_COPY
   return got;
 }
+/* fp_keep_load's checks, on bytes that may be anything (1.6: a file from a computer), with nothing loaded or changed:
+   the header, each part's record, its layers and laps against its events, every piece inside n, and the events'
+   chunks within all there are (a load clears every part first, so all of them are free then) */
+int fp_keep_check(const uint8_t *src, int n)
+{
+  keep_head h; int at = (int)sizeof h, chunks = 0;
+  if (!src || n < at) return 0;
+  memcpy(&h, src, sizeof h);
+  if (h.magic != KEEP_MAGIC || h.ver != KEEP_VER || h.parts > 15u || (h.parts && (h.M < 64u || h.M > 0xFFFFF0u))) return 0;
+  for (int i = 0; i < FP_PARTS; i++) {
+    if (!(h.parts >> i & 1u)) continue;
+    keep_part r;
+    if (at + (int)sizeof r > n) return 0;
+    memcpy(&r, src + at, sizeof r); at += (int)sizeof r;
+    if (r.L < (int32_t)h.M || r.L > 0xFFFFF0 || r.L % (int32_t)h.M || r.ntakes < 1 || r.ntakes > FP_TAKES || r.nlaps < 1 || r.nlaps > FP_LAPS
+        || r.nev < 0 || r.nev > FP_EVMAX || r.top >= (uint32_t)r.L
+        || at + r.ntakes * (int)sizeof(take_t) + r.nlaps * (int)sizeof(keep_lap) + r.nev * (int)sizeof(fp_ev) > n) return 0;
+    chunks += (r.nev + FP_EV_CHUNK - 1) / FP_EV_CHUNK;
+    if (chunks > FP_EV_CHUNKS) return 0;
+    for (int t = 0; t < r.ntakes; t++) {
+      take_t tk;
+      memcpy(&tk, src + at + t * (int)sizeof tk, sizeof tk);
+      if (tk.lap0 < 0 || tk.nlaps < 1 || tk.lap0 + tk.nlaps > r.nlaps || tk.ev0 < 0 || tk.nev < 0 || tk.ev0 + tk.nev > r.nev) return 0;
+    }
+    at += r.ntakes * (int)sizeof(take_t);
+    for (int j = 0; j < r.nlaps; j++) {
+      keep_lap l;
+      memcpy(&l, src + at, sizeof l); at += (int)sizeof l;
+      if (l.start < 0 || l.count < 0 || l.start + l.count > r.nev || l.at >= (uint32_t)r.L || l.take >= (uint32_t)r.ntakes) return 0;
+    }
+    at += r.nev * (int)sizeof(fp_ev);
+  }
+  return 1;
+}
+
 int fp_keep_load(const uint8_t *src, int n)
 {
   keep_head h; int at = (int)sizeof h, ok = 1;
