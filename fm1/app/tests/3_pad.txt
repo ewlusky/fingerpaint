@@ -150,6 +150,9 @@ tap ARP
 expect mode 5
 expect kpage 6
 tap ARP
+expect mode 6
+expect kpage 0
+tap ARP
 expect mode 0
 expect kpage 0
 wait 4000

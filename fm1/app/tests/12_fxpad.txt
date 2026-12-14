@@ -164,8 +164,11 @@ wait 1300
 expect xykind0 1
 expect xykind3 2
 expect mode 5
-# ARP on round: DUO again, the knobs back on PLAY
+# ARP on: LOOPS (1.6), the knobs back on PLAY; once more, round to DUO
+tap ARP
+wait 50
+expect mode 6
+expect kpage 0
 tap ARP
 wait 50
 expect mode 0
-expect kpage 0

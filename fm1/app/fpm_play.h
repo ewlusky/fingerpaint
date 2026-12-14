@@ -19,7 +19,11 @@ enum { FPM_DUO,                       /* the pad and the keys both play */
        FPM_SHAPEFX,                   /* the keys play; the pad's squares punch the effects in */
        FPM_FIELD,                     /* the pad and the keys play and paint: what they play goes into the part's field, which plays on */
        FPM_FXPAD,                     /* 1.5: the keys play; the pad is four XY effect zones (fp_xy: Studio's effects screen) */
+       FPM_LOOPS,                     /* 1.6: the keys play; the pad is the loop pedal: a column a part (from the top LOOP,
+                                         MUTE, LAYER OFF, LAYER BACK, the part the keys play), the fifth column's top PLAY */
        FPM_MODES };
+#define FPP_LOOPS_BASE 48             /* LOOPS: the pad's 5 x 5 of every note from C3 (key 0, octave 0): square = note - 48 */
+enum { FPP_LQ_LOOP = 4, FPP_LQ_MUTE = 3, FPP_LQ_OFF = 2, FPP_LQ_BACK = 1, FPP_LQ_PART = 0 };   /* LOOPS: a column's rows */
 extern const char *const FPP_MODE_NAME[FPM_MODES];
 
 /* ---- the pad's grid --------------------------------------------------------------------------------------------- */
@@ -59,8 +63,10 @@ enum { PE_KEY = 1,                    /* a = key 0..26 (0 = F3), b = velocity 1.
        PE_SIDE,                       /* the pad's side button: the next part (as NOISE's next instrument) */
        PE_SUSTAIN,                    /* a = 1: notes ring on after the finger or the key lets go, 0: they all let go now */
        PE_SIDE_HOLD };                /* 1.4, FINGERPAINT GRID on the pad: a = 1 the side button down (the pad's squares are the
-                                         effects while it is held), 0 up (b = how long it was held, ms: a quick press with no
-                                         effect touched is the next part) */
+                                         effects while it is held), 0 up (b = how long it was held, in 4 ms steps up to 255:
+                                         a press under 0.3 s with no effect touched is the next part) */
+#define FPP_SIDE_TAP 75               /* (PE_SIDE_HOLD's b: under 0.3 s, a tap. 1.6: b was ms in a byte, so a long hold could
+                                         wrap round and count as a tap) */
 enum { PB_FX,                         /* held: the keys work as in PAINT (white = effects, black = loops) */
        PB_PART1, PB_PART2, PB_PART3, PB_PART4,   /* select the part (FX held: mute it) */
        PB_REC,                        /* the selected part's loop button: record / play / a new layer; held a second = take a layer off (FX held: clear the part's field, or, when it has none, the part) */
@@ -91,6 +97,9 @@ typedef struct {
   volatile int32_t fx_layer;          /* 1.4: the pad's side button held: its squares are the effects */
   volatile int32_t sel;               /* the selected part */
   volatile uint32_t xy_latch;         /* 1.5, FX PAD: bit i = zone i is latched (stays on when the finger lifts) */
+  volatile uint32_t side_taps;        /* 1.6: quick side-button presses that selected the next part, and */
+  volatile int32_t side_from;         /*   the part selected before the last of them (a double tap goes back to it) */
+  volatile uint32_t loops_held;       /* 1.6, LOOPS: bit sq = a finger on that square (0 = the bottom left one) */
 } fpp_state_t;
 extern fpp_state_t fpp_st;
 void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a message in two halves, for the screen */

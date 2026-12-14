@@ -10,7 +10,7 @@
 
 fpp_set_t fpp_set;
 fpp_state_t fpp_st;
-const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD" };
+const char *const FPP_MODE_NAME[FPM_MODES] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD", "LOOPS" };
 const char *const FPP_KEY_NAME[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
 const char *const FPP_SCALE_NAME[FPP_SCALES] = { "MAJOR", "MINOR", "DORIAN", "PHRYGIAN", "MIXOLYD", "HARM MIN", "PENTA MAJ", "PENTA MIN", "BLUES", "CHROMATIC" };
 const char *const FPP_LAYOUT_NAME[LY_N] = { "5x5 IN KEY", "5x5 ALL NOTES", "4x4", "2x2", "1x1" };
@@ -163,6 +163,47 @@ static void hold_tick(void)
   if (clear_all_arm && now - clear_all_t > (uint32_t)(int32_t)(SR * 2.5f)) clear_all_arm = 0;
 }
 
+/* ---- LOOPS (1.6): the pad is the loop pedal, as Studio's drum grid shows its slots ------------------------------- */
+/* 25 squares, every note from C3 (fpp_pad_wants asks the pad for key 0, octave 0): a column a part, from the top LOOP
+   (as the FM-1's loop button: record / play / a new layer; held a second, the last layer off), MUTE, LAYER OFF, LAYER
+   BACK and the part the keys play; the fifth column's top square PLAY / STOP, the rest of it nothing. What a held
+   square does is kept in sfx_note (SFX_LOOP + the square) so that its finger's lift reaches it. */
+#define SFX_LOOP 64                                  /* (sfx_note: SFX_LOOP + the square a finger holds on LOOPS) */
+static uint8_t loop_pad[FP_PARTS];                   /* fingers on a part's LOOP square */
+static void sfx_set(int ch, int note, int v);
+static int sfx_note_of(int ch, int note);
+static void loops_touch(int ch, int note, int down)
+{
+  int sq;
+  if (down) {
+    sq = note - FPP_LOOPS_BASE;
+    if (sq < 0 || sq >= 25) { sfx_set(ch, note, 255); return; }   /* (held, doing nothing) */
+    sfx_set(ch, note, SFX_LOOP + sq);
+  } else {
+    sq = sfx_note_of(ch, note) - SFX_LOOP;
+    if (sq < 0 || sq >= 25) return;
+  }
+  int row = sq >= 20 ? 4 : sq >= 15 ? 3 : sq >= 10 ? 2 : sq >= 5 ? 1 : 0, col = sq - 5 * row;   /* (no divide here) */
+  if (down) fpp_st.loops_held |= 1u << sq; else fpp_st.loops_held &= ~(1u << sq);
+  if (col == 4) { if (row == FPP_LQ_LOOP && down) play_stop(); return; }
+  if (row == FPP_LQ_LOOP) {                           /* (two fingers on it: one press, let go with the last) */
+    if (down && !loop_pad[col]++) part_button(col, 1);
+    else if (!down && loop_pad[col] && !--loop_pad[col]) part_button(col, 0);
+    return;
+  }
+  if (!down) return;
+  if (row == FPP_LQ_MUTE) mute_toggle(col);
+  else if (row == FPP_LQ_OFF) part_undo(col);
+  else if (row == FPP_LQ_BACK) part_redo(col);
+  else { select_part(col); say(SAY_SIDE, col); }
+}
+static void loops_reset(void)                        /* the pad went (or the way to play changed): a LOOP square still held
+                                                        lets go without starting anything (no layer, no "layer off") */
+{
+  for (int t = 0; t < FP_PARTS; t++) if (loop_pad[t]) { loop_pad[t] = 0; hold_part[t].down = 0; }
+  fpp_st.loops_held = 0;
+}
+
 /* ================================================================ touches ========================================= */
 /* A touch is one finger on the pad or one key. Each gets a slot; the engine is told when it begins, how it moves and
    when it ends. */
@@ -280,8 +321,13 @@ static void keyb_note(int ch, int note, int down, float vel)
 /* ---- the pad (MPE: a channel a finger) ----------------------------------------------------------------------------- */
 typedef struct { float bend, press, braw; int cc74, origin; uint8_t fb, fp, fs, rpn_m, rpn_l; int nheld; float ph[8]; uint32_t pt[8]; int pn; } mchan;
 static mchan MC[16];
-static uint8_t sfx_note[16][128];                    /* SHAPE FX: the effect a held pad punches (+1) */
-static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_note[ch][n] && sfx_note[ch][n] != 255) return 1; return 0; }
+static uint8_t sfx_note[16][128];                    /* what a held pad does: 1..16 the effect it punches (+1, SHAPE FX
+                                                        and the side button's effects), SFX_LOOP + its square on LOOPS,
+                                                        255 held for neither (SHAPE) */
+static int sfx_fx(int v) { return v >= 1 && v <= FP_FX; }
+static void sfx_set(int ch, int note, int v) { sfx_note[ch & 15][note & 127] = (uint8_t)v; }
+static int sfx_note_of(int ch, int note) { return sfx_note[ch & 15][note & 127]; }
+static int sfx_held(int ch) { for (int n = 0; n < 128; n++) if (sfx_fx(sfx_note[ch][n])) return 1; return 0; }
 static int xp_ch = -1, xp_part;                      /* SHAPE: the channel whose finger shapes the keys' notes */
 static int fingers;
 /* the fingers on the pad now, a bit a channel's note: what PAD CHECK counts and a channel's expression belongs to. Not
@@ -302,6 +348,7 @@ static int layout(void)
   int g = fpp_set.grid;
   if (fx_layer) return LY_4;
   if (mode_now == FPM_FXPAD) return LY_1;            /* (FX PAD: the pad is one surface; where a finger is says the zone) */
+  if (mode_now == FPM_LOOPS) return LY_ALL;          /* (LOOPS: 25 squares, every note from C3: FPP_LOOPS_BASE) */
   if (g >= FPG_SET && g < FPG_SET + LY_N) return g - FPG_SET;
   if (fpp_set.pad_link) return is_drums(sel) ? LY_4 : fpp_set.pad_notes ? LY_KEY : LY_ALL;
   return lay_now;
@@ -309,7 +356,7 @@ static int layout(void)
 void fpp_pad_wants(int32_t *grid, int32_t *hide, int32_t *key, int32_t *oct)
 {
   static const int8_t G[LY_N] = { 5, 5, 4, 2, 1 };
-  int ly = layout(), small = ly >= LY_4;
+  int ly = layout(), small = ly >= LY_4 || (mode_now == FPM_LOOPS && !fx_layer);   /* (LOOPS: from C3 whatever the key) */
   *grid = G[ly]; *hide = ly == LY_KEY;
   *key = small ? 0 : fpp_set.key; *oct = small ? 0 : fpp_set.grid_oct;
 }
@@ -403,18 +450,19 @@ static void surf_note(int ch, int note, int down, float vel)
   float *tm = (float *)fpp_st.tm;
   if (down) {
     fpp_st.mpe_seen |= 1u << ch;
-    if (mode_now != FPM_FXPAD) grid_follow(note, m->fs ? m->cc74 : -1);
+    if (mode_now != FPM_FXPAD && mode_now != FPM_LOOPS) grid_follow(note, m->fs ? m->cc74 : -1);
     if (!fdown_set(ch, note, 1)) { m->nheld++; fingers++; }   /* (a note-on again for a finger down: still one) */
     m->origin = m->fs ? m->cc74 : -1;
     tm[TM_STRIKE] = vel; tm[TM_PRESS] = m->fp ? m->press : 0; tm[TM_GLIDE] = m->fb ? m->bend : 0; tm[TM_SLIDE] = slide_of(m);
     if (mode_now == FPM_SHAPEFX || fx_layer) {           /* the pad's squares, from the bottom left: the effects in their order */
       int i = surf_pad(note) % FP_FX;
-      if (sfx_note[ch][note]) fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0);
+      if (sfx_fx(sfx_note[ch][note])) fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0);
       sfx_note[ch][note] = (uint8_t)(i + 1); fx_hold(FS_SURF, i, 1); fx_layer_used |= fx_layer;
       fp_fx_live = fx_live_of(m->fp ? m->press : 0.0f);
       return;
     }
     if (mode_now == FPM_FXPAD) { if (xz_of[ch] >= 0) xz_lift(ch); xz_down(ch, note); return; }
+    if (mode_now == FPM_LOOPS) { loops_touch(ch, note, 1); return; }
     if (mode_now == FPM_SHAPE) {
       if (xp_ch >= 0 && xp_ch != ch) fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0);
       xp_ch = ch; xp_part = fpp_keys_part(); fpp_st.shaping = 1;
@@ -442,9 +490,11 @@ static void surf_note(int ch, int note, int down, float vel)
   int xzh = xz_of[ch] >= 0 && xz_note[ch] == note;
   tm[TM_LIFT] = lift; tm[TM_PRESS] = 0;
   if (xzh) xz_lift(ch);
-  if (sfx_note[ch][note] && sfx_note[ch][note] != 255) {
+  if (sfx_fx(sfx_note[ch][note])) {
     fx_hold(FS_SURF, sfx_note[ch][note] - 1, 0);
     if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
+  } else if (sfx_note[ch][note] >= SFX_LOOP && sfx_note[ch][note] < SFX_LOOP + 25) {
+    loops_touch(ch, note, 0);
   }
   sfx_note[ch][note] = 0;
   if (ch == xp_ch && m->nheld <= 1) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; fpp_st.shaping = 0; }
@@ -465,6 +515,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
 static void surface_reset(void)
 {
   for (int c = 0; c < 16; c++) if (xz_of[c] >= 0) xz_lift(c);   /* (a latched zone stays) */
+  loops_reset();
   for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; for (int n = 0; n < 16; n++) fdown[c][n] = 0; }
   fingers = 0; fx_src[FS_SURF] = 0; fp_fx_live = -1.0f;
   if (xp_ch >= 0) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
@@ -741,16 +792,22 @@ void fpp_block(int frames)
     else if (ev == PE_SELECT) select_part(a);
     else if (ev == PE_LINK_LOST) { link_lost(); fpp_st.fingers = 0; }
     else if (ev == PE_FX_USED) fx_used = 1;
-    else if (ev == PE_SIDE) { select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel); }
+    else if (ev == PE_SIDE) {                          /* (ROLI's own program: a press, the next part; twice: app.c) */
+      fpp_st.side_from = sel; select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel);
+      fpp_st.side_taps = fpp_st.side_taps + 1u;
+    }
     else if (ev == PE_SIDE_HOLD && a) { if (!fx_layer) { fx_layer = 1; fx_layer_used = 0; } }   /* (notes held ring on) */
     else if (ev == PE_SIDE_HOLD && fx_layer) {
       fx_layer = 0;
       if (mode_now != FPM_SHAPEFX) {                     /* the effects the squares held let go */
         for (int c = 0; c < 16; c++) for (int n = 0; n < 128; n++)
-          if (sfx_note[c][n] && sfx_note[c][n] != 255) { fx_hold(FS_SURF, sfx_note[c][n] - 1, 0); sfx_note[c][n] = 0; }
+          if (sfx_fx(sfx_note[c][n])) { fx_hold(FS_SURF, sfx_note[c][n] - 1, 0); sfx_note[c][n] = 0; }
         if (!fx_src[FS_SURF]) fp_fx_live = -1.0f;
       }
-      if (b < 300 && !fx_layer_used) { select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel); }
+      if (b < FPP_SIDE_TAP && !fx_layer_used) {      /* a quick press: the next part (a second one right after: app.c) */
+        fpp_st.side_from = sel; select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel);
+        fpp_st.side_taps = fpp_st.side_taps + 1u;
+      }
     }
     else if (ev == PE_SUSTAIN) { sustain_set(a); say(SAY_SUSTAIN, a); }
   }

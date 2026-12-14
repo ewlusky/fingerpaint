@@ -106,6 +106,9 @@ static void gev(uint32_t a, uint32_t b, uint32_t c)
   q[qh].a = a; q[qh].b = b; q[qh].c = c; qh = n;
 }
 void fgrid_enable(int on) { enabled = on; }
+#ifdef PLAT_HOST
+int fgrid_host_in_flight(void) { return in_flight; }
+#endif
 void fgrid_link(int on, uint32_t ms)
 {
   uint32_t keep_down = fgrid.down_n, keep_up = fgrid.up_n;

@@ -2,7 +2,7 @@
 
 FINGERPAINT as a firmware of its own for the M-VAVE FM-1: the MPE synth and loop pedal runs inside the FM-1, with no
 computer and no VIBE FM. An MPE pad links to the FM-1 by Bluetooth MIDI or on its USB port, the FM-1's keys play too,
-and the two can share the work in six ways. It is a separate build from the FINGERPAINT Vibe in this repository: the
+and the two can share the work in seven ways. It is a separate build from the FINGERPAINT Vibe in this repository: the
 same sounds and the same rules for the loops, cut to the FM-1's memory (10 voices at once instead of 20), and since 1.0
 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
 since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-269 checks listen to what they play), the whole firmware in fm1-base's host simulator (sixteen scripts press the
+269 checks listen to what they play), the whole firmware in fm1-base's host simulator (seventeen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -32,6 +32,23 @@ It was written around the **ROLI Lightpad Block M**: the picture on the screen f
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
 ## Coming in 1.6
+
+**A seventh way to play: LOOPS, the pad as the loop pedal.** ARP round to **LOOPS** (a pad linked), or tap the pad's
+side button twice, and the FM-1's keys play while the Lightpad shows the four parts' loops, as ROLI Studio's drum grid
+shows its loop slots: a column a part, from the top **LOOP** (the part's loop button: record, play, a new layer; held a
+second, the last layer off), **MUTE**, **LAYER OFF**, **LAYER BACK** and the **part** the keys play, and in the fifth
+column's top square **PLAY / STOP**. The squares show what they would do: an empty loop is an outline in its part's
+colour, a recording one blinks red, a new layer pulses orange, a playing loop is lit (a gradient while stopped), a
+muted part's MUTE is red, LAYER OFF and LAYER BACK light only when there is a layer to take off or put back, and the
+part the keys play is the bright one. The FM-1's screen shows the same squares with what each does (a dot, M, -1, +1,
+the part's number, PLAY or STOP), a square under a finger framed in white. Holding the side button is still the
+sixteen effects, a tap still the next part.
+
+**The side button tapped twice is the next way to play**, as ARP: DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD,
+LOOPS. The second tap must come within 0.35 s of the first; the first tap's next part is put back, so the part you
+play stays. **And a fix:** holding the side button for the effects and letting go without playing one counted as a tap
+when it was held longer than a quarter of a second (the time was sent in a byte and wrapped round), so the part changed
+under you. Now only a press under 0.3 s is a tap.
 
 **Only a Lightpad is set up.** ROLI's other devices answer the same SysEx as a Lightpad and keep what they are sent in
 their own memory: a LUMI Keys or a ROLI Piano M linked to the FM-1 (USB or Bluetooth) took FINGERPAINT's key, mode,
@@ -163,7 +180,8 @@ sets it up itself:
   flicked off is choked.
 - **The grid is the part's own**: the kit part is the pad's 4 x 4 with the kick in the bottom left, the others the 5 x
   5 from the key's C3 (SETUP: PAD NOTES lays out the scale's notes only). The picture and the pad always agree.
-- **The pad's side button** goes to the next part, as in NOISE: the pad changes grid and the screen follows.
+- **The pad's side button** goes to the next part, as in NOISE: the pad changes grid and the screen follows. Held,
+  the pad's squares are the sixteen effects. Tapped twice (1.6), the next way to play.
 - **HOME held** opens PAD CHECK: the pad, whether FINGERPAINT set it up, its mode, grid and slide, and the last touch's
   strike, press, glide, slide and lift as they came in. If a value does not move, the pad does not send it.
 - **ARP held** is a sustain pedal: what you let go of rings on until ARP comes up (a tap still changes the way to
@@ -206,11 +224,11 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 4. **REC** on a part that plays adds a **layer**. Hold REC a second to take the last layer off; **SEQ** brings it
    back.
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap latches it.
-6. **ARP** changes who plays what: see "Six ways to play".
+6. **ARP** changes who plays what: see "Seven ways to play".
 7. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
    playing them by itself. That is the dice: see "The dice".
 
-## Six ways to play
+## Seven ways to play
 
 | | The pad | The FM-1's keys |
 | --- | --- | --- |
@@ -220,6 +238,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
 | **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
 | **FX PAD** | four XY effects, a zone a quarter: a finger brings its effect in, moving and pressing play it ("New in 1.5") | play the notes |
+| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right ("Coming in 1.6") | play the selected part |
 
 ## The dice
 
@@ -305,12 +324,12 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | PLAY | Every loop from its top, or stop. **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go (and the FX PAD's latched zones). |
-| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
+| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
 | HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
-| The pad's side button | The next part (a Lightpad set up by FINGERPAINT). |
+| The pad's side button | The next part (a Lightpad set up by FINGERPAINT). Held: the pad's squares are the sixteen effects. Tapped twice: the next way to play, as ARP (1.6). |
 | GLO | PAD LINK, then SETUP, then back. **HOME** goes back at once. |
 | SAVE | Tapped: keeps the settings (it is lit while something has changed). Held: keeps the loops too, through a power-off (1.4). On PAD LINK: links the picked pad, or lets the linked one go. |
 | MASTER | The volume. |
