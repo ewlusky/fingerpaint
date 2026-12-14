@@ -116,11 +116,13 @@ const S = {
   // requestConfig a block later, and its side button steps its own grid (S.side(t)); S.lp.mute = true: it falls silent
   // S.lightpad({ grid: true }): it also takes ROLI's API mode, pings and program uploads (a 7,200-byte memory), runs
   // FINGERPAINT GRID once its checksum holds (PING -> PONG) and keeps the program events it gets (lp.events: { t, name,
-  // b, c }); S.lpButton(t, down): its side button in API mode
+  // b, c }); S.lpButton(t, down): its side button in API mode. It answers ROLI's topology request with its serial (1.8.1:
+  // FINGERPAINT sets up only a block whose serial starts LPB or LPM): S.lightpad({ serial: 'LKB...' }) is a LUMI Keys /
+  // ROLI Piano M, which answers everything the same and must be left as it is (lp.topos: topology requests heard)
   lightpad: (o = {}) => {
     S.lp = { cfg: { 2: 1, 0: 1, 1: 1, 3: 48, 6: 74, 7: 2, 15: 0, 10: 50, 11: 100, 12: 127, 13: 64, 14: 127, 22: 0, 23: 0, 5: 0, 4: 0, 20: 4, ...(o.cfg || {}) },
       sets: [], asks: 0, out: [], mute: false, t0: 0, grid: !!o.grid, mem: new Uint8Array(7200), api: 0, apiBegun: 0, lastPk: 0,
-      packets: 0, events: [], saved: 0, ran: false };
+      packets: 0, events: [], saved: 0, ran: false, serial: (o.serial || 'LPM0123456789ABC').padEnd(16, '0').slice(0, 16), topos: 0 };
     return S.lp;
   },
   lpButton: (t, down) => steps.push({ t, fn: () => { const w = bitsOut(); w.put(Math.round(t * 1000) >>> 0, 32); w.put(down ? 0x20 : 0x21, 7); w.put(0, 5); w.put(0, 12); w.put(0, 7); S.lp.out.push([0xF0, 0, 0x21, 0x10, 0x77, 0x41, ...w.b, cks(w.b), 0xF7]); } }),
@@ -139,6 +141,14 @@ function lpHear(m, t) {                               // a SysEx FINGERPAINT sen
   const lp = S.lp; if (!lp || m.length < 9 || m[1] !== 0 || m[2] !== 0x21 || m[3] !== 0x10 || m[4] !== 0x77 || (m[5] & 0x40)) return;
   const body = m.slice(6, m.length - 2); if (cks(body) !== m[m.length - 2]) { lp.bad = (lp.bad || 0) + 1; return; }
   const r = bitsIn(body), type = r.get(7);
+  if (type === 0x01) {                               // ROLI's topology request: any block answers it, in API mode or not
+    const rr = bitsIn(body); rr.get(7);
+    if (rr.get(9) === 1) {
+      lp.topos++;
+      if (!lp.mute) lpSay(lp, t, [[0x01, 7], [1, 8], [1, 7], [0, 8], ...[...lp.serial].map((ch) => [ch.charCodeAt(0) & 127, 7]), [0, 7], [25, 5], [0, 1]]);
+      return;
+    }
+  }
   if (type !== 0x10) { if (lp.grid && !lp.mute) lpGrid(lp, type, r, t); return; }
   const cmd = r.get(4);
   if (cmd === 0) { const id = r.get(8), v = r.get(32) | 0; lp.cfg[id] = v; lp.sets.push({ t, id, v }); }

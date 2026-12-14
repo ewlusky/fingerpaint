@@ -69,6 +69,12 @@ static void pad_hears(const uint8_t *m, int n)
         unsigned c = get(&r, 9);
         if (c == 0) { api = 1; api_begun++; } else if (c == 2) api = 0; else if (c == 5) saved_default = 1;
         else if (c == 3) { bw w = start(); put(&w, 0x02, 7); put(&w, (unsigned)last_pk, 10); say(&w); }
+        else if (c == 1) {                            /* its topology: one block, a Lightpad M (1.6: it is set up only so) */
+            static const char S[17] = "LPM0123456789ABC";
+            bw w = start(); put(&w, 0x01, 7); put(&w, 1, 8); put(&w, 1, 7); put(&w, 0, 8);
+            for (int i = 0; i < 16; i++) put(&w, (unsigned)S[i], 7);
+            put(&w, 0, 7); put(&w, 25, 5); put(&w, 0, 1); say(&w);
+        }
     } else if (t == 0x10) {
         unsigned c = get(&r, 4);
         if (c == 0) { unsigned id = get(&r, 8); cfg[id & 127] = (int)get(&r, 32); }

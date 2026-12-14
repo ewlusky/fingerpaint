@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-258 checks listen to what they play), the whole firmware in fm1-base's host simulator (fifteen scripts press the
+269 checks listen to what they play), the whole firmware in fm1-base's host simulator (sixteen scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -32,6 +32,15 @@ It was written around the **ROLI Lightpad Block M**: the picture on the screen f
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
 ## Coming in 1.6
+
+**Only a Lightpad is set up.** ROLI's other devices answer the same SysEx as a Lightpad and keep what they are sent in
+their own memory: a LUMI Keys or a ROLI Piano M linked to the FM-1 (USB or Bluetooth) took FINGERPAINT's key, mode,
+octave, scale and sensitivities as its own and kept them after FINGERPAINT let it go. Now FINGERPAINT first asks the
+device who it is (ROLI's topology request: a question, nothing on it changes; again every 2 s while it says it is not a
+Lightpad) and sets it up only when the block on the cable says it is one (its serial starts LPB or LPM, as ROLI's own
+software checks). Anything else is left exactly as it is and plays as a keyboard; the screen says NOT A LIGHTPAD, LEFT
+AS IT IS, and PAD CHECK says "NO: LKB, NOT A PAD". A device that answers nothing (any other MIDI keyboard) is asked six
+times, then every 4 s, and gets nothing else. The VIBE edition has the same fix (1.8.1).
 
 Two fixes from the code review of 9 December:
 
