@@ -458,7 +458,7 @@ static void ms_update(int pi, int si, const float *m)   /* (the block's first st
   if (same) { int k = 0; while (k < FP_MACROS && m[k] == ms_mac[pi][k]) k++; if (k == FP_MACROS) return; }
   else {
     c ^= 1;
-    for (int i = 0; i < FP_VOICES; i++) if (V[i].r.s == &MS[pi][c].s) V[i].r.s = &SOUNDS[ms_src[pi][c]];
+    for (int i = 0; i < FP_VOICES; i++) if (V[i].r.s == &MS[pi][c].s) V[i].r.s = ms_src[pi][c] >= 0 ? &SOUNDS[ms_src[pi][c]] : SND(si);
     ms_cur[pi] = c; ms_src[pi][c] = si;
   }
   for (int k = 0; k < FP_MACROS; k++) ms_mac[pi][k] = m[k];
@@ -2366,6 +2366,10 @@ void fp_engine_init(float sr)
 {
   SR = sr; ISR = 1.0f / sr;
 #ifndef FP_HOST
+  for (int i = 0; i < FP_VOICES; i++) {              /* (1.6) a voice still on a part's copy (the simulator's reboot: what */
+    const msound *m = ms_of(V[i].r.s);               /* rang goes on) back on the sound the copy was made from */
+    if (m) { int k = (int)(m - &MS[0][0]); V[i].r.s = ms_src[k / 2][k % 2] >= 0 ? &SOUNDS[ms_src[k / 2][k % 2]] : &SOUNDS[0]; }
+  }
   for (int i = 0; i < FP_PARTS; i++) { ms_cur[i] = 0; ms_src[i][0] = ms_src[i][1] = -1; }   /* (1.6: built at the first block) */
 #endif
   for (int i = 0; i <= 1025; i++) {                    /* the sine, from its series, a quarter at a time */

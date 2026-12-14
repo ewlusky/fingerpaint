@@ -52,12 +52,16 @@ expect mdmaca1 10
 shot macros_nylon.png
 turn K2 15
 expect mdmacb0 30
-# ---- SAVE keeps them (and the page)
+# ---- SAVE keeps them (and the page). A note still ringing as the FM-1 starts again (the simulator's reboot) goes on
+# from the sound it was played with
 tap SAVE
 wait 300
 expect dirty 0
+key 7 down
+wait 300
 reboot
 wait 700
+key 7 up
 expect kpage 9
 expect sound0 1
 expect mdmacb0 30
