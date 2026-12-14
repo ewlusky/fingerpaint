@@ -34,6 +34,30 @@ extern const char *const FPP_SCALE_NAME[FPP_SCALES];
 extern const char *const FPP_KEY_NAME[12];
 extern const char *const FPP_LAYOUT_NAME[LY_N];
 
+/* ---- Smart Chords and the arp (1.6): ROLI Studio's two note modules, as AFTERGLOW plays them (fpm_mods.h) ------- */
+enum { FPC_SMART, FPC_MAJOR, FPC_MINOR, FPC_DIM, FPC_HALFDIM, FPC_AUG, FPC_SUS2, FPC_SUS4, FPC_TYPES };   /* a chord's kind */
+enum { FPC_FIFTH, FPC_TRIAD, FPC_SEVENTH, FPC_NINTH, FPC_ELEVENTH, FPC_DYNAMIC, FPC_SIZES };              /* its size */
+enum { FPC_AUTO = 1, FPC_BASS = 2 };  /* VOICING's bits: each chord near the one before (AUTO INVERT); its root an octave under it */
+enum { FPA_PRESET, FPA_UP, FPA_DOWN, FPA_UPDOWN, FPA_DOWNUP, FPA_UPUPDOWN, FPA_DOWNDOWNUP, FPA_PLAYED, FPA_RANDOM,
+       FPA_PERMUTE, FPA_PATS };       /* the order the arp plays the held notes in (PRESET: each layer its preset's) */
+#define FPA_PRESETS 10                /* Studio's own: each three layers of Euclidean rhythm */
+#define FPA_LAYERS 3
+extern const char *const FPC_TYPE_NAME[FPC_TYPES];
+extern const char *const FPC_SIZE_NAME[FPC_SIZES];
+extern const char *const FPA_PAT_NAME[FPA_PATS];
+extern const char *const FPA_PRESET_NAME[FPA_PRESETS];
+typedef struct {                      /* a part's (the main loop writes, the player reads at each touch and block) */
+  volatile int32_t chord;             /* 0 off, else 1 + FPC_* (not on a kit; on a sound of one voice: its root alone) */
+  volatile int32_t size;              /* FPC_FIFTH .. FPC_DYNAMIC (DYNAMIC: a triad struck soft, a seventh, a ninth hard) */
+  volatile int32_t strum;             /* -100..100: up from the lowest note (+) or down from the highest (-), 120 ms
+                                         between two notes at 100; 0 all at once */
+  volatile int32_t voicing;           /* FPC_AUTO | FPC_BASS */
+  volatile int32_t arp;               /* 0 off, else 1 + a preset */
+  volatile int32_t pattern;           /* FPA_* */
+  volatile int32_t density;           /* 0..100: 50 the preset's hits, under it fewer, over it more, up to every step */
+  volatile int32_t octaves;           /* 1..4: the held notes, then again an octave up, .. (a kit: 1) */
+} fpp_mods_t;
+
 /* ---- what the main loop sets (it alone writes these) --------------------------------------------------------- */
 typedef struct {
   volatile int32_t mode;              /* FPM_* */
@@ -50,6 +74,7 @@ typedef struct {
   volatile int32_t pad_notes;         /* the 5 x 5 of a melodic part: 0 every note, the scale lit (as NOISE); 1 only the
                                          scale's notes (the pad's hide mode) */
   volatile int32_t slide_rel;         /* 1: the pad measures slide from where the finger landed (64 there) */
+  fpp_mods_t md[FP_PARTS];            /* 1.6: each part's Smart Chords and arp */
 } fpp_set_t;
 extern fpp_set_t fpp_set;
 
@@ -81,7 +106,8 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_PHRASE, SAY_COUNT };   /* (SAY_XY_*: arg = the zone) */
+       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_PHRASE, SAY_REC_BAR, SAY_COUNT };   /* (SAY_XY_*: arg = the zone;
+                                         SAY_REC_BAR, 1.6: an arp plays, so a first loop's REC waits for the bar) */
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
   volatile int32_t bend_st;           /* semitones a full bend means now */
@@ -101,6 +127,10 @@ typedef struct {
   volatile int32_t side_from;         /*   the part selected before the last of them (a double tap goes back to it) */
   volatile uint32_t loops_held;       /* 1.6, LOOPS: bit sq = a finger on that square (0 = the bottom left one) */
   volatile int32_t phrase;            /* 1.6: PLAY's phrase plays (PLAY with no loops) */
+  volatile int32_t ch_part, ch_root, ch_m;   /* 1.6: the last chord heard: its part, the note it is on, its notes */
+  volatile uint32_t ch_ivs, ch_n;     /*   (from the root up, 5 bits each), and a count (a change is a new one) */
+  volatile uint32_t arp_run, arp_n;   /* 1.6: a bit a part whose arp plays; the notes the arps have played */
+  volatile int32_t rec_wait;          /* 1.6: a part (+1) whose first loop waits for the bar (REC in an arp's last beat) */
 } fpp_state_t;
 extern fpp_state_t fpp_st;
 void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a message in two halves, for the screen */
@@ -110,6 +140,8 @@ void fpp_init(float sr);
 void fpp_block(int frames);           /* first: the panel's events, the settings, the held buttons */
 void fpp_midi(int status, int d1, int d2);   /* then every MIDI message that came in (status with its channel) */
 void fpp_midi_pad(int status, int d1, int d2);   /* the same for a message from the linked pad: every channel a finger */
+void fpp_mods(int frames);            /* (1.6) last, after every touch of the block: the strums' and the arps' notes in it */
+void fpp_chord_name(int root, uint32_t ivs, int n, char *out);   /* (1.6) "Cm7", "Fmaj9#11" (out: 16 bytes) */
 /* what the pad should show now (the main loop reads it for fpm_pad.c): its grid 1, 2, 4, 5 pads a side, hide mode, and
    the key and octave its lowest note comes from (a kit: 0 and 0, so that the 4 x 4 starts at its first drum, C1) */
 void fpp_pad_wants(int32_t *grid, int32_t *hide, int32_t *key, int32_t *oct);

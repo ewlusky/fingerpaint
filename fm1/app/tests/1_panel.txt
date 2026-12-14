@@ -62,6 +62,21 @@ expect kpage 4
 turn K1 5
 expect depth 60
 shot fxknobs.png
+# (1.6) then CHORDS and ARP, each part's own: off as they come
+turn ALGO 1
+expect kpage 7
+expect mdchord0 0
+expect mdsize0 1
+expect mdstrum0 50
+expect mdvoicing0 1
+shot chordknobs.png
+turn ALGO 1
+expect kpage 8
+expect mdarp0 0
+expect mddensity0 50
+expect mdoctaves0 0
+shot arpknobs.png
+# and DICE last, a click of ALGO to the left of PLAY
 turn ALGO 1
 expect kpage 5
 shot diceknobs.png
@@ -70,6 +85,11 @@ expect kpage 0
 turn ALGO -1
 expect kpage 5
 turn ALGO -1
+expect kpage 8
+turn ALGO -1
+expect kpage 7
+turn ALGO -1
+expect kpage 4
 turn ALGO -1
 turn ALGO -1
 turn ALGO -1

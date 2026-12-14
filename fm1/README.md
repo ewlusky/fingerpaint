@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-269 checks listen to what they play), the whole firmware in fm1-base's host simulator (nineteen scripts press the
+292 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -43,6 +43,34 @@ muted part's MUTE is red, LAYER OFF and LAYER BACK light only when there is a la
 part the keys play is the bright one. The FM-1's screen shows the same squares with what each does (a dot, M, -1, +1,
 the part's number, PLAY or STOP), a square under a finger framed in white. Holding the side button is still the
 sixteen effects, a tap still the next part.
+
+**Smart Chords and the arp, as in ROLI Studio.** Two more pages of the knobs, after FX (HOME or ALGORITHM turns to
+them; DICE is still a click of ALGORITHM to the left of PLAY), each for the selected part and kept with SAVE. Every way to play goes through them: a finger on the pad, a key,
+a keyboard's note.
+
+- **CHORDS.** KNOB 1 **CHORD**: OFF, **SMART** (every note of the key plays the key's own chord, stacked in thirds from
+  the scale; a note outside the key a dominant's; CHROMATIC a major one; a pentatonic key takes its chords from the
+  scale it comes from) or one shape on every note: MAJOR, MINOR, DIM, HALF DIM, AUG, SUS2, SUS4. KNOB 2 **SIZE**: a
+  FIFTH, a TRIAD, a SEVENTH, a NINTH, an ELEVENTH, or DYNAMIC (a triad struck soft, a seventh, a ninth struck hard).
+  KNOB 3 **STRUM**: OFF in the middle; turned right the notes come in from the lowest up, left from the top down, up to
+  120 ms apart. KNOB 4 **VOICING**: ROOT, SMOOTH (each chord in the inversion nearest the one before it), ROOT+BASS and
+  SMOOTH+BASS (its root an octave under it). The screen names the chord you played last (Cm7, F#dim). A finger's
+  pressure, slide and glide move all of its chord's notes.
+- **ARP.** KNOB 1 **ARP**: OFF or one of Studio's ten presets (16THS, TRIPLETS, 2PT 16THS, 2PT DOTTED, 2PT LINEAR,
+  2PT DESCEND, 3PT LINEAR, MY TRIPLETS, TRIP MARCH, WONKY), each three layers of a Euclidean rhythm: the second an
+  octave down, the third an octave up. KNOB 2 **PATTERN**: PRESET (each layer its own), UP, DOWN, UP DOWN, DOWN UP,
+  UP UP DOWN, DOWN DOWN UP, AS PLAYED, RANDOM, PERMUTE. KNOB 3 **DENSITY**: at 50 the preset as it was made, down to
+  one hit a bar, up to every step. KNOB 4 **OCTAVES**: 1 to 4. The arp plays what you hold, a chord's notes too: on
+  the loops' beat when loops play, else from your first touch on. **ARP held** latches it: what you let go of plays on,
+  and a new touch once every finger is up takes its place.
+
+With chords and the arp on together, a single finger plays an arpeggiated chord. A kit plays no chords (its arp plays
+its drums where they are), and a sound of one voice plays a chord's root alone. **REC with an arp playing and no loop
+yet waits for the next bar line** (the screen says REC AT THE BAR; a press just after a line counts for that bar), and
+the loop closes on 1, 2, 4 or 8 bars, so it begins on the beat the arp was playing and goes on from there. A loop
+records the notes that sound, each where it fell: the arp's notes on its sixteenths (laid over a loop too: they are
+not moved earlier by the time your ear hears a finger late, as a finger's are) and each once (a loop closed a little
+after its last bar line does not get the top's notes twice).
 
 **The side button tapped twice is the next way to play**, as ARP: DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD,
 LOOPS. The second tap must come within 0.35 s of the first; the first tap's next part is put back, so the part you
@@ -274,7 +302,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 Three things play by dice, and all three are worked out from a number, never drawn: the same number gives the same
 music every time, so nothing is lost by trying, and everything can be put back.
 
-**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME five times) belongs to the selected part:
+**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME seven times) belongs to the selected part:
 
 - **DENSITY** is how much of the part plays. At 100 a loop plays every note as it was recorded. Turned down, its soft
   notes drop out first, the same ones every time round, and every lower setting is a thinning of the one above it:
@@ -353,7 +381,7 @@ The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothin
 | PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go (and the FX PAD's latched zones). |
-| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up. |
+| ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
@@ -372,6 +400,8 @@ The knobs' pages:
 | MOTION (the selected part) | GLIDE (notes slide into each other, OFF to 600 ms) | VIBRATO (a late one, up to a semitone) | DELAY (until the vibrato and tremolo come, 0 to 1.2 s) | TREMOLO (its depth) |
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
 | FX | DEPTH (of the punch-in effects) | ECHO | REVERB | DRIVE |
+| CHORDS (the selected part, 1.6) | CHORD (OFF, SMART, a shape) | SIZE (FIFTH to ELEVENTH, DYNAMIC) | STRUM (up or down, to 120 ms) | VOICING (ROOT, SMOOTH, + BASS) |
+| ARP (the selected part, 1.6) | ARP (OFF, Studio's ten presets) | PATTERN (each layer's order) | DENSITY (50: as made) | OCTAVES (1 to 4) |
 | DICE (the selected part) | DENSITY (how much of it plays) | DRIFT (how far it wanders) | RATE (its field's step) | STAY BARS (how long paint lasts) |
 | FX PAD (only in FX PAD) | ZONE 1 (top left: its effect) | ZONE 2 (top right) | ZONE 3 (bottom left) | ZONE 4 (bottom right) |
 
@@ -462,7 +492,8 @@ toolchain and three files of JieLi's AC79 SDK: fm1-base's `tools/setup_toolchain
 against a pinned hash. `.github/workflows/fm1-build.yml` does all of it on GitHub on every push that touches `fm1/`.
 
 The sources: `fm1/app/fpm_engine.c` (the sound engine: voices, loops, fields, effects; floats only, no maths
-library), `fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play) and `app.c` (the
+library), `fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play; `fpm_mods.h`,
+Smart Chords and the arp, is part of it) and `app.c` (the
 panel, the screen, the pad's link). The first two know no hardware and build anywhere. `db_*.h` are dicebox, the
 generative library the three firmwares share (its source and its bench are in `dicebox/` at the top of this
 repository; these are copies that `dicebox/check.sh` holds to it): `db_dice.h` the dice (a roll is a pure function of

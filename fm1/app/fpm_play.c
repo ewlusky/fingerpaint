@@ -5,6 +5,7 @@
  * (its glide is the channel's pitch bend, its pressure the channel pressure, its slide controller 74); the keys play
  * notes or, in PAINT and while FX is held, are the loop pedal (black keys) and the sixteen effects (white keys).
  * In FIELD the pad and the keys play as in DUO, and every note they play is painted into its part's field.
+ * 1.6: a touch goes through Smart Chords and the arp on its way to the engine (fpm_mods.h).
  * No hardware, no `double`, no maths library. See fpm_play.h for who calls what. */
 #include "fpm_play.h"
 
@@ -20,6 +21,7 @@ static const uint8_t SC_IV[FPP_SCALES][12] = { { 0, 2, 4, 5, 7, 9, 11 }, { 0, 2,
 
 static float SR = 44100.0f;
 static uint32_t now;                                 /* frames since the start; it goes round, only differences count */
+static uint32_t blk_t0;                              /* (1.6) the frame this block begins on (now is where it ends) */
 static int mode_now, sel, fxbtn, fx_used;
 static int fx_layer, fx_layer_used;                  /* 1.4: the pad's side button held (PE_SIDE_HOLD): its squares are the effects */
 static uint32_t fx_t0;
@@ -39,7 +41,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
     { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" },
-    { "PHRASE", 0 } };
+    { "PHRASE", 0 }, { 0, "REC AT THE BAR" } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (code == SAY_XY_LATCHED || code == SAY_XY_OFF) { int k = fp_prm.xy_kind[arg & 3]; *a = FP_XY_NAME[k < 0 || k >= XY_KINDS ? 0 : k]; return; }
@@ -104,12 +106,20 @@ static void mute_toggle(int t) { int m = !fp_prm.part[t].mute; fp_prm.part[t].mu
 static int phrase_on;                                /* 1.6: PLAY's phrase (below, with the touches) */
 static void phrase_go(void);
 static void phrase_stop(void);
+static int rec_bar(int t);                           /* (1.6, fpm_mods.h) a first loop while an arp plays: wait for the bar */
 static void part_cycle(int t)
 {
   int st = fp_st.state[t];
   if (phrase_on) phrase_stop();                      /* (a take begins: the phrase gives the part up) */
   if (st == PS_PLAY && fp_st.takes[t] >= FP_TAKES) { say(SAY_8_LAYERS, t); return; }
   if ((st == PS_PLAY || st == PS_EMPTY) && memory_short()) { say(SAY_MEMORY_FULL, t); return; }   /* a new layer: is there room for one? */
+  if (fpp_st.rec_wait) {                             /* REC waits for the bar: again, it does not; another part's, that one does */
+    int same = fpp_st.rec_wait == t + 1;
+    fpp_st.rec_wait = same ? 0 : t + 1;
+    say(same ? SAY_TAKE_CANCELLED : SAY_REC_BAR, t);
+    return;
+  }
+  if (st == PS_EMPTY && rec_bar(t)) { say(SAY_REC_BAR, t); return; }
   if (fp_prm.part[t].mute) fp_prm.part[t].mute = 0;
   fp_send_audio(C_REC, t, 0, 0, 0, 0);
 }
@@ -215,9 +225,12 @@ static void loops_reset(void)                        /* the pad went (or the way
 /* ================================================================ touches ========================================= */
 /* A touch is one finger on the pad or one key. Each gets a slot; the engine is told when it begins, how it moves and
    when it ends. */
-enum { SRC_KEYS = 1, SRC_KEYB, SRC_MPE, SRC_PHRASE };   /* the FM-1's keys, a keyboard on MIDI, a finger on the pad,
-                                                         PLAY's phrase */
-typedef struct { uint8_t on, src, ch, key, part, autop, drums, sus; uint32_t age; float lift; } ctouch;
+enum { SRC_KEYS = 1, SRC_KEYB, SRC_MPE, SRC_PHRASE,   /* the FM-1's keys, a keyboard on MIDI, a finger on the pad,
+                                                         PLAY's phrase; */
+       SRC_TONE, SRC_ARPN };                         /* (1.6, fpm_mods.h) a chord's note (ch: the touch's slot, key: which
+                                                         note), the arp's (ch: the part, key: the layer) */
+typedef struct { uint8_t on, src, ch, key, part, autop, drums, sus, quiet; uint32_t age; float lift; } ctouch;   /* quiet: the
+                                                         touch plays through a chord or the arp, not in its own slot */
 static ctouch CT[FP_TOUCH];
 static uint32_t ct_age;
 static int sustain;                                  /* ARP held: what lets go rings on until ARP comes up */
@@ -227,36 +240,62 @@ static int ct_find(int src, int ch, int key)
   for (int i = 0; i < FP_TOUCH; i++) if (CT[i].on && CT[i].src == src && CT[i].ch == ch && CT[i].key == key) return i;
   return -1;
 }
+/* (1.6, fpm_mods.h) a touch through Smart Chords and the arp: it begins, ends, moves */
+static int tn_quiet(int src, int part);
+static void tn_begin(int s, int note, float vel);
+static void tn_end(int s, float lift);
+static void tn_expr(int s, int k, float v);
+static int tn_is_arp(int s);
+static void arp_drop_up(int t);
+static void mods_reset(void);
+/* a slot for a touch: its own (it plays again), a free one, or the oldest but avoid's (whatever had it ends). quiet: the
+   engine is to hear nothing in it */
+static int ct_take(int src, int ch, int key, int part, int autop, int quiet, int avoid)
+{
+  int s = ct_find(src, ch, key);
+  if (s < 0) {
+    for (int i = 0; i < FP_TOUCH && s < 0; i++) if (!CT[i].on) s = i;
+    if (s < 0) {
+      uint32_t old = 0; s = avoid == 0 ? 1 : 0;
+      for (int i = 0; i < FP_TOUCH; i++) if (i != avoid && ct_age - CT[i].age > old) { old = ct_age - CT[i].age; s = i; }
+    }
+  }
+  ctouch *t = &CT[s];
+  if (t->on) {
+    if (t->quiet) tn_end(s, 0.5f);                   /* a chord's notes go, or the arp lets the touch go */
+    else if (quiet) fp_send_audio(C_OFF, s, 0, 0, 0.5f, 0);   /* (a note of its own: a new one in the slot takes it over) */
+  }
+  t->on = 1; t->sus = 0; t->quiet = (uint8_t)quiet; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->key = (uint8_t)key;
+  t->part = (uint8_t)part; t->autop = (uint8_t)autop; t->drums = (uint8_t)is_drums(part); t->age = ++ct_age;
+  return s;
+}
 static void ct_off(int s, float lift)
 {
   if (s < 0 || !CT[s].on) return;
-  CT[s].on = 0; CT[s].sus = 0;
-  fp_send_audio(C_OFF, s, 0, 0, lift, 0);
+  tn_end(s, lift);
+  CT[s].on = 0; CT[s].sus = 0; CT[s].quiet = 0;
 }
-static void ct_let_go(int s, float lift)             /* a finger or a key lets go: under SUSTAIN the note rings on */
+static void ct_let_go(int s, float lift)             /* a finger or a key lets go: under SUSTAIN the note rings on (the
+                                                        arp's: SUSTAIN latches them, fpm_mods.h arp_let_go) */
 {
   if (s < 0 || !CT[s].on) return;
-  if (sustain) { CT[s].sus = 1; CT[s].lift = lift; return; }
+  if (sustain && !tn_is_arp(s)) { CT[s].sus = 1; CT[s].lift = lift; return; }
   ct_off(s, lift);
 }
 static void sustain_set(int on)
 {
   sustain = on;
-  if (!on) for (int i = 0; i < FP_TOUCH; i++) if (CT[i].on && CT[i].sus) ct_off(i, CT[i].lift);
-}
-static int ct_on(int src, int ch, int key, int note, int part, float vel, int autop)   /* key: who it is; note: what it plays */
-{
-  int s = ct_find(src, ch, key);
-  if (s < 0) {
-    for (int i = 0; i < FP_TOUCH && s < 0; i++) if (!CT[i].on) s = i;
-    if (s < 0) { uint32_t old = 0; s = 0; for (int i = 0; i < FP_TOUCH; i++) if (ct_age - CT[i].age > old) { old = ct_age - CT[i].age; s = i; } }
+  if (!on) {
+    for (int i = 0; i < FP_TOUCH; i++) if (CT[i].on && CT[i].sus) ct_off(i, CT[i].lift);
+    for (int t = 0; t < FP_PARTS; t++) arp_drop_up(t);
   }
-  ctouch *t = &CT[s];
-  t->on = 1; t->sus = 0; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->key = (uint8_t)key; t->part = (uint8_t)part; t->autop = (uint8_t)autop;
-  t->drums = (uint8_t)is_drums(part); t->age = ++ct_age;
-  /* FIELD: what is played is painted as well, into the field of the part it plays */
-  fp_send_audio(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, f_clamp(vel, 0.01f, 1.0f),
-                (float)((autop ? ON_AUTO : 0) | (mode_now == FPM_FIELD && src != SRC_PHRASE ? ON_PAINT : 0)));
+}
+/* a touch begins (key: who it is; note: what it plays): direct, a chord or the arp's (FIELD: what is played is painted as
+   well, into the field of the part it plays) */
+static int ct_on(int src, int ch, int key, int note, int part, float vel, int autop)
+{
+  int s = ct_take(src, ch, key, part, autop, tn_quiet(src, part), -1);
+  tn_begin(s, note, vel);
   return s;
 }
 
@@ -374,7 +413,7 @@ static void key_event(int k, int vel)
   int kp = fpp_keys_part(), autop = mode_now == FPM_SHAPE || !fpp_set.key_press;   /* SHAPE: the pad's finger shapes them */
   float v = (float)vel * (1.0f / 127.0f);
   int s = ct_on(SRC_KEYS, 0, k, fpp_key_note(k), kp, v, autop);
-  if (!autop) fp_send_audio(C_PRESS, s, 0, 0, key_rest(&CT[s]), 0);
+  if (!autop) tn_expr(s, 1, key_rest(&CT[s]));
   fpp_st.tm[TM_STRIKE] = v;
 }
 static void key_press(int k, int p)                  /* a held key leans in: louder, brighter, a roll on a kit */
@@ -383,7 +422,7 @@ static void key_press(int k, int p)                  /* a held key leans in: lou
   int s = ct_find(SRC_KEYS, 0, k);
   if (s < 0 || CT[s].autop) return;
   float x = (float)p * (1.0f / 127.0f), r = key_rest(&CT[s]);
-  fp_send_audio(C_PRESS, s, 0, 0, CT[s].drums ? r + 0.6f * x : r + (1.0f - r) * x, 0);
+  tn_expr(s, 1, CT[s].drums ? r + 0.6f * x : r + (1.0f - r) * x);
 }
 
 /* ---- a keyboard on MIDI (channel 1, or every channel with MPE off) ------------------------------------------------ */
@@ -549,9 +588,9 @@ static void surf_note(int ch, int note, int down, float vel)
     }
     int play = is_drums(sel) ? 36 + surf_pad(note) : note;   /* a kit: the pad's corner is its first drum */
     int s = ct_on(SRC_MPE, ch, note, play, sel, vel, 0);
-    if (m->fb) fp_send_audio(C_BEND, s, 0, 0, m->bend, 0);
-    if (m->fp) fp_send_audio(C_PRESS, s, 0, 0, m->press, 0);
-    if (m->fs) fp_send_audio(C_SLIDE, s, 0, 0, slide_of(m), 0);
+    if (m->fb) tn_expr(s, 0, m->bend);
+    if (m->fp) tn_expr(s, 1, m->press);
+    if (m->fs) tn_expr(s, 2, slide_of(m));
     return;
   }
   /* LIFT: how fast the finger left. A pad that does not say (a note off without its speed) is read from the pressure:
@@ -584,7 +623,7 @@ static void surf_expr(int ch, int k, float v)        /* k: 0 glide (semitones), 
   if (mode_now == FPM_SHAPEFX || (fx_layer && sfx_held(ch))) { if (k == 1 && fx_src[FS_SURF]) fp_fx_live = fx_live_of(v); return; }
   if (xz_of[ch] >= 0) { xz_move(ch); return; }
   if (mode_now == FPM_SHAPE) { if (ch == xp_ch) fp_send_audio(C_GLOBAL, xp_part, k, 0, v, 0); return; }
-  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && !CT[s].sus && CT[s].src == SRC_MPE && CT[s].ch == ch) fp_send_audio(C_BEND + k, s, 0, 0, v, 0);
+  for (int s = 0; s < FP_TOUCH; s++) if (CT[s].on && !CT[s].sus && CT[s].src == SRC_MPE && CT[s].ch == ch) tn_expr(s, k, v);
 }
 
 /* nothing may hang when the way to play changes, a controller says "all notes off" or the pad goes away */
@@ -600,7 +639,8 @@ static void surface_reset(void)
 static void release_all(int hard)
 {
   fp_send_audio(C_PANIC, hard, 0, 0, 0, 0);
-  for (int i = 0; i < FP_TOUCH; i++) CT[i].on = CT[i].sus = 0;
+  for (int i = 0; i < FP_TOUCH; i++) CT[i].on = CT[i].sus = CT[i].quiet = 0;
+  mods_reset();
   sustain = 0;
   for (int k = 0; k < FPP_KEYS; k++) key_job[k] = 0;
   for (int t = 0; t < FP_PARTS; t++) hold_part[t].down = 0;
@@ -612,7 +652,8 @@ static void release_all(int hard)
 }
 static void link_lost(void)
 {
-  for (int i = 0; i < FP_TOUCH; i++) if (CT[i].on && CT[i].src != SRC_KEYS) ct_off(i, 0.5f);
+  for (int i = 0; i < FP_TOUCH; i++)                 /* (a chord's and the arp's notes: through their touches) */
+    if (CT[i].on && (CT[i].src == SRC_KEYB || CT[i].src == SRC_MPE || CT[i].src == SRC_PHRASE)) ct_off(i, 0.5f);
   for (int t = 0; t < FP_PARTS; t++) fp_send_audio(C_GLOBAL, t, 3, 0, 0, 0);
   surface_reset();
   fx_publish();
@@ -661,7 +702,7 @@ void fpp_midi(int status, int d1, int d2)
   }
   if (st == 0xE0) { m->braw = (float)((d1 | (d2 << 7)) - 8192) * (1.0f / 8192.0f); m->bend = m->braw * bend_range(); m->fb = 1; surf_expr(ch, 0, m->bend); }
   else if (st == 0xD0) { m->press = (float)d1 * (1.0f / 127.0f); m->fp = 1; m->ph[m->pn & 7] = m->press; m->pt[m->pn & 7] = now; m->pn++; surf_expr(ch, 1, m->press); }
-  else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) fp_send_audio(C_PRESS, s, 0, 0, (float)d2 * (1.0f / 127.0f), 0); }
+  else if (st == 0xA0) { int s = ct_find(SRC_MPE, ch, d1); if (s >= 0) tn_expr(s, 1, (float)d2 * (1.0f / 127.0f)); }
   else if (st == 0xB0 && d1 == 74) {
     m->cc74 = d2; m->fs = 1;
     if (m->nheld > 0 && m->origin < 0) m->origin = d2;
@@ -797,6 +838,9 @@ static void grid_follow(int note, int cc)            /* cc: the slide value the 
   say(SAY_GRID, to);
 }
 
+/* ================================================================ Smart Chords and the arp (1.6) ================== */
+#include "fpm_mods.h"
+
 /* ================================================================ the block ========================================= */
 static int rec_part, rec_skip;
 static void button(int b, int down)
@@ -843,10 +887,14 @@ void fpp_init(float sr)
   for (int z = 0; z < FP_XY; z++) xz_own[z] = -1;
   fpp_st.layout = lay_now; fpp_st.bend_st = (int32_t)bend_learned;
   mode_now = fpp_set.mode; grid_prev = fpp_set.grid; mpe_prev = fpp_set.mpe;
+  mods_reset();                                      /* (no chord before the first: it sounds as played) */
+  for (int t = 0; t < FP_PARTS; t++) { ch_prev_n[t] = 0; AT[t].was_on = arp_wanted(t); }
+  fpp_st.ch_root = -1;
 }
 
 void fpp_block(int frames)
 {
+  blk_t0 = now;
   now += (uint32_t)frames;
   fpp_st.sel = sel; fpp_st.fx_layer = fx_layer;
   int m = fpp_set.mode;

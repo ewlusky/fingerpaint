@@ -199,6 +199,9 @@ static inline int snd(int s) { return s < 0 ? 0 : s >= FP_NSND ? FP_NSND - 1 : s
 const char *fp_sound_name(int s) { return SND(snd(s))->name; }
 int fp_sound_cat(int s) { return SND(snd(s))->cat; }
 int fp_sound_is_drums(int s) { return is_kit(SND(snd(s))); }
+#ifndef FP_HOST
+int fp_sound_mono(int s) { return SND(snd(s))->mono; }
+#endif
 /* a bass sits an octave under what is played: the pad's grid starts at C3, the keys too (a pack's sound: where its
    samples lie) */
 int fp_sound_oct(int s)
@@ -1039,6 +1042,15 @@ typedef struct {
 } part_t;
 static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
+#ifndef FP_HOST
+static uint32_t free_org;                            /* (1.6) where the free clock's bar begins (C_PHASE) */
+static uint32_t lt_t0[FP_TOUCH];                     /* (1.6) where a touch began: on the clock that ran then, */
+static uint8_t lt_free[FP_TOUCH];                    /*   on the free clock (no loop running), or on the loops' */
+static uint8_t lt_clk[FP_TOUCH];                     /*   the arp put it on the beat (ON_CLOCK) */
+volatile uint32_t fp_beat_n;                         /* (1.6, fpm_engine.h) the beat clock where the next block begins */
+volatile float fp_beat_pos, fp_beat_len = 22050.0f;
+volatile int32_t fp_lock;
+#endif
 #ifdef FP_HOST
 static int org_host;                                 /* the first loop was laid while a host played: where its top is in the song */
 static int64_t org_song;
@@ -1072,7 +1084,15 @@ static int ev_room(int pi) { return PP[pi].nchunk * FP_EV_CHUNK - PP[pi].nev + c
 static int ev_full(int pi) { if (ev_room(pi) > FP_EV_CHUNK) return 0; pool_reclaim(); return ev_room(pi) <= FP_EV_CHUNK; }
 
 static void ev_put_at(int pi, int kind, int id, int val, int32_t shift);
+#ifndef FP_HOST
+static int32_t ev_shift;                             /* (1.6) what is held when a take dated back begins: where it began */
+static void ev_put(int pi, int kind, int id, int val) { ev_put_at(pi, kind, id, val, ev_shift); }
+/* (1.6) a touch's events: the arp's notes are laid where they fell, as a field's are (not earlier by the ear's lag) */
+#define TEV_PUT(pi, s, kind, id, val) ev_put_at(pi, kind, id, val, ev_shift + (lt_clk[s] ? (int32_t)(PP[pi].rec_ck - PP[pi].rec_bk) : 0))
+#else
 static void ev_put(int pi, int kind, int id, int val) { ev_put_at(pi, kind, id, val, 0); }
+#define TEV_PUT(pi, s, kind, id, val) ev_put(pi, kind, id, val)
+#endif
 static void ev_put_at(int pi, int kind, int id, int val, int32_t shift)   /* shift: frames later than now (a note that needs no finger) */
 {
   part_t *p = &PP[pi];
@@ -1089,22 +1109,112 @@ static void ev_put_at(int pi, int kind, int id, int val, int32_t shift)   /* shi
   fp_ev *e = eva(pi, p->nev);
   e->w0 = (uint32_t)t | ((uint32_t)kind << 24); e->w1 = ((uint32_t)(id & 0xFFFF) << 16) | (uint32_t)val;
   p->nev++; lp->count++;
+#ifndef FP_HOST
+  /* (1.6) a note laid where it fell (the arp's, a field's) can come after a finger's that went in earlier by the ear's
+     lag: it goes back among them, so the lap stays in time order (it is played, and looked through, in that order) */
+  for (int i = p->nev - 1; i > lp->start; i--) {
+    fp_ev *a = eva(pi, i - 1), *b = eva(pi, i);
+    if (EV_T(*a) <= EV_T(*b)) break;
+    fp_ev x = *a; *a = *b; *b = x;
+  }
+#endif
 }
 static inline int enc_bend(float st) { int v = (int)(st * 256.0f) + 32768; return v < 0 ? 0 : v > 65535 ? 65535 : v; }
 static inline float dec_bend(int v) { return (float)(v - 32768) * (1.0f / 256.0f); }
 static inline int enc_bi(float x) { int v = (int)(x * 32767.0f) + 32768; return v < 0 ? 0 : v > 65535 ? 65535 : v; }
 static inline float dec_bi(int v) { return (float)(v - 32768) * (1.0f / 32767.0f); }
 
+#ifndef FP_HOST
+/* (1.6) the same note twice at one place of a loop: an arp held while a layer goes round lays its notes again where
+   they are, and a first layer closed after its bar line lays the bar's first notes again over its top (its sixteenths
+   fall on the block's 32-frame steps, so a round's may sit up to a step off). Closer than DUP_W, it is one note. */
+#define DUP_W 48
+#define DUP_MAX 64
+static int lap_from(int pi, const lap_t *lp, int n, int32_t t)   /* the first of a lap's first n events at t or later */
+{
+  int lo = 0, hi = n;
+  while (lo < hi) { int mid = (lo + hi) >> 1; if ((int32_t)EV_T(*eva(pi, lp->start + mid)) < t) lo = mid + 1; else hi = mid; }
+  return lo;
+}
+/* does the part play `note` within DUP_W of `ph` (frames, its loop of L from where lap `ref` begins a round), among
+   its events before `before`? (each lap in time order: three looks, the round before and after too) */
+static int part_has_note(int pi, int before, int32_t L, uint32_t ref, int32_t ph, int note)
+{
+  const part_t *p = &PP[pi];
+  if (L < 4 * DUP_W) return 0;
+  for (int j = 0; j < p->nlaps; j++) {
+    const lap_t *lp = &p->laps[j];
+    int n = lp->count; if (n > before - lp->start) n = before - lp->start;
+    if (n <= 0) continue;
+    int32_t at = (ph - (int32_t)(lp->cs - ref) % L) % L; if (at < 0) at += L;
+    for (int r = -1; r <= 1; r++) {
+      int32_t lo = at + r * L - DUP_W, hi = at + r * L + DUP_W;
+      if (hi < 0) continue;
+      for (int c = lap_from(pi, lp, n, lo); c < n; c++) {
+        const fp_ev *e = eva(pi, lp->start + c);
+        if ((int32_t)EV_T(*e) > hi) break;
+        if (EV_KIND(*e) == E_ON && (int)(EV_VAL(*e) & 0x7F) == note) return 1;
+      }
+    }
+  }
+  return 0;
+}
+/* a first layer gets its length: a note it has twice at one place goes, with all it did (its laps stay in order) */
+static void take_once(int pi, int32_t L)
+{
+  part_t *p = &PP[pi]; take_t *tk = &p->takes[p->ntakes - 1];
+  uint16_t drop[DUP_MAX]; int nd = 0;
+  uint32_t ref = p->laps[tk->lap0].cs;
+  for (int j = tk->lap0; j < tk->lap0 + tk->nlaps && nd < DUP_MAX; j++) {
+    const lap_t *lp = &p->laps[j];
+    int32_t base = (int32_t)(lp->cs - ref) % L;
+    for (int c = 0; c < lp->count && nd < DUP_MAX; c++) {
+      const fp_ev *e = eva(pi, lp->start + c);
+      if (EV_KIND(*e) != E_ON) continue;
+      int32_t ph = ((int32_t)EV_T(*e) + base) % L;
+      if (part_has_note(pi, lp->start + c, L, ref, ph, (int)(EV_VAL(*e) & 0x7F))) drop[nd++] = (uint16_t)EV_ID(*e);
+    }
+  }
+  if (!nd) return;
+  int w = tk->ev0;
+  for (int j = tk->lap0; j < tk->lap0 + tk->nlaps; j++) {
+    lap_t *lp = &p->laps[j];
+    int r = lp->start, n = lp->count;
+    lp->start = w;
+    for (; n > 0; n--, r++) {
+      fp_ev e = *eva(pi, r);
+      int gone = 0;
+      if (EV_ID(e) != 0xFFFFu) for (int d = 0; d < nd && !gone; d++) gone = EV_ID(e) == drop[d];
+      if (!gone) *eva(pi, w++) = e;
+    }
+    lp->count = w - lp->start;
+  }
+  p->nev = w; tk->nev = w - tk->ev0;
+  int k = tk->lap0 + 1;                              /* a lap left with nothing in it goes */
+  for (int j = tk->lap0 + 1; j < tk->lap0 + tk->nlaps; j++) if (p->laps[j].count) p->laps[k++] = p->laps[j];
+  p->nlaps = k; tk->nlaps = k - tk->lap0;
+}
+#endif
+
 static void rec_touch_on(int pi, int slot)
 {
   part_t *p = &PP[pi]; ltouch *t = &LT[slot];
   if (p->serial >= 0xFFF0) return;
+#ifndef FP_HOST
+  if (lt_clk[slot] && p->state == PS_DUB && p->L > 0) {   /* (1.6) the arp's note is in the part's loops at this place
+                                                          already (held round again, or laid before): once is enough */
+    const lap_t *lp = &p->laps[p->rec_lap];
+    int32_t L = p->L, ph = ((int32_t)(clk - p->rec_ck) + ev_shift + (int32_t)(p->rec_ck - p->rec_bk)) % L;
+    if (ph < 0) ph += L;
+    if (part_has_note(pi, p->nev, L, lp->cs, ph, t->note)) return;
+  }
+#endif
   int id = p->serial++;
   p->t_rec[slot] = 1; p->t_serial[slot] = (uint16_t)id;
   int vel = (int)(t->vel * 255.0f); if (vel < 1) vel = 1; if (vel > 255) vel = 255;
-  ev_put(pi, E_ON, id, t->note | (t->autop ? 0x80 : 0) | (vel << 8));
+  TEV_PUT(pi, slot, E_ON, id, t->note | (t->autop ? 0x80 : 0) | (vel << 8));
   if (!t->autop) {
-    ev_put(pi, E_BEND, id, enc_bend(t->bend)); ev_put(pi, E_PRESS, id, (int)(t->press * 65535.0f)); ev_put(pi, E_SLIDE, id, enc_bi(t->slide));
+    TEV_PUT(pi, slot, E_BEND, id, enc_bend(t->bend)); TEV_PUT(pi, slot, E_PRESS, id, (int)(t->press * 65535.0f)); TEV_PUT(pi, slot, E_SLIDE, id, enc_bi(t->slide));
     p->t_last[slot][0] = t->bend; p->t_last[slot][1] = t->press; p->t_last[slot][2] = t->slide;
   }
 }
@@ -1135,13 +1245,29 @@ static void rec_start(int pi)
   part_t *p = &PP[pi];
   if (p->nredo) { p->nredo = 0; part_trim(pi); }
   if (p->ntakes >= FP_TAKES || p->nlaps >= FP_LAPS || ev_full(pi)) return;
+#ifndef FP_HOST
+  int was_running = running, keep_org = 0;
+#endif
   if (!running) running = 1;
   uint32_t back = 0;                                 /* a host plays: a first loop begins on the bar REC came in */
   if (!M && fp_prm.host_on && fp_prm.host_pre > 0 && fp_prm.host_pre < (int32_t)(16 * beat_len)) back = (uint32_t)fp_prm.host_pre;
+#ifndef FP_HOST
+  if (!M && fp_lock) {                                 /* (1.6) an arp plays in time: the first loop begins on the bar of
+                                                          the free clock it plays on (REC came on it, or just after it);
+                                                          a take being laid already keeps the beat where it is */
+    uint32_t bar = (uint32_t)(int32_t)(4.0f * beat_len + 0.5f);
+    if (was_running) keep_org = 1;
+    else if (bar > 0) back = (freeclk - free_org) % bar;
+  }
+#endif
 #ifdef FP_HOST
   if (!M) { org_host = fp_prm.host_on; org_song = fp_prm.host_pos - (int64_t)back; }
 #endif
+#ifndef FP_HOST
+  if (!M && !keep_org) origin = clk - back;
+#else
   if (!M) origin = clk - back;
+#endif
   take_t *tk = &p->takes[p->ntakes];
   tk->lap0 = p->nlaps; tk->nlaps = 1; tk->ev0 = p->nev; tk->nev = 0;
   tk->dens0 = PR[pi].dens < 4096u ? 4096u : PR[pi].dens;
@@ -1154,13 +1280,27 @@ static void rec_start(int pi)
   for (int i = 0; i < FP_TOUCH; i++) p->t_rec[i] = 0;
   p->g_last[0] = p->g_last[1] = p->g_last[2] = -99;
   p->state = p->L ? PS_DUB : PS_REC;
+#ifndef FP_HOST
+  for (int i = 0; i < FP_TOUCH; i++) if (LT[i].on && LT[i].part == pi) {   /* what is held already belongs to it (1.6: a
+                                                          take dated back: from where it began, or from the take's top;
+                                                          an arp's note begun before the top is not in it, but the top's
+                                                          own, on the step before the line, is) */
+    uint32_t age = (lt_free[i] ? freeclk : clk) - lt_t0[i];
+    if (age > 0x7FFFFFu) age = 0x7FFFFFu;
+    if (lt_clk[i] && age > back + DUP_W) continue;
+    ev_shift = back ? -(int32_t)age : 0;
+    rec_touch_on(pi, i);
+  }
+  ev_shift = 0;
+#else
   for (int i = 0; i < FP_TOUCH; i++) if (LT[i].on && LT[i].part == pi) rec_touch_on(pi, i);   /* what is held already belongs to it */
+#endif
 }
 
 static void rec_release_touches(int pi)                /* a layer ends: what is still held ends in it too */
 {
   part_t *p = &PP[pi];
-  for (int i = 0; i < FP_TOUCH; i++) if (p->t_rec[i]) { ev_put(pi, E_OFF, p->t_serial[i], 32768); p->t_rec[i] = 0; }
+  for (int i = 0; i < FP_TOUCH; i++) if (p->t_rec[i]) { TEV_PUT(pi, i, E_OFF, p->t_serial[i], 32768); p->t_rec[i] = 0; }
   field_release(pi);
   if (gon[pi][G_LIVE]) ev_put(pi, E_GOFF, 0xFFFF, 0);
 }
@@ -1188,6 +1328,9 @@ static void rec_finalize(int pi, int L)                /* the first layer of a p
     lp->count++;
   }
   tk->nev = p->nev - tk->ev0;
+#ifndef FP_HOST
+  take_once(pi, L);                                  /* (1.6) */
+#endif
   p->L = L; p->Lsave = L; p->target = 0; p->top = p->rec_base;
   if (!M) {
     M = L; origin = p->rec_c0;
@@ -1219,7 +1362,11 @@ static void rec_stop(int pi)
   }
   if (p->state != PS_REC || p->target) return;
   int32_t D = (int32_t)(clk - p->rec_c0);
+#ifndef FP_HOST
+  if (!M && (fields_alive() || fp_prm.host_on || fp_lock)) {   /* (1.6: or an arp in time) */
+#else
   if (!M && (fields_alive() || fp_prm.host_on)) {     /* a field plays, or a host: the first loop is 1, 2, 4 or 8 bars of its tempo */
+#endif
     float bar = 4.0f * beat_len; int mult = 1; float best = 1e30f;   /* (a host's beat is no whole number of frames) */
     for (int m = 1; m <= 8; m *= 2) { float e = f_abs(bar * (float)m - (float)D); if (e < best) { best = e; mult = m; } }
     int L = (int)(bar * (float)mult + 0.5f);
@@ -1285,6 +1432,10 @@ static void stop_all(void)
     if (p->state == PS_REC) { if (p->target) rec_finalize(i, p->target); else rec_stop(i); if (p->state == PS_REC && p->target) rec_finalize(i, p->target); }
     if (p->state == PS_DUB) rec_stop(i);
   }
+#ifndef FP_HOST
+  if (running && M > 0) free_org = freeclk - (clk - origin);   /* (1.6) the free clock goes on in the loops' beat (an arp
+                                                                 playing on does not stumble) */
+#endif
   running = 0;
   voices_off_where(-1, -1, 1);
   for (int i = 0; i < FP_PARTS; i++) for (int k = 0; k < FP_TAKES; k++) gon[i][k] = 0;
@@ -2133,9 +2284,13 @@ static void command(const fp_cmd *c)
   switch (c->cmd) {
   case C_ON: {
     int s = c->a % FP_TOUCH, pi = c->b & 3; ltouch *t = &LT[s];
-    if (t->on) { voice_off((uint32_t)s + 1, 0.5f); if (PP[t->part].t_rec[s]) { ev_put(t->part, E_OFF, PP[t->part].t_serial[s], 32768); PP[t->part].t_rec[s] = 0; } }
+    if (t->on) { voice_off((uint32_t)s + 1, 0.5f); if (PP[t->part].t_rec[s]) { TEV_PUT(t->part, s, E_OFF, PP[t->part].t_serial[s], 32768); PP[t->part].t_rec[s] = 0; } }
     t->on = 1; t->part = (uint8_t)pi; t->note = c->c & 127; t->autop = ((int)c->w & ON_AUTO) != 0; t->vel = c->v; t->bend = 0; t->press = 0; t->slide = 0;
     t->paint = ((int)c->w & ON_PAINT) != 0;
+#ifndef FP_HOST
+    lt_free[s] = !running; lt_t0[s] = running ? clk : freeclk + (uint32_t)(cur_sub * FP_SUB);   /* (running: clk is the step's) */
+    lt_clk[s] = ((int)c->w & ON_CLOCK) != 0;
+#endif
     if (t->paint) { field_paint(pi, t->note, 0.4f + 0.6f * t->vel); field_heard(pi, t->note); }   /* as heavy as it was struck */
     voice_on((uint32_t)s + 1, G_LIVE, pi, t->note, t->vel, t->autop);
     if (rec_open(&PP[pi])) rec_touch_on(pi, s);
@@ -2145,7 +2300,7 @@ static void command(const fp_cmd *c)
     if (!t->on) break;
     voice_off((uint32_t)s + 1, c->v);
     part_t *p = &PP[t->part];
-    if (p->t_rec[s]) { ev_put(t->part, E_OFF, p->t_serial[s], (int)(c->v * 65535.0f)); p->t_rec[s] = 0; }
+    if (p->t_rec[s]) { TEV_PUT(t->part, s, E_OFF, p->t_serial[s], (int)(c->v * 65535.0f)); p->t_rec[s] = 0; }
     t->on = 0;
     break; }
   case C_BEND: case C_PRESS: case C_SLIDE: {
@@ -2156,7 +2311,7 @@ static void command(const fp_cmd *c)
     part_t *p = &PP[t->part];
     if (p->t_rec[s] && f_abs(c->v - p->t_last[s][k]) >= STEP[k]) {
       p->t_last[s][k] = c->v;
-      ev_put(t->part, E_BEND + k, p->t_serial[s], k == 0 ? enc_bend(c->v) : k == 1 ? (int)(c->v * 65535.0f) : enc_bi(c->v));
+      TEV_PUT(t->part, s, E_BEND + k, p->t_serial[s], k == 0 ? enc_bend(c->v) : k == 1 ? (int)(c->v * 65535.0f) : enc_bi(c->v));
     }
     break; }
   case C_GLOBAL: {
@@ -2183,11 +2338,14 @@ static void command(const fp_cmd *c)
   case C_PLAY: if (c->b == 1) play_host(); else play_all(); break;   /* (b 1: the host's start, from the audio flow) */
   case C_STOP: stop_all(); break;
   case C_CLEAR_ALL: for (int i = 0; i < FP_PARTS; i++) part_clear(i); running = 0; M = 0; break;
+#ifndef FP_HOST
+  case C_PHASE: free_org = freeclk; break;           /* (1.6) the free clock's bar begins here */
+#endif
   case C_PANIC:
     for (int i = 0; i < FP_TOUCH; i++) if (LT[i].on) {
       part_t *p = &PP[LT[i].part];
       voice_off((uint32_t)i + 1, 0.8f); LT[i].on = 0;
-      if (p->t_rec[i]) { ev_put(LT[i].part, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
+      if (p->t_rec[i]) { TEV_PUT(LT[i].part, i, E_OFF, p->t_serial[i], 52000); p->t_rec[i] = 0; }
     }
     for (int i = 0; i < FP_PARTS; i++) {
       /* the pad let go of the keys' notes: a layer being written says so too, or it plays the last bend and pressure
@@ -2224,6 +2382,54 @@ static void tempo_set(void)
     }
   }
 }
+
+#ifndef FP_HOST
+/* ---- (1.6) the player's touches inside the block, and where the beat clock is --------------------------------------
+   The player's queue is read at the block's start, as before; a touch's command that falls on a later step (FP_AT)
+   waits for it, and what comes after it for the same touch waits at least as long. C_PANIC: what waited is let go too
+   (the player has forgotten those touches). */
+#define DQN 96
+static fp_cmd dq[DQN];
+static uint8_t dq_at[DQN], dq_pend[FP_TOUCH];
+static int dqn;
+static void aq_take(void)
+{
+  dqn = 0; memset(dq_pend, 0, sizeof dq_pend);
+  for (int k = 0; k < aqn; k++) {
+    const fp_cmd *c = &aq[k];
+    if (c->cmd == C_PANIC) { dqn = 0; memset(dq_pend, 0, sizeof dq_pend); command(c); continue; }
+    if (c->cmd < C_ON || c->cmd > C_SLIDE) { command(c); continue; }
+    int s = c->a % FP_TOUCH, at = c->b >> 2;
+    if (at < dq_pend[s]) at = dq_pend[s];
+    if (at >= blk_sub) at = blk_sub - 1;
+    if (at > 0 && dqn < DQN) { dq[dqn] = *c; dq_at[dqn++] = (uint8_t)at; dq_pend[s] = (uint8_t)at; }
+    else command(c);
+  }
+  aqn = 0;
+}
+static void dq_run(int s) { for (int k = 0; k < dqn; k++) if (dq_at[k] == s) command(&dq[k]); }
+/* where the beat clock is where the next block begins: whole beats, and frames into the next (fpm_engine.h) */
+static void beat_publish(void)
+{
+  float bl = beat_len > 64.0f ? beat_len : 64.0f;
+  uint32_t n, bi = (uint32_t)(int32_t)bl;
+  float pos;
+  if (running && M > 0) {                              /* the loops: beats of exactly M / beats frames from the first one's top */
+    int32_t c = (int32_t)(clk - origin);
+    uint32_t u = (uint32_t)(c < 0 ? 0 : c), loops = u / (uint32_t)M, r = u - loops * (uint32_t)M;
+    uint32_t B = fp_st.beats > 0 ? (uint32_t)fp_st.beats : 1u, k = (uint32_t)((float)r / bl);
+    if (k >= B) k = B - 1u;
+    n = loops * B + k; pos = (float)r - (float)k * bl;
+  } else {                                             /* the first loop being laid, or the free clock: whole frames a beat */
+    int32_t c = (int32_t)(clk - origin);
+    uint32_t u = running ? (uint32_t)(c < 0 ? 0 : c) : freeclk - free_org;
+    n = u / bi; pos = (float)(u - n * bi);
+  }
+  if (pos < 0.0f) pos = 0.0f;
+  if (pos >= bl) pos = bl - 1.0f;
+  fp_beat_n = n; fp_beat_pos = pos; fp_beat_len = bl;
+}
+#endif
 
 /* ---- the first step: what the block holds ---------------------------------------------------------------------- */
 void fp_block_begin(int frames)
@@ -2298,14 +2504,22 @@ void fp_block_begin(int frames)
   /* what was asked for: the pad's notes from this very interrupt, then the panel's */
   cur_sub = 0;
   rec_tick();
+#ifndef FP_HOST
+  aq_take();
+#else
   for (int k = 0; k < aqn; k++) command(&aq[k]);
   aqn = 0;
+#endif
   uint32_t w = qw;
   for (uint32_t k = qr; k != w; k++) command(&q[k % QN]);
   qr = w;
 
   /* the beat clock the gate and the pump run on */
+#ifndef FP_HOST
+  { int32_t c = (int32_t)(clk - origin); blk_beat0 = running ? (uint32_t)(c < 0 ? 0 : c) : freeclk - free_org; }
+#else
   { int32_t c = (int32_t)(clk - origin); blk_beat0 = running ? (uint32_t)(c < 0 ? 0 : c) : freeclk; }
+#endif
 
   /* the phrase the dice count in: the first loop – twice, four times, until it has eight beats – or two bars of the
      tempo. A phrase of another length than the block before had: the fields go on from where that puts them */
@@ -2323,17 +2537,28 @@ void fp_block_begin(int frames)
   if (running) {
     for (int s = 0; s < blk_sub; s++) {
       cur_sub = s;
+#ifndef FP_HOST
+      dq_run(s);
+#endif
       loops_play(FP_SUB);
       fields_play();
       clk += FP_SUB;
       rec_tick();
     }
   } else {
+#ifndef FP_HOST
+    if (!M) for (int s = 0; s < blk_sub; s++) { cur_sub = s; dq_run(s); fields_play(); }
+    else { for (int i = 0; i < FP_PARTS; i++) field_quiet(i); for (int s = 1; s < blk_sub; s++) { cur_sub = s; dq_run(s); } }
+#else
     if (!M) for (int s = 0; s < blk_sub; s++) { cur_sub = s; fields_play(); }   /* no loop yet: the fields play on the tempo's own clock */
     else for (int i = 0; i < FP_PARTS; i++) field_quiet(i);                     /* the loops are stopped: so are the fields */
+#endif
     freeclk += (uint32_t)frames;
   }
   cur_sub = 0;
+#ifndef FP_HOST
+  beat_publish();
+#endif
 }
 
 /* ---- the last step: the mix ------------------------------------------------------------------------------------ */
