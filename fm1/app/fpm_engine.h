@@ -23,6 +23,7 @@
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
 #define FP_SOUNDS  30
+#define FP_MACROS  3                  /* (1.6, the FM-1) named macros a sound */
 #define FP_TAKES   8                  /* layers a part: each REC pass is one, UNDO takes the last one off */
 #define FP_LAPS    32                 /* loop passes a part's layers were played over, in all */
 #define FP_SUB     32                 /* the engine's step inside a block: loop events land on it */
@@ -71,6 +72,8 @@ extern volatile uint32_t fp_beat_n;
 extern volatile float fp_beat_pos, fp_beat_len;
 extern volatile int32_t fp_lock;
 int fp_sound_mono(int s);             /* one voice a part: a chord would be its last note alone */
+/* (1.6) Studio's synth macros: three a sound, each named for what it does to that sound (a kit's: KICK, SNAP, GRIT) */
+const char *fp_macro_name(int s, int k);
 #endif
 
 /* ---- what the knobs say (the main loop writes, a block reads once) ------------------------------------------- */
@@ -81,6 +84,11 @@ typedef struct {
   float density, drift;               /* what the part plays by itself: how much of it sounds (1 = all), how far it wanders (0 = not) */
   float porta, vib, vdelay, trem;     /* MOTION, 0..1: notes glide into each other, a vibrato and a tremolo come in late (0 = as the sound was made) */
   int32_t rate, stay, dice;           /* its field: the step 0..FP_RATES-1, how long paint stays 0..FP_STAYS-1, the dice 1..FP_DICE */
+#ifndef FP_HOST
+  float mac[FP_MACROS];               /* (1.6) the sound's three named macros, 0..1: 0 the sound as it was made */
+  float mwander;                      /* (1.6) WANDER, 0..1: the three move about where they are set, slowly and each its own
+                                         way, a move every two beats (as DRIFT's, by the part's dice); 0 holds them */
+#endif
 } fp_part_prm;
 typedef struct {
   fp_part_prm part[FP_PARTS];

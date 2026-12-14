@@ -1,0 +1,88 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: ROLI Studio's synth macros. MACROS is a click of ALGO to the right of
+# PLAY: KNOB 1 to 3 are the selected part's sound's three, each named for what it does to that sound (GLASS KEYS: BELL,
+# SHIMMER, SUSTAIN), KNOB 4 is WANDER (the three move about where they are set, by themselves). Each part has its own;
+# another sound starts its macros at 0 (they would be other things); SAVE keeps them, and the records from before load.
+wait 1300
+expect kpage 0
+turn ALGO 1
+expect kpage 9
+expect sel 0
+expect sound0 0
+expect mdmaca0 0
+expect mdwander0 0
+# ---- part 1, GLASS KEYS: a click is 2, as on every page's knobs
+listen
+turn K1 10
+expect mdmaca0 20
+expect engmaca0 20
+wait 400
+said BELL 20
+turn K2 25
+expect mdmacb0 50
+turn K3 50
+expect mdmacc0 100
+expect engmacc0 100
+turn K4 20
+expect mdwander0 40
+key 7 down
+wait 200
+expect live 1
+shot macros.png
+key 7 up
+wait 300
+# ---- part 2 (SUB PRESS: GROWL SQUARE PLUCK) has its own
+turn SELECT 1
+expect sel 1
+expect mdmaca1 0
+turn K1 5
+expect mdmaca1 10
+expect mdmaca0 20
+shot macros_part2.png
+# ---- part 1 gets another sound (NYLON: STEEL RING BOW): its macros start at 0, WANDER stays
+turn SELECT -1
+expect sel 0
+turn PRESET 1
+expect sound0 1
+expect mdmaca0 0
+expect mdmacb0 0
+expect mdmacc0 0
+expect engmaca0 0
+expect mdwander0 40
+expect mdmaca1 10
+shot macros_nylon.png
+turn K2 15
+expect mdmacb0 30
+# ---- SAVE keeps them (and the page)
+tap SAVE
+wait 300
+expect dirty 0
+reboot
+wait 700
+expect kpage 9
+expect sound0 1
+expect mdmacb0 30
+expect mdwander0 40
+expect mdmaca1 10
+expect engmaca1 10
+# ---- a record from 1.6's first builds (the chords and the arp, no macros): loads, part 4's arp where it was
+turn SELECT 3
+expect sel 3
+turn ALGO -1
+expect kpage 0
+turn ALGO -1
+expect kpage 5
+turn ALGO -1
+expect kpage 8
+turn K1 1
+expect mdarp3 1
+file 16a
+wait 100
+expect tempo 97
+expect mdarp3 1
+expect mdpattern3 0
+expect mdoctaves3 0
+expect mddensity3 50
+expect mdmacb0 0
+expect mdmaca1 0
+expect mdwander0 0
+expect sound0 1

@@ -33,6 +33,20 @@ shot sound.png
 turn K1 3
 expect tone2 56
 tap HOME
+expect kpage 9
+# (1.6) MACROS: the selected part's sound's three (PULSE HERO's WIDTH OCTAVE SUB) and WANDER, all 0 as they come
+expect mdmaca2 0
+expect mdmacb2 0
+expect mdmacc2 0
+expect mdwander2 0
+turn K1 5
+expect mdmaca2 10
+expect engmaca2 10
+shot macroknobs.png
+turn K1 -5
+expect mdmaca2 0
+# SOUND (ATTACK RELEASE BEND PAN)
+turn ALGO 1
 expect kpage 1
 # MOTION (GLIDE VIBRATO DELAY TREMOLO): the selected part's (part 3)
 turn ALGO 1
