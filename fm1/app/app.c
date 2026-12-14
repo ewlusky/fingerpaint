@@ -483,6 +483,7 @@ static struct {
     uint8_t step, was;                           /* 1: the loops asked to stop, kept when they have; they played */
     uint8_t back;                                /* the loops came back at power-on: said once the screen is up */
     uint32_t t, last;                            /* when it was asked; the last result (0 kept, else the error) */
+    uint32_t n, ms;                              /* keeps since power-on; how long the last one held the loops still */
 } fa_kp;
 
 static uint32_t fa_crc(uint32_t c, const uint8_t *p, uint32_t n)   /* zlib's CRC-32 (chains: fa_crc(fa_crc(0, a), b)) */
@@ -590,12 +591,53 @@ static void fa_keep_tick(uint32_t now)
     rc = fa_keep_write();
     fa_tick_on = 1;
     fa_kp.last = (uint32_t)rc;
+    fa_kp.n++;
+    fa_kp.ms = plat_ms() - now;
     if (fa_kp.was)
         fp_send(C_PLAY, 0, 0, 0, 0.0f, 0.0f);
     if (rc == 0 && st == 0)
         app_say(fp_st.master_len > 0 ? "LOOPS KEPT" : "NO LOOPS KEPT", fp_st.master_len > 0 ? "+ SETTINGS" : "SETTINGS SAVED");
     else
         app_say("KEEP FAILED", rc == 3 ? "TOO BIG" : rc == 1 ? "TRY AGAIN" : "FLASH");
+}
+
+/* the development readout (fm1-base: F0 7D 4C 47 F7 over USB-MIDI, a frame a line, 40 characters at most, before its
+ * "end"), for measuring on a real FM-1: the load now and its peak since the last readout, the voices that may sound
+ * (fewer: some were shed), the blocks that ran over, the late halves, both cores; then the last keep of the loops: its
+ * result (-1 none since power-on, 0 kept, else fa_keep_write's), how long the loops stood still for it, and the
+ * flash erases that held the sound for the whole erase (fm1-base's sliced erase: 0 while the flash pauses its erases
+ * as asked). Main loop */
+static uint32_t fa_cpu_peak;
+void app_log(void (*line)(const char *t))
+{
+    fa_txt t;
+    fa_t0(&t);
+    fa_ts(&t, "fp cpu ");
+    fa_ti(&t, (int32_t)plat_cpu_pct());
+    fa_ts(&t, " peak ");
+    fa_ti(&t, (int32_t)fa_cpu_peak);
+    fa_ts(&t, " voices ");
+    fa_ti(&t, fp_voice_limit);
+    fa_ts(&t, " two ");
+    fa_ti(&t, fa_two);
+    line(t.t);
+    fa_t0(&t);
+    fa_ts(&t, "fp over ");
+    fa_ti(&t, (int32_t)fa_over_n);
+    fa_ts(&t, " late ");
+    fa_ti(&t, (int32_t)plat_xruns());
+    line(t.t);
+    fa_t0(&t);
+    fa_ts(&t, "fp keep ");
+    fa_ti(&t, fa_kp.n ? (int32_t)fa_kp.last : -1);
+    fa_ts(&t, " ms ");
+    fa_ti(&t, (int32_t)fa_kp.ms);
+    fa_ts(&t, " held ");
+    fa_ti(&t, (int32_t)plat_flash_held());
+    fa_ts(&t, " n ");
+    fa_ti(&t, (int32_t)fa_kp.n);
+    line(t.t);
+    fa_cpu_peak = plat_cpu_pct();
 }
 
 static void fa_keep_load(void)           /* power-on: the newer whole copy's loops, stopped */
@@ -2433,6 +2475,8 @@ void app_frame(void)
     }
     fa_player_says();
     fa_keep_tick(now);
+    if (plat_cpu_pct() > fa_cpu_peak)    /* (the readout's peak) */
+        fa_cpu_peak = plat_cpu_pct();
     fa_speak(now);
     if (now - fa_ui.calm_t >= 3000u) {   /* voices shed under load come back when there is room */
         fa_ui.calm_t = now;
@@ -2456,6 +2500,16 @@ void app_host_reboot(void)               /* the script's "reboot": what the pane
     memset(&fa_kp, 0, sizeof fa_kp);
 }
 
+static int fa_log_lines, fa_log_wide;           /* the readout's lines, and the widest (fm1-base takes 40 at most) */
+static void fa_host_line(const char *t)
+{
+    int n = (int)strlen(t);
+    printf("log: %s\n", t);
+    fa_log_lines++;
+    if (n > fa_log_wide)
+        fa_log_wide = n;
+}
+
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
 {
     (void)a; (void)b; (void)c; (void)d;
@@ -2466,6 +2520,11 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
     }
     if (!strcmp(cmd, "gridack")) {       /* from here on the pad ACKs FINGERPAINT GRID's packets (without, it gives up in 5 s) */
         fa_host_acks = 1;
+        return 1;
+    }
+    if (!strcmp(cmd, "log")) {           /* the development readout's lines, as F0 7D 4C 47 F7 gets them (printed) */
+        fa_log_lines = fa_log_wide = 0;
+        app_log(fa_host_line);
         return 1;
     }
     if (!strcmp(cmd, "side")) {          /* side down|up: the pad's side button under FINGERPAINT GRID, as fgrid_hook counts it */
@@ -2713,6 +2772,12 @@ int app_expect(const char *what, int *got)
         *got = fa_keep_now(&h) && h->len == (uint32_t)size && off == (uint32_t)size && h->crc == crc;
     } else if (!strcmp(what, "keeprc"))
         *got = (int)fa_kp.last;
+    else if (!strcmp(what, "keepn"))                 /* keeps since power-on (the readout's) */
+        *got = (int)fa_kp.n;
+    else if (!strcmp(what, "loglines"))              /* the readout's lines at the last "log" */
+        *got = fa_log_lines;
+    else if (!strcmp(what, "logwide"))
+        *got = fa_log_wide;
     else if (!strcmp(what, "back"))
         *got = fa_kp.back;
     else if (!strcmp(what, "cuts"))                  /* canvases asked taller than the canvas is (gfx.c): none */
