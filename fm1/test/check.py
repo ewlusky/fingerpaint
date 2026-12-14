@@ -24,6 +24,8 @@ What it holds the build to:
            above, and all of them back at 100; a layer recorded under a DENSITY plays in full there
   drift    DRIFT 0 repeats; above it rounds differ, a change is held, the same dice give the same music, 0 is as before
   ear      a line painted note after note: the field steps as the player stepped, and not just back
+  macros   (1.6) each sound's three named macros: each heard all the way up, under full level, 0 as made, what some
+           do by name, a turn moves a ringing note, another sound leaves it ringing, WANDER moves them by the dice
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -1317,7 +1319,139 @@ def check_mods():
        "mods: the loops stopped, the arp plays on in their beat", "off %.0f" % offgrid(fs, mk["top"], M / beats / 4))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods)]
+# ------------------------------------------------------------------------------------------ (1.6) the macros ----
+def mac_play(name, sets=(), tap=False, tag="mac"):
+    """a held note (or a light tap), a kit's eight hits, with settings first -> the sound, frames x 2"""
+    s = ["set sound0 %d" % ix(name), "set slide_abs 1"] + list(sets) + ["wait 50"]
+    if "KIT" in name:
+        for nt in (36, 38, 39, 37, 36, 40, 42, 46):
+            s += ["midi 145 %d 100" % nt, "wait 300", "midi 129 %d 64" % nt, "wait 200"]
+        s.append("wait 1500")
+    elif tap:
+        s += finger(60, 90, int(0.2 * 127), 64) + ["wait 400"] + lift(60) + ["wait 2000"]
+    else:
+        s += finger(60, 100, int(0.72 * 127), 64) + ["wait 1500"] + lift(60) + ["wait 1500"]
+    return run(s, tag)[0]
+
+
+def mac_heard(a0, a1, kit, tap):
+    """how far apart two takes are, window by window, in dB: level, the spectrum (its mean and its most), the beating"""
+    m0, m1 = a0.mean(axis=1), a1.mean(axis=1)
+    if kit:
+        ws = [(0.05 + 0.5 * i, 0.5 + 0.5 * i) for i in range(8)]
+    elif tap:
+        ws = [(0.05, 0.12), (0.12, 0.45), (0.45, 1.2), (1.2, 2.4)]
+    else:
+        ws = [(0.05, 0.12), (0.12, 0.4), (0.4, 1.5), (1.6, 2.4)]
+    best = 0.0
+    for t0, t1 in ws:
+        w0, w1 = m0[int(t0 * SR):int(t1 * SR)], m1[int(t0 * SR):int(t1 * SR)]
+        r0, r1 = rms(w0), rms(w1)
+        if max(r0, r1) < 1e-4:
+            continue
+        b0, b1 = bands(w0) + db(r0), bands(w1) + db(r1)
+        keep = (b0 > db(max(r0, r1)) - 40) | (b1 > db(max(r0, r1)) - 40)
+        d = np.abs(b1 - b0)[keep]
+        wb = 0.0
+        if len(w0) > 0.3 * SR:
+            wb = abs(20 * np.log10(max(wobble(w1, 441), 0.005) / max(wobble(w0, 441), 0.005)))
+        best = max(best, abs(db(r1) - db(r0)), float(d.mean()) if len(d) else 0, float(d.max()) * 0.4 if len(d) else 0, wb * 0.5)
+    return best
+
+
+def band_db(x, lo, hi):
+    sp = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    return 10 * np.log10(sp[(f >= lo) & (f < hi)].sum() + 1e-12)
+
+
+def jump(x):
+    return float(np.abs(np.diff(x)).max()) if len(x) > 1 else 0.0
+
+
+def check_macros():
+    _, tr = run(["print macros"], "mac_names")
+    ms = [l.split(" ", 2)[2].split("|") for l in tr if l.startswith("macros ")]
+    ok(len(ms) == 30 and [m[0] for m in ms] == NAMES and all(len(m) == 4 and all(0 < len(x) <= 8 for x in m[1:])
+                                                             and len(set(m[1:])) == 3 for m in ms),
+       "macros: every sound has three, each named (8 letters at most), none twice", str(ms[:2]))
+    ok(all(m[1:] == ["KICK", "SNAP", "GRIT"] for m in ms if "KIT" in m[0]), "macros: a kit's three are KICK, SNAP and GRIT")
+    # each one, all the way up, against the sound as it was made: a held note and a light tap (a kit: its eight hits)
+    weak, loud = [], []
+    for m in ms:
+        name, kit = m[0], "KIT" in m[0]
+        base = {t: mac_play(name, tap=t) for t in ((False,) if kit else (False, True))}
+        for k in range(3):
+            best = max(mac_heard(a0, mac_play(name, ["set mac%s0 1" % "abc"[k]], tap=t), kit, t) for t, a0 in base.items())
+            if best < 2.0:
+                weak.append("%s %s %.1f" % (name, m[1 + k], best))
+        a3 = mac_play(name, ["set maca0 1", "set macb0 1", "set macc0 1"])
+        if not (np.isfinite(a3).all() and np.abs(a3).max() < 0.95):
+            loud.append("%s %.2f" % (name, np.abs(a3).max()))
+    ok(not weak, "macros: each of the ninety is heard all the way up (2 dB or more: level, spectrum or beating)", " ".join(weak))
+    ok(not loud, "macros: a sound with all three all the way up stays under full level", " ".join(loud))
+    # 0 is the sound as it was made, to the sample
+    same = all(np.array_equal(mac_play(n), mac_play(n, ["set maca0 0", "set macb0 0", "set macc0 0", "set mwander0 0"]))
+               for n in ("GLASS KEYS", "SWARM", "KIT 808"))
+    ok(same, "macros: at 0 (and WANDER at 0) a sound is as it was made, to the sample")
+    # what some of them do, the way their names say
+    a0, a1 = mac_play("GLASS KEYS"), mac_play("GLASS KEYS", ["set macc0 1"])
+    w = slice(int(1.2 * SR), int(1.5 * SR))
+    ok(db(rms(a1[w])) > db(rms(a0[w])) + 6, "macros: GLASS KEYS' SUSTAIN holds a note up",
+       "%.1f dB, %.1f dB" % (db(rms(a0[w])), db(rms(a1[w]))))
+    a0, a1 = mac_play("PULSE HERO"), mac_play("PULSE HERO", ["set macc0 1"])
+    w = slice(int(0.5 * SR), int(1.4 * SR))
+    lo0, lo1 = band_db(a0[w].mean(axis=1), 110, 155), band_db(a1[w].mean(axis=1), 110, 155)
+    ok(lo1 > lo0 + 10, "macros: PULSE HERO's SUB puts an octave under the note", "%.1f dB, %.1f dB" % (lo0, lo1))
+    a0, a1 = mac_play("RUBBER BASS", tap=True), mac_play("RUBBER BASS", ["set macb0 1"], tap=True)
+    w = slice(int(0.45 * SR), int(1.2 * SR))
+    ok(db(rms(a1[w])) < db(rms(a0[w])) - 5, "macros: RUBBER BASS's MUTE stops a note sooner",
+       "%.1f dB, %.1f dB" % (db(rms(a0[w])), db(rms(a1[w]))))
+    a0, a1 = mac_play("KIT 808"), mac_play("KIT 808", ["set maca0 1"])
+    w = slice(int(0.25 * SR), int(0.5 * SR))
+    ok(db(rms(a1[w])) > db(rms(a0[w])) + 3, "macros: KICK makes the kick ring longer",
+       "%.1f dB, %.1f dB" % (db(rms(a0[w])), db(rms(a1[w]))))
+    w = slice(int(0.55 * SR), int(0.75 * SR))                  # (the second hit, the snare: its noise, over the kick's boom)
+    hi = lambda a: band_db(a[w].mean(axis=1), 2000, 8000)
+    h0, hk, hs = hi(a0), hi(a1), hi(mac_play("KIT 808", ["set macb0 1"]))
+    ok(abs(hk - h0) < 1.5 and hs > h0 + 2, "macros: SNAP is the snare's, KICK leaves it be", "%.1f %.1f %.1f dB" % (h0, hk, hs))
+    w = slice(int(0.05 * SR), int(0.45 * SR))
+    c0, c1 = centroid(a0[w].mean(axis=1)), centroid(mac_play("KIT 808", ["set macc0 1"])[w].mean(axis=1))
+    ok(c1 > 1.5 * c0, "macros: GRIT roughens the kit", "%.0f Hz, %.0f Hz" % (c0, c1))
+    # a macro turned moves the note that rings; another sound leaves it ringing as it was, without a click
+    held = ["set sound0 %d" % ix("SAW HERO"), "set slide_abs 1", "wait 50"] + finger(60, 100, 90, 64) + ["wait 800"]
+    a0, _ = run(held + ["wait 800"] + lift(60) + ["wait 500"], "mac_turn0")
+    a1, _ = run(held + ["set macb0 1", "wait 800"] + lift(60) + ["wait 500"], "mac_turn1")
+    pre, post = slice(int(0.3 * SR), int(0.8 * SR)), slice(int(1.0 * SR), int(1.5 * SR))
+    ok(np.array_equal(a0[pre], a1[pre]) and mac_heard(a0[post], a1[post], True, False) > 2,
+       "macros: turned while a note rings, the note follows")
+    held = ["set sound0 %d" % ix("GLASS KEYS"), "set maca0 1", "set slide_abs 1", "wait 50"] + finger(60, 100, 90, 64) + ["wait 600"]
+    a0, _ = run(held + ["wait 800"] + lift(60) + ["wait 800"], "mac_swap0")
+    a1, _ = run(held + ["set sound0 %d" % ix("SAW HERO"), "set maca0 0", "wait 800"] + lift(60) + ["wait 800"], "mac_swap1")
+    a2, _ = run(held + ["set sound0 %d" % ix("SAW HERO"), "set maca0 0", "wait 5", "set sound0 %d" % ix("NYLON"), "wait 800"]
+                + lift(60) + ["wait 800"], "mac_swap2")
+    w, sw = slice(int(0.75 * SR), int(1.35 * SR)), slice(int(0.55 * SR), int(0.8 * SR))
+    j0 = jump(a0[sw].mean(axis=1))
+    ok(abs(db(rms(a1[w])) - db(rms(a0[w]))) < 3 and jump(a1[sw].mean(axis=1)) < 1.5 * j0 + 0.01,
+       "macros: another sound for the part: its ringing note goes on as it was", "%.1f dB, %.1f dB" % (db(rms(a0[w])), db(rms(a1[w]))))
+    ok(np.isfinite(a2).all() and jump(a2[sw].mean(axis=1)) < 1.5 * j0 + 0.02 and rms(a2[w]) > 0.3 * rms(a0[w]),
+       "macros: two sounds in a row over a ringing note: it goes on, as the sound was made")
+    # WANDER: the three move about by themselves, a move every two beats, the dice's own way; the same dice, the same way
+    long = ["set sound0 %d" % ix("DRAWBARS"), "set slide_abs 1", "set tempo 120", "set maca0 0.5", "set macb0 0.5", "set macc0 0.5"]
+    def cents(sets, tag):
+        a, _ = run(long + sets + ["wait 50"] + finger(60, 100, 90, 64) + ["wait 8000"] + lift(60) + ["wait 300"], tag)
+        m = a.mean(axis=1)
+        return a, [centroid(m[int((0.5 + i) * SR):int((1.0 + i) * SR)]) for i in range(7)]
+    a0, c0 = cents([], "mac_wd0")
+    a1, c1 = cents(["set mwander0 1"], "mac_wd1")
+    a2, _ = cents(["set mwander0 1"], "mac_wd2")
+    a3, _ = cents(["set mwander0 1", "set dice0 7"], "mac_wd3")
+    sp0, sp1 = np.std(c0) / np.mean(c0), np.std(c1) / np.mean(c1)
+    ok(sp1 > 3 * sp0 + 0.05, "macros: WANDER moves the sound about by itself (DRAWBARS' BARS)", "%.3f, %.3f" % (sp0, sp1))
+    ok(np.array_equal(a1, a2) and not np.array_equal(a1, a3), "macros: WANDER goes the same way with the same dice, another way with others")
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

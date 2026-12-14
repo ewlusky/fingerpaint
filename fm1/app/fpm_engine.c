@@ -201,6 +201,57 @@ int fp_sound_cat(int s) { return SND(snd(s))->cat; }
 int fp_sound_is_drums(int s) { return is_kit(SND(snd(s))); }
 #ifndef FP_HOST
 int fp_sound_mono(int s) { return SND(snd(s))->mono; }
+
+/* ================================================================ (1.6) the sounds' macros ====================== */
+/* ROLI Studio's synth macros: three a sound, each named for what it does to that sound. A macro goes from 0, the sound
+   as it was made, to all the way, and moves up to three of the sound's own values at once: what no other knob moves
+   (the source, the strike, how a note holds), never TONE's cutoff, SPACE's echo and room, the envelope's ATTACK and
+   RELEASE, PRESS or SLIDE's reach, or MOTION. A kit's three: KICK (its boom: longer, rounder), SNAP (the snares' and
+   the clap's noise, louder and longer) and GRIT (fewer steps and a lower rate, as KIT GLITCH's, which has it already
+   and gets more). */
+enum { MF_SHAPE, MF_PW, MF_MIX2, MF_TUNE2, MF_DET, MF_SUB, MF_NOISE, MF_RES, MF_FENV, MF_FDEC, MF_DEC, MF_SUS, MF_VCUT,
+       MF_CHO, MF_VIBD, MF_KICK, MF_SNAP, MF_GRIT };
+enum { MO_NONE, MO_ADD, MO_MUL, MO_SET };            /* x + a m; x (1 + a m); a, once the macro is off 0 */
+typedef struct { uint8_t f, op; float a; } mtarget;
+typedef struct { const char *name; mtarget t[3]; } macro_t;
+typedef struct { const char *sound; macro_t m[FP_MACROS]; } msounddef;
+#define T1(f, o, a) { { MF_##f, MO_##o, a } }
+#define T2(f, o, a, g, p, b) { { MF_##f, MO_##o, a }, { MF_##g, MO_##p, b } }
+static const msounddef MACROS[FP_SOUNDS] = {
+  { "GLASS KEYS",   { { "BELL", T2(FENV, ADD, 2.5f, FDEC, MUL, 1.0f) }, { "SHIMMER", T2(DET, ADD, 14, CHO, ADD, 0.4f) }, { "SUSTAIN", T2(SUS, ADD, 0.6f, DEC, MUL, 1.5f) } } },
+  { "NYLON",        { { "STEEL", T2(SHAPE, ADD, 0.5f, PW, ADD, -0.25f) }, { "RING", T1(SUS, ADD, 0.55f) }, { "BOW", T1(MIX2, ADD, 1.0f) } } },
+  { "MALLETS",      { { "HARD", T2(FENV, ADD, 3.0f, FDEC, MUL, 1.0f) }, { "RING", T2(DEC, MUL, 2.0f, SUS, ADD, 0.2f) }, { "BODY", T1(SUB, ADD, 0.45f) } } },
+  { "SQUEEZEBOX",   { { "REEDS", T1(DET, ADD, 14) }, { "OCTAVE", T1(MIX2, ADD, 0.4f) }, { "BELLOWS", T1(NOISE, ADD, 0.4f) } } },
+  { "DRAWBARS",     { { "BARS", T1(SHAPE, ADD, 0.6f) }, { "PERC", T2(FENV, ADD, 0.4f, FDEC, MUL, 1.0f) }, { "LESLIE", T2(CHO, ADD, 0.5f, VIBD, ADD, 0.15f) } } },
+  { "CHIP KEYS",    { { "DUTY", T1(SHAPE, ADD, 0.5f) }, { "BLIP", T2(FENV, ADD, 0.6f, FDEC, SET, 0.1f) }, { "SUB", T1(SUB, ADD, 0.4f) } } },
+  { "GLASS HARP",   { { "RUB", T1(SHAPE, ADD, 0.5f) }, { "BEAT", T1(DET, ADD, 16) }, { "SWELL", T1(SUS, ADD, 0.6f) } } },
+  { "SUB PRESS",    { { "GROWL", T2(RES, ADD, 0.5f, FENV, ADD, 12) }, { "SQUARE", T1(SHAPE, ADD, 0.5f) }, { "PLUCK", T2(SUS, ADD, -0.5f, FDEC, MUL, -0.6f) } } },
+  { "ACID SLIDE",   { { "SQUELCH", T2(RES, ADD, 0.2f, FENV, ADD, 15) }, { "ACCENT", T1(VCUT, ADD, 30) }, { "DECAY", T1(FDEC, MUL, 2.0f) } } },
+  { "FM BASS",      { { "GRIT", T1(PW, ADD, 0.6f) }, { "PLUCK", T1(FENV, ADD, 4.0f) }, { "SUB", T1(SUB, ADD, 0.6f) } } },
+  { "RUBBER BASS",  { { "SNAP", T2(FENV, ADD, 24, SHAPE, ADD, 0.5f) }, { "MUTE", T1(PW, ADD, 0.3f) }, { "SUB", T1(SUB, ADD, 0.5f) } } },
+  { "GROWL BASS",   { { "GROWL", T1(SHAPE, ADD, 0.5f) }, { "BITE", T1(FENV, ADD, 0.5f) }, { "SUB", T1(SUB, ADD, 0.4f) } } },
+  { "SAW HERO",     { { "DETUNE", T1(DET, ADD, 25) }, { "SQUARE", T1(SHAPE, ADD, 0.6f) }, { "BITE", T2(RES, ADD, 0.45f, FENV, ADD, 18) } } },
+  { "PULSE HERO",   { { "WIDTH", T1(SHAPE, ADD, 0.35f) }, { "OCTAVE", T2(MIX2, ADD, 0.5f, TUNE2, SET, 12) }, { "SUB", T1(SUB, ADD, 0.5f) } } },
+  { "BREATH",       { { "AIR", T1(NOISE, ADD, 0.5f) }, { "CHIFF", T2(FENV, ADD, 24, FDEC, SET, 0.1f) }, { "BODY", T1(SUB, ADD, 0.5f) } } },
+  { "BOWED",        { { "BOW", T1(MIX2, ADD, 1.0f) }, { "SCRATCH", T2(SHAPE, ADD, 0.8f, NOISE, ADD, 0.6f) }, { "SORDINO", T1(PW, ADD, 0.35f) } } },
+  { "SYNC HERO",    { { "SYNC", T1(SHAPE, ADD, 0.6f) }, { "SWEEP", T2(FENV, ADD, 0.6f, FDEC, MUL, 1.0f) }, { "DETUNE", T1(DET, ADD, 20) } } },
+  { "SWARM",        { { "SPREAD", T1(DET, ADD, 40) }, { "PULL", T1(MIX2, ADD, 0.8f) }, { "SUB", T1(SUB, ADD, 0.5f) } } },
+  { "CHAOS",        { { "CHAOS", T1(SHAPE, ADD, 0.12f) }, { "UNREST", T1(PW, ADD, 0.3f) }, { "SUB", T1(SUB, ADD, 0.5f) } } },
+  { "SWELL PAD",    { { "DETUNE", T1(DET, ADD, 20) }, { "BLOOM", T2(FENV, ADD, 24, FDEC, MUL, 3.0f) }, { "AIR", T1(NOISE, ADD, 0.35f) } } },
+  { "TAPE STRINGS", { { "ENSEMBLE", T2(DET, ADD, 25, CHO, ADD, 0.2f) }, { "CELLOS", T1(SUB, ADD, 0.4f) }, { "HISS", T1(NOISE, ADD, 0.25f) } } },
+  { "CHOIR GLASS",  { { "VOICES", T2(DET, ADD, 15, CHO, ADD, 0.3f) }, { "GLASS", T1(FENV, ADD, 1.5f) }, { "AIRY", T1(PW, ADD, 0.4f) } } },
+  { "SHIMMER",      { { "SPARKLE", T1(FENV, ADD, 2.0f) }, { "BEAT", T1(DET, ADD, 18) }, { "SUSTAIN", T1(SUS, ADD, 0.6f) } } },
+  { "DRONE",        { { "BOW", T1(MIX2, ADD, 1.0f) }, { "BUZZ", T2(PW, ADD, -0.35f, SHAPE, ADD, 0.5f) }, { "SUB", T1(SUB, ADD, 0.5f) } } },
+  { "VOWELS",       { { "VOWEL", T1(SHAPE, ADD, 0.7f) }, { "CHOIR", T1(DET, ADD, 15) }, { "AIR", T1(NOISE, ADD, 0.1f) } } },
+  { "HIVE",         { { "SPREAD", T1(DET, ADD, 40) }, { "PULL", T1(MIX2, ADD, 0.8f) }, { "AIR", T1(NOISE, ADD, 0.35f) } } },
+  { "EMBERS",       { { "CRACKLE", T1(SHAPE, ADD, 0.15f) }, { "UNREST", T1(PW, ADD, 0.3f) }, { "GLOW", T1(SUB, ADD, 0.6f) } } },
+  { "KIT 808",      { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
+  { "KIT TIGHT",    { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
+  { "KIT GLITCH",   { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
+};
+#undef T1
+#undef T2
+const char *fp_macro_name(int s, int k) { return k >= 0 && k < FP_MACROS ? MACROS[snd(s)].m[k].name : ""; }
 #endif
 /* a bass sits an octave under what is played: the pad's grid starts at C3, the keys too (a pack's sound: where its
    samples lie) */
@@ -357,7 +408,67 @@ typedef struct {
 static float g_last[FP_PARTS], g_from[FP_PARTS];     /* MOTION's glide: a part's last note, and where the notes of that moment glide from */
 static uint32_t g_stamp[FP_PARTS];                   /* (the block and step of that moment: a chord's notes glide from one place) */
 static partprm PR[FP_PARTS];
-static uint32_t drift_t;                             /* where DRIFT's slow wander is: 256 a move, a move every two beats */
+static uint32_t drift_t;
+#ifndef FP_HOST
+/* (1.6) a part's sound as its macros have it: two copies a part. The notes a part starts read its present copy, so a
+   macro turned moves the notes that ring too; another sound goes into the other copy, and the old one's notes ring on
+   in theirs. (A copy written again while a note still reads it sends that note back to its sound as it was made.) */
+typedef struct { fp_sound s; float kick, snap, grit; } msound;   /* (s first: a voice's sound is the copy itself) */
+static msound MS[FP_PARTS][2];
+static int ms_cur[FP_PARTS], ms_src[FP_PARTS][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } };
+static float ms_mac[FP_PARTS][FP_MACROS];
+static const msound *ms_of(const fp_sound *s)        /* the copy a voice's sound is, or 0 (a sound as it was made) */
+{
+  return (const char *)s >= (const char *)MS && (const char *)s < (const char *)(MS + FP_PARTS) ? (const msound *)(const void *)s : 0;
+}
+static float *ms_field(msound *d, int f)
+{
+  fp_sound *x = &d->s;
+  switch (f) {
+  case MF_SHAPE: return &x->shape; case MF_PW: return &x->pw; case MF_MIX2: return &x->mix2; case MF_TUNE2: return &x->tune2;
+  case MF_DET: return &x->det; case MF_SUB: return &x->sub; case MF_NOISE: return &x->noise; case MF_RES: return &x->res;
+  case MF_FENV: return &x->fenv; case MF_FDEC: return &x->fdec; case MF_DEC: return &x->dec; case MF_SUS: return &x->sus;
+  case MF_VCUT: return &x->vcut; case MF_CHO: return &x->cho; case MF_VIBD: return &x->vibd;
+  case MF_KICK: return &d->kick; case MF_SNAP: return &d->snap; default: return &d->grit;
+  }
+}
+static void ms_build(msound *d, int si, const float *m)
+{
+  d->s = SOUNDS[si]; d->kick = d->snap = d->grit = 0;
+  for (int k = 0; k < FP_MACROS; k++) {
+    float x = f_clamp(m[k], 0, 1);
+    if (x <= 0) continue;
+    for (int j = 0; j < 3; j++) {
+      const mtarget *t = &MACROS[si].m[k].t[j];
+      float *f = ms_field(d, t->f);
+      if (t->op == MO_ADD) *f += t->a * x; else if (t->op == MO_MUL) *f *= 1.0f + t->a * x; else if (t->op == MO_SET) *f = t->a;
+    }
+  }
+  fp_sound *x = &d->s;                               /* (where each still makes sense) */
+  if (x->shape < 0) x->shape = 0;
+  x->pw = f_clamp(x->pw, 0, x->kind == K_WT ? x->pw : 1.5f);   /* (a wavetable's pw is its table) */
+  x->mix2 = f_clamp(x->mix2, 0, 1.6f); x->det = f_clamp(x->det, 0, 90); x->sub = f_clamp(x->sub, 0, 1.2f);
+  x->noise = f_clamp(x->noise, 0, 1.2f); x->res = f_clamp(x->res, 0, 0.98f); x->sus = f_clamp(x->sus, 0, 1);
+  if (x->fdec < 0.01f) x->fdec = 0.01f; if (x->dec < 0.01f) x->dec = 0.01f;
+  x->cho = f_clamp(x->cho, 0, 1); x->vibd = f_clamp(x->vibd, 0, 1);
+}
+static void ms_update(int pi, int si, const float *m)   /* (the block's first step: no voice is being worked out) */
+{
+  int c = ms_cur[pi], same = si == ms_src[pi][c];
+  if (same) { int k = 0; while (k < FP_MACROS && m[k] == ms_mac[pi][k]) k++; if (k == FP_MACROS) return; }
+  else {
+    c ^= 1;
+    for (int i = 0; i < FP_VOICES; i++) if (V[i].r.s == &MS[pi][c].s) V[i].r.s = ms_src[pi][c] >= 0 ? &SOUNDS[ms_src[pi][c]] : SND(si);
+    ms_cur[pi] = c; ms_src[pi][c] = si;
+  }
+  for (int k = 0; k < FP_MACROS; k++) ms_mac[pi][k] = m[k];
+  ms_build(&MS[pi][c], si, m);
+}
+static const fp_sound *ms_sound(int pi, int si)     /* the sound a note of the part starts with */
+{
+  return si == ms_src[pi][ms_cur[pi]] ? &MS[pi][ms_cur[pi]].s : SND(si);
+}
+#endif                             /* where DRIFT's slow wander is: 256 a move, a move every two beats */
 #ifdef FP_TEST_TRACE
 void fp_test_note(int part, int note, float vel, uint32_t own, int sub);   /* (the bench: every note that starts) */
 #endif
@@ -507,7 +618,11 @@ static void op_apply(vrender *v, int idx, const vop *op)
 {
   switch (op->kind) {
   case OP_ON: {
+#ifndef FP_HOST
+    const onrec *o = &ONR[op->a]; const fp_sound *s = ms_sound(o->part, o->sound);   /* (1.6: with its macros) */
+#else
     const onrec *o = &ONR[op->a]; const fp_sound *s = SND(o->sound);
+#endif
     memset(v, 0, sizeof *v);
     v->on = 1; v->gate = 1; v->part = o->part; v->note = o->note; v->kind = (uint8_t)s->kind; v->autop = o->autop; v->loop = o->loop;
     v->s = s; v->vel = o->vel; v->fresh = 1; v->note_cur = o->from;
@@ -620,8 +735,22 @@ static void voice_render(vrender *v, int idx, float *out)
   if (v->kind == K_DRUM) {
     const drumdef *d = &DRUMS[v->drum]; const kitdef *kt = &KITS[(int)s->shape];
     float decm = kt->decay * f_exp2(slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
+#ifndef FP_HOST
+    /* (1.6) the kit's macros: KICK the kick's boom longer and fuller; SNAP the snares', the rim's and the clap's noise
+       louder and longer; GRIT a lower rate and fewer steps, from none (or KIT GLITCH's) up */
+    const msound *km = ms_of(s);
+    float kick = km && v->drum == 0 ? km->kick : 0.0f, snap = km && v->drum >= 1 && v->drum <= 4 ? km->snap : 0.0f;
+    float crush = kt->crush + (km ? km->grit : 0.0f);
+    float c_inc = crush >= 1.0f ? 0.16f / crush : 1.0f - 0.84f * crush, c_lv = crush >= 1.0f ? 12.0f / crush : 64.0f - 52.0f * crush;
+    float c_iv = 1.0f / c_lv;
+    float tdm = 1.0f + 2.0f * kick, ndm = 1.0f + 0.8f * snap, tlv = 1.0f + 0.4f * kick, nlv = 1.0f + 1.0f * snap;
+#endif
     float pr = f_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f) * (1.0f / 12.0f)) * kt->pitch;
+#ifndef FP_HOST
+    float tco = f_coef(d->tdec * decm * tdm * 0.45f, SR), nco = f_coef(d->ndec * decm * ndm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
+#else
     float tco = f_coef(d->tdec * decm * 0.45f, SR), nco = f_coef(d->ndec * decm * (v->gate || v->drum != 10 ? 1.0f : 0.25f) * 0.45f, SR);
+#endif
     float sw = d->sweep * kt->sweep * (1.0f - 2.0f * p->dat), swc = f_coef(d->tsw * 0.6f, SR);   /* ATTACK: the body's pitch drop
                                                         twice as deep at the left, none at the right */
     float f0 = d->f0 * pr * f_exp2(slide * 0.25f) * ISR;   /* (and the drum's body a little higher or lower) */
@@ -641,16 +770,28 @@ static void voice_render(vrender *v, int idx, float *out)
     float dg = s->gain * DRUM_LVL[v->drum];          /* (the drum's place in the kit's mix) */
     for (int i = 0; i < n; i++) {
       float o = 0;
+#ifndef FP_HOST
+      if (d_ta > 0.0002f) { d_ph += f0 * (1.0f + swv); if (d_ph >= 1) d_ph -= 1; o += fsin(d_ph) * d_ta * tlv; d_ta *= tco; swv *= swc; }
+#else
       if (d_ta > 0.0002f) { d_ph += f0 * (1.0f + swv); if (d_ph >= 1) d_ph -= 1; o += fsin(d_ph) * d_ta; d_ta *= tco; swv *= swc; }
+#endif
       if (d_na > 0.0002f) {
         float nzv = 0, v1, v2;
         if (d->metal) { for (int m = 0; m < nm; m++) { v->d_mph[m] += mf[m]; if (v->d_mph[m] >= 1) v->d_mph[m] -= 1; nzv += v->d_mph[m] < 0.5f ? 0.25f : -0.25f; } nzv += noise(&nz) * d->nlev; }
         else nzv = noise(&nz) * 0.7f * kt->noise;
         SVF_STEP(ic1, ic2, c, nzv, v1, v2);
+#ifndef FP_HOST
+        o += (d->hp ? nzv - c.k * v1 - v2 : v1 * 1.6f) * d_na * nlv; d_na *= nco;
+#else
         o += (d->hp ? nzv - c.k * v1 - v2 : v1 * 1.6f) * d_na; d_na *= nco;
+#endif
         if (v->d_clap) { v->d_cnt++; if (v->d_cnt > clapn) { v->d_cnt = 0; v->d_clap--; d_na = v->vel * 0.9f; } }
       }
+#ifndef FP_HOST
+      if (crush > 0) { v->d_hold += c_inc; if (v->d_hold >= 1) { v->d_hold -= 1; v->fbz = (float)(int)(o * c_lv) * c_iv; } o = v->fbz; }
+#else
       if (kt->crush > 0) { v->d_hold += 0.16f; if (v->d_hold >= 1) { v->d_hold -= 1; v->fbz = (float)(int)(o * 12.0f) * (1.0f / 12.0f); } o = v->fbz; }
+#endif
       if (p->dat != 0.0f) o *= drum_atk(v->d_t + (float)i * ISR, p->dat);
       out[i] = o * dg;
     }
@@ -2224,6 +2365,13 @@ static float smooth_lvl[FP_PARTS], smooth_pan[FP_PARTS];
 void fp_engine_init(float sr)
 {
   SR = sr; ISR = 1.0f / sr;
+#ifndef FP_HOST
+  for (int i = 0; i < FP_VOICES; i++) {              /* (1.6) a voice still on a part's copy (the simulator's reboot: what */
+    const msound *m = ms_of(V[i].r.s);               /* rang goes on) back on the sound the copy was made from */
+    if (m) { int k = (int)(m - &MS[0][0]); V[i].r.s = ms_src[k / 2][k % 2] >= 0 ? &SOUNDS[ms_src[k / 2][k % 2]] : &SOUNDS[0]; }
+  }
+  for (int i = 0; i < FP_PARTS; i++) { ms_cur[i] = 0; ms_src[i][0] = ms_src[i][1] = -1; }   /* (1.6: built at the first block) */
+#endif
   for (int i = 0; i <= 1025; i++) {                    /* the sine, from its series, a quarter at a time */
     int qd = (i >> 8) & 3, r = i & 255;
     float x = (float)((qd & 1) ? 256 - r : r) * (1.5707963f / 256.0f), x2 = x * x;
@@ -2458,6 +2606,22 @@ void fp_block_begin(int frames)
   for (int i = 0; i < FP_PARTS; i++) {
     const fp_part_prm *u = &fp_prm.part[i]; partprm *p = &PR[i];
     p->sound = snd(u->sound);
+#ifndef FP_HOST
+    {                                                /* (1.6) its sound with its macros, which WANDER moves about */
+      float m[FP_MACROS], w = f_clamp(u->mwander, 0, 1);
+      int d = u->dice < 1 ? 1 : u->dice > FP_DICE ? FP_DICE : u->dice;
+      for (int k = 0; k < FP_MACROS; k++) {
+        float x = f_clamp(u->mac[k], 0, 1);
+        if (w > 0.0f) {                              /* (up to 0.6 either way of where it is set, turned back at 0 and 1) */
+          uint32_t ln = dice_lane(0x4D414352u + (uint32_t)d * 0x9E3779B9u, (uint32_t)(i * FP_MACROS + k));
+          x += w * 0.6f * (float)((int32_t)dice_drift(ln, drift_t) - 32768) * (1.0f / 32768.0f);
+          if (x < 0.0f) x = -x; if (x > 1.0f) x = 2.0f - x;
+        }
+        m[k] = x;
+      }
+      ms_update(i, p->sound, m);
+    }
+#endif
     p->tone = f_clamp(u->tone, 0, 1);
     p->atk = f_exp2((f_clamp(u->attack, 0, 1) - 0.5f) * 8.0f);
     p->dat = f_clamp(u->attack, 0, 1) - 0.5f;
@@ -2490,7 +2654,11 @@ void fp_block_begin(int frames)
     float a0 = l0 * 2.2f * (p0 > 0 ? 1.0f - p0 : 1.0f), b0 = l0 * 2.2f * (p0 < 0 ? 1.0f + p0 : 1.0f);
     float a1 = l1 * 2.2f * (p1 > 0 ? 1.0f - p1 : 1.0f), b1 = l1 * 2.2f * (p1 < 0 ? 1.0f + p1 : 1.0f);
     m->l0 = a0; m->r0 = b0; m->dl = (a1 - a0) / (float)blk_sub; m->dr = (b1 - b0) / (float)blk_sub;
+#ifndef FP_HOST
+    const fp_sound *s = ms_sound(i, p->sound);       /* (1.6: a macro may bring a chorus in) */
+#else
     const fp_sound *s = SND(p->sound);
+#endif
     float sx = p->space > 1.0f ? p->space - 1.0f : 0.0f;   /* SPACE past the middle also fills a dry sound's sends up toward an
                                                         echo of 0.3 and a room of 0.45 (the basses, the kits had almost none
                                                         to turn up); a sound that has that much already is as it was */

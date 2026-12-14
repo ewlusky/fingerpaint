@@ -55,12 +55,16 @@ wait 3000
 # BEND (SOUND's knob 3): greyed, and turning it says why
 listen
 turn ALGO 1
+expect kpage 9
+turn ALGO 1
 expect kpage 1
 wait 50
 turn K3 5
 wait 50
 said BEND NEEDS A PAD
 shot bend_greyed.png
+turn ALGO -1
+expect kpage 9
 turn ALGO -1
 expect kpage 0
 # a pad plays (MPE on channel 2 through the USB port): it is here, PAINT plays, SLIDE is a finger's again

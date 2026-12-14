@@ -22,9 +22,10 @@ typedef struct {
     uint8_t rate, stay, dice, rsv;       /* its field: the step, how long paint stays, the dice number 1..FP_DICE */
     uint8_t porta, vib, vdelay, trem;    /* MOTION: GLIDE, VIBRATO, DELAY, TREMOLO, 0..100 */
 } fa_part_t;
-typedef struct {                         /* 1.6, a part's Smart Chords and arp (fpp_mods_t) */
+typedef struct {                         /* 1.6, a part's Smart Chords and arp (fpp_mods_t), and its sound's macros */
     uint8_t chord, size, strum, voicing; /* CHORDS: 0 OFF or 1 + FPC_*, FPC_*, 0..100 (50 at once), FPC_AUTO | FPC_BASS */
     uint8_t arp, pattern, density, octaves;   /* ARP: 0 OFF or 1 + a preset, FPA_*, 0..100 (50 the preset's), 0..3 (1..4) */
+    uint8_t mac[FP_MACROS], wander;      /* MACROS: the sound's three, 0..100 (0: the sound as it was made); WANDER 0..100 */
 } fa_mods_t;
 typedef struct {
     uint32_t magic;
@@ -44,7 +45,8 @@ typedef struct {
                                             come; an older FM-1 loads a newer record's first 132 bytes (plat_store_load) */
 } fa_set_t;
 #define FA_SET_OLD 132                   /* the record before 1.6 */
-typedef char fa_set_size_kept[sizeof(fa_set_t) == FA_SET_OLD + 8 * FP_PARTS ? 1 : -1];
+#define FA_SET_16A (FA_SET_OLD + 8 * FP_PARTS)   /* 1.6's first (the chords and the arp, before the macros: 8 bytes a part) */
+typedef char fa_set_size_kept[sizeof(fa_set_t) == FA_SET_OLD + 12 * FP_PARTS ? 1 : -1];
 static fa_set_t fa_set;
 static uint8_t fa_xyk[FP_XY];            /* the zones' kinds, unpacked (the FX PAD knob page turns these) */
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
@@ -56,8 +58,10 @@ static volatile uint8_t fa_tick_on;      /* the tick reads (app_ui_init: once th
                                             loops are written to the flash) */
 
 enum { FA_PG_MAIN, FA_PG_LINK, FA_PG_SETUP, FA_PG_N, FA_PG_CHECK = FA_PG_N };   /* (PAD CHECK: HOME held) */
-enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_XY, FA_KP_CHORDS, FA_KP_ARP, FA_KP_N };
-static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE", "FX PAD", "CHORDS", "ARP"};
+enum { FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX, FA_KP_DICE, FA_KP_XY, FA_KP_CHORDS, FA_KP_ARP, FA_KP_MACROS,
+       FA_KP_N };
+static const char *const FA_KP_NAME[FA_KP_N] = {"PLAY", "SOUND", "MOTION", "MIX", "FX", "DICE", "FX PAD", "CHORDS", "ARP",
+                                                "MACROS"};
 #define FA_TEMPO_LO 75
 #define FA_TEMPO_HI 148
 #define FA_ROWS 7                        /* rows of a list page */
@@ -337,11 +341,19 @@ static int8_t fa_lim8(int32_t v, int32_t lo, int32_t hi) { return (int8_t)(v < l
 static int fa_read(fa_set_t *s)
 {
     int n = plat_store_load(OBJ_SETTINGS, s, sizeof *s), i;
-    if ((n != (int)sizeof *s && n != FA_SET_OLD) || s->magic != FA_MAGIC)
+    if ((n != (int)sizeof *s && n != FA_SET_OLD && n != FA_SET_16A) || s->magic != FA_MAGIC)
         return 0;
     if (n == FA_SET_OLD)
         for (i = 0; i < FP_PARTS; i++)
             fa_mods_default(&s->md[i]);
+    if (n == FA_SET_16A)                 /* (its parts 8 bytes apart: each to its place, the last first, no macros yet) */
+        for (i = FP_PARTS - 1; i >= 0; i--) {
+            int j;
+            for (j = 7; j >= 0; j--)     /* (back to front, as the places overlap: the FM-1 has no memmove) */
+                ((uint8_t *)&s->md[i])[j] = ((const uint8_t *)s->md)[8 * i + j];
+            memset(s->md[i].mac, 0, sizeof s->md[i].mac);
+            s->md[i].wander = 0;
+        }
     return 1;
 }
 
@@ -413,6 +425,9 @@ static void fa_load(void)                /* the saved settings, or the defaults 
         m->pattern = fa_lim(m->pattern, FPA_PATS - 1);
         m->density = fa_lim(m->density, 100);
         m->octaves = fa_lim(m->octaves, 3);
+        for (uint32_t k = 0; k < FP_MACROS; k++)
+            m->mac[k] = fa_lim(m->mac[k], 100);
+        m->wander = fa_lim(m->wander, 100);
     }
     fa_set.pad_name[20] = 0;
 }
@@ -473,6 +488,9 @@ static void fa_apply(void)
         d->pattern = m->pattern;
         d->density = m->density;
         d->octaves = 1 + (int32_t)m->octaves;
+        for (uint32_t k = 0; k < FP_MACROS; k++)
+            fp_prm.part[i].mac[k] = (float)m->mac[k] * 0.01f;
+        fp_prm.part[i].mwander = (float)m->wander * 0.01f;
     }
     for (i = 0; i < FP_XY; i++) {
         fa_xyk[i] = (uint8_t)(fa_xyk[i] < XY_KINDS ? fa_xyk[i] : i);
@@ -1516,11 +1534,16 @@ static uint8_t *fa_knob(int page, int i, int part, const char **name)    /* knob
                                                  {"DENSITY", "DRIFT", "RATE", "STAY BARS"},
                                                  {"ZONE 1", "ZONE 2", "ZONE 3", "ZONE 4"},
                                                  {"CHORD", "SIZE", "STRUM", "VOICING"},
-                                                 {"ARP", "PATTERN", "DENSITY", "OCTAVES"}};
+                                                 {"ARP", "PATTERN", "DENSITY", "OCTAVES"},
+                                                 {"", "", "", "WANDER"}};
     fa_part_t *p = &fa_set.part[part & 3];
     fa_mods_t *m = &fa_set.md[part & 3];
     *name = NAME[page][i];
     switch (page) {
+    case FA_KP_MACROS:                               /* (1.6) the sound's three, by their names, and WANDER */
+        if (i < FP_MACROS)
+            *name = fp_macro_name(p->sound, i);
+        return i < FP_MACROS ? &m->mac[i] : &m->wander;
     case FA_KP_XY:
         return &fa_xyk[i & 3];
     case FA_KP_CHORDS:
@@ -1590,6 +1613,8 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
             fa_ti(o, (int32_t)v + 1);
         else
             fa_ti(o, (int32_t)v);
+    } else if (page == FA_KP_MACROS && i == 3 && v == 0u) {   /* WANDER held still */
+        fa_ts(o, "OFF");
     } else if (page == FA_KP_DICE && i == 2) {       /* RATE: 1/4 .. 1/32 */
         fa_ts(o, FP_RATE_NAME[v < FP_RATES ? v : 0u]);
     } else if (page == FA_KP_DICE && i == 3) {       /* STAY BARS: 1 2 4 8 16 ALWAYS */
@@ -1620,10 +1645,10 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
-/* the knobs' pages in turn: PLAY, SOUND, MOTION, MIX, FX, CHORDS, ARP, DICE and round (FX PAD after DICE while the FX
-   PAD is the way to play), so DICE (or the FX PAD) stays a click of ALGORITHM to the left of PLAY. (1.6: CHORDS and ARP
-   came in before DICE; the numbers kept in the settings stay as they were) */
-static const uint8_t FA_KP_TURN[FA_KP_N] = {FA_KP_PLAY, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX,
+/* the knobs' pages in turn: PLAY, MACROS, SOUND, MOTION, MIX, FX, CHORDS, ARP, DICE and round (FX PAD after DICE while
+   the FX PAD is the way to play), so the sound's macros are a click of ALGORITHM to the right of PLAY and DICE (or the FX
+   PAD) a click to its left. (1.6: MACROS, CHORDS and ARP came in; the numbers kept in the settings stay as they were) */
+static const uint8_t FA_KP_TURN[FA_KP_N] = {FA_KP_PLAY, FA_KP_MACROS, FA_KP_SOUND, FA_KP_MOTION, FA_KP_MIX, FA_KP_FX,
                                             FA_KP_CHORDS, FA_KP_ARP, FA_KP_DICE, FA_KP_XY};
 static void fa_kpage(int32_t d)
 {
@@ -1696,6 +1721,7 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         int32_t v = clamp((int32_t)p->sound + e, 0, FP_SOUNDS - 1);
         if (v != (int32_t)p->sound) {
             p->sound = (uint8_t)v;
+            memset(fa_set.md[sel].mac, 0, sizeof fa_set.md[sel].mac);   /* (1.6: its macros are another sound's things) */
             fa_dirty = 1;
             fa_apply();
         }
@@ -2382,6 +2408,10 @@ static void fa_draw_status(uint32_t now, int all)
             fa_ts(&a, ", ");
             fa_part_text(&a, sel);
         }
+        if (fa_set.kpage == FA_KP_MACROS) {          /* (1.6) whose macros they are: "PART 1  GLASS KEYS" */
+            fa_ts(&a, "  ");
+            fa_ts(&a, fp_sound_name(fa_set.part[sel].sound));
+        }
         if (fa_set.kpage == FA_KP_CHORDS) {          /* (1.6) the last chord the part played: "PART 1  Cm7" */
             char nm[16];
             int32_t root, m, part;
@@ -2807,7 +2837,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         fa_host_acks = 1;
         return 1;
     }
-    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings | old */
+    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings | old | 16a */
         if (!strcmp(a, "get"))
             fa_hf_n = fa_host_file_read(fa_hf);
         else if (!strcmp(a, "put"))
@@ -2816,6 +2846,14 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             fa_set_t x = fa_set;
             x.tempo = a[0] == 'o' ? 98 : 99;
             fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, a[0] == 'o' ? FA_SET_OLD : sizeof x);
+            app_file_changed(OBJ_SETTINGS);
+        } else if (!strcmp(a, "16a")) {  /* (1.6's first record: the chords and the arp 8 bytes a part, no macros, 164 bytes) */
+            fa_set_t x = fa_set;
+            int k;
+            x.tempo = 97;
+            for (k = 0; k < FP_PARTS; k++)
+                memcpy((uint8_t *)x.md + 8 * k, &fa_set.md[k], 8);
+            fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, FA_SET_16A);
             app_file_changed(OBJ_SETTINGS);
         } else
             return 0;
@@ -2930,6 +2968,12 @@ int app_expect(const char *what, int *got)
         *got = fa_set.md[i].density;
     else if (!strncmp(what, "mdoctaves", 9))
         *got = fa_set.md[i].octaves;
+    else if (!strncmp(what, "mdmac", 5) && what[5] >= 'a' && what[5] < 'a' + FP_MACROS)   /* mdmacaN: part N's first macro */
+        *got = fa_set.md[i].mac[what[5] - 'a'];
+    else if (!strncmp(what, "mdwander", 8))
+        *got = fa_set.md[i].wander;
+    else if (!strncmp(what, "engmac", 6) && what[6] >= 'a' && what[6] < 'a' + FP_MACROS)  /* engmacaN: the engine's, x 100 */
+        *got = (int)(fp_prm.part[i].mac[what[6] - 'a'] * 100.0f + 0.5f);
     else if (!strcmp(what, "vnote"))
         *got = first < 0 ? -1 : fp_st.v_note[first];
     else if (!strcmp(what, "vpart"))

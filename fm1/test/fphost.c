@@ -10,7 +10,8 @@
  *                           density drift (0..1), rate stay (their steps), dice (1..99). The whole instrument's: fx_depth drive echo
  *                           reverb volume after latency tempo. The player's: mode keys_part key_press octave mpe bend
  *                           slide_abs grid key scale grid_oct; a part's Smart Chords and arp (1.6, fpp_mods_t, with the
- *                           part's number): chord csize strum voicing arp pattern adensity octaves
+ *                           part's number): chord csize strum voicing arp pattern adensity octaves; its sound's three
+ *                           macros (1.6, 0..1): maca macb macc, mwander (WANDER)
  *   key K VEL               the FM-1's key K (0..26) goes down with VEL 1..127; VEL 0: it comes up
  *   kpress K P              a held key leans in, P 0..127
  *   btn NAME 0|1            FX PART1 PART2 PART3 PART4 REC PLAY REDO: down, up
@@ -25,7 +26,7 @@
  *   mark TEXT               a line in the trace
  *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), fx (the effects on,
  *                           and those latched), time, grid N (part N's grid: pads a side, what the pad is asked to
- *                           show, the notes from the bottom left)
+ *                           show, the notes from the bottom left), macros (each sound's three, by name)
  * The trace also has a line for every note that starts: "on FRAME PART NOTE VEL OWN" (OWN: 1.. a touch, L a loop's
  * note, F a field's). */
 #include <stdio.h>
@@ -134,11 +135,13 @@ static int set_part(const char *n, double v)
     M("chord", chord) M("csize", size) M("strum", strum) M("voicing", voicing) M("arp", arp) M("pattern", pattern)
     M("adensity", density) M("octaves", octaves)
 #undef M
+    /* (1.6) the sound's three macros, 0..1: maca, macb, macc */
+    if (len == 5 && !strncmp(n, "mac", 3) && n[3] >= 'a' && n[3] < 'a' + FP_MACROS) { p->mac[n[3] - 'a'] = (float)v; return 1; }
 #define F(nm, fld) if (!strncmp(n, nm, len - 1) && strlen(nm) == len - 1) { p->fld = (float)v; return 1; }
 #define I(nm, fld) if (!strncmp(n, nm, len - 1) && strlen(nm) == len - 1) { p->fld = (int32_t)v; return 1; }
     I("sound", sound) I("oct", oct) I("mute", mute)
     F("tone", tone) F("attack", attack) F("release", release) F("space", space) F("press", press) F("slide", slide)
-    F("glide", glide) F("level", level) F("pan", pan)
+    F("glide", glide) F("level", level) F("pan", pan) F("mwander", mwander)
     F("density", density) F("drift", drift) I("rate", rate) I("stay", stay) I("dice", dice)
     F("porta", porta) F("vib", vib) F("vdelay", vdelay) F("trem", trem)
 #undef F
@@ -217,6 +220,10 @@ static void print(const char *what, const char *arg)
             for (int c = 0; c < g; c++)
                 fprintf(trace, " %d", fpp_grid_note(p, c, r));
         fprintf(trace, "\n");
+    } else if (!strcmp(what, "macros")) {        /* (1.6) each sound's three macros, by name */
+        for (int i = 0; i < FP_SOUNDS; i++)
+            fprintf(trace, "macros %d %s|%s|%s|%s\n", i, fp_sound_name(i), fp_macro_name(i, 0), fp_macro_name(i, 1),
+                    fp_macro_name(i, 2));
     } else {
         die("print what?", what);
     }

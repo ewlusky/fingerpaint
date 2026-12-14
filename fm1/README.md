@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-292 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty scripts press the
+308 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-one scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -71,6 +71,17 @@ the loop closes on 1, 2, 4 or 8 bars, so it begins on the beat the arp was playi
 records the notes that sound, each where it fell: the arp's notes on its sixteenths (laid over a loop too: they are
 not moved earlier by the time your ear hears a finger late, as a finger's are) and each once (a loop closed a little
 after its last bar line does not get the top's notes twice).
+
+**Three macros a sound, as in ROLI Studio.** A new page of the knobs, **MACROS**, a click of ALGORITHM (or a tap of
+HOME) to the right of PLAY: KNOB 1 to 3 are the selected part's sound's three macros, each named for what it does to
+that sound, and KNOB 4 is **WANDER**. A macro at 0 is the sound as it was made; turned up, it moves up to three of the
+sound's own values at once, only things no other knob moves (the source, the strike, how a note holds), so TONE, SPACE,
+ATTACK, RELEASE, PRESS, SLIDE and MOTION still do what they did. GLASS KEYS has BELL, SHIMMER and SUSTAIN; NYLON STEEL,
+RING and BOW; SAW HERO DETUNE, SQUARE and BITE; a kit KICK (a longer, rounder boom), SNAP (the snare's and the clap's
+noise, louder and longer) and GRIT (fewer steps and a lower rate). A turn moves the notes that ring too. **WANDER**
+moves the three about where they are set, slowly and each its own way, a move every two beats, by the part's dice
+(the same dice, the same wander); at 0 they stand still. Each part keeps its own with SAVE; another sound starts its
+macros at 0, since they would be other things (WANDER stays). All ninety are listed under "The sounds".
 
 **The side button tapped twice is the next way to play**, as ARP: DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD,
 LOOPS. The second tap must come within 0.35 s of the first; the first tap's next part is put back, so the part you
@@ -302,7 +313,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 Three things play by dice, and all three are worked out from a number, never drawn: the same number gives the same
 music every time, so nothing is lost by trying, and everything can be put back.
 
-**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME seven times) belongs to the selected part:
+**The knobs' DICE page** (a click of ALGORITHM to the left of PLAY, or HOME eight times) belongs to the selected part:
 
 - **DENSITY** is how much of the part plays. At 100 a loop plays every note as it was recorded. Turned down, its soft
   notes drop out first, the same ones every time round, and every lower setting is a thinning of the one above it:
@@ -370,6 +381,41 @@ PRESETS turns through thirty, in five groups. Twenty are the Vibe's; the ten in 
 
 The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothing is sampled.
 
+**Each sound's three macros** (1.6, the MACROS page; 0 is the sound as it was made):
+
+| Sound | KNOB 1 | KNOB 2 | KNOB 3 |
+| --- | --- | --- | --- |
+| GLASS KEYS | BELL | SHIMMER | SUSTAIN |
+| NYLON | STEEL | RING | BOW |
+| MALLETS | HARD | RING | BODY |
+| SQUEEZEBOX | REEDS | OCTAVE | BELLOWS |
+| DRAWBARS | BARS | PERC | LESLIE |
+| CHIP KEYS | DUTY | BLIP | SUB |
+| GLASS HARP | RUB | BEAT | SWELL |
+| SUB PRESS | GROWL | SQUARE | PLUCK |
+| ACID SLIDE | SQUELCH | ACCENT | DECAY |
+| FM BASS | GRIT | PLUCK | SUB |
+| RUBBER BASS | SNAP | MUTE | SUB |
+| GROWL BASS | GROWL | BITE | SUB |
+| SAW HERO | DETUNE | SQUARE | BITE |
+| PULSE HERO | WIDTH | OCTAVE | SUB |
+| BREATH | AIR | CHIFF | BODY |
+| BOWED | BOW | SCRATCH | SORDINO |
+| SYNC HERO | SYNC | SWEEP | DETUNE |
+| SWARM | SPREAD | PULL | SUB |
+| CHAOS | CHAOS | UNREST | SUB |
+| SWELL PAD | DETUNE | BLOOM | AIR |
+| TAPE STRINGS | ENSEMBLE | CELLOS | HISS |
+| CHOIR GLASS | VOICES | GLASS | AIRY |
+| SHIMMER | SPARKLE | BEAT | SUSTAIN |
+| DRONE | BOW | BUZZ | SUB |
+| VOWELS | VOWEL | CHOIR | AIR |
+| HIVE | SPREAD | PULL | AIR |
+| EMBERS | CRACKLE | UNREST | GLOW |
+| KIT 808 | KICK | SNAP | GRIT |
+| KIT TIGHT | KICK | SNAP | GRIT |
+| KIT GLITCH | KICK | SNAP | GRIT |
+
 ## The panel
 
 | | |
@@ -396,6 +442,7 @@ The knobs' pages:
 | Page | KNOB 1 | KNOB 2 | KNOB 3 | KNOB 4 |
 | --- | --- | --- | --- | --- |
 | PLAY (the selected part) | TONE | SPACE (its share of echo and reverb) | PRESS (how much pressure does) | SLIDE (how much slide does) |
+| MACROS (the selected part, 1.6) | its sound's first macro (named for what it does) | its second | its third | WANDER (the three move about by themselves) |
 | SOUND (the selected part) | ATTACK | RELEASE | BEND (how far a finger's sideways glide bends) | PAN |
 | MOTION (the selected part) | GLIDE (notes slide into each other, OFF to 600 ms) | VIBRATO (a late one, up to a semitone) | DELAY (until the vibrato and tremolo come, 0 to 1.2 s) | TREMOLO (its depth) |
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
@@ -493,7 +540,7 @@ against a pinned hash. `.github/workflows/fm1-build.yml` does all of it on GitHu
 
 The sources: `fm1/app/fpm_engine.c` (the sound engine: voices, loops, fields, effects; floats only, no maths
 library), `fpm_play.c` (the player: what a finger, a key and a loop button mean in each way to play; `fpm_mods.h`,
-Smart Chords and the arp, is part of it) and `app.c` (the
+Smart Chords and the arp, is part of it; each sound's three macros are a table in `fpm_engine.c`) and `app.c` (the
 panel, the screen, the pad's link). The first two know no hardware and build anywhere. `db_*.h` are dicebox, the
 generative library the three firmwares share (its source and its bench are in `dicebox/` at the top of this
 repository; these are copies that `dicebox/check.sh` holds to it): `db_dice.h` the dice (a roll is a pure function of
