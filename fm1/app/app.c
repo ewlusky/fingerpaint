@@ -467,7 +467,8 @@ int fa_ble_off(void) { return fa_set.ble_off; }
  * CRC-32 of the bytes, a number one higher each time) is written last, after the bytes were read back and checked, so
  * a power cut while one is written leaves the one before. Their own place: above FMLOOP's song (0x97000..0xB2FFF, so
  * a unit that has had both keeps both) and below the store's objects (OBJ_PANEL at 0xDC000). The loops stop while
- * they are written (an erase silences the sound for 8-17 ms) and play on after. At power-on they come back, stopped:
+ * they are written and play on after; an erase (8-17 ms a sector) goes in windows of about 1 ms with the sound on
+ * between them since 1.6 (FM1B_ERASE_SLICED, app.h). At power-on they come back, stopped:
  * PLAY plays them. SAVE held with nothing recorded keeps nothing: the loops kept before are forgotten */
 #define FA_KEEP_A 0xB3000u
 #define FA_KEEP_B 0xC7000u
@@ -676,6 +677,8 @@ static void fa_speak(uint32_t now)
         fa_part_text(&t, sel);
         fa_ts(&t, " ");
         fa_ts(&t, fp_sound_name(fa_set.part[sel].sound));
+        if (fpp_st.phrase)
+            fa_ts(&t, ". PHRASE PLAYS");
         if (fp_voice_limit < FP_VOICES) {            /* (what the bottom line shows: voices shed, and on SETUP the load) */
             fa_ts(&t, ". MAX ");
             fa_ti(&t, fp_voice_limit);
@@ -826,6 +829,16 @@ static uint32_t fa_mix(uint32_t a, uint32_t b, int t256)
     return o;
 }
 static int fa_grid_pad(int sq, int g) { return (g - 1 - sq / g) * g + sq % g; }   /* a square (bottom left 0) -> the pad's own number */
+/* 1.6: a colour as the pad's LEDs should get it. Their green outshines their red and blue, so a colour that mixes green
+ * with one of the others comes out greener than on a screen (yellow as lime, cyan as mint). Green comes down the more
+ * the colour leans to red or blue, as ROLI Studio's own LED colours do (cd7b16 for its screen yellow, 4289f7 for cyan);
+ * white, greys, greens and magentas stay as they are. The top byte (FINGERPAINT GRID's look) is kept. */
+static uint32_t fa_led(uint32_t c)
+{
+    uint32_t r = c >> 16 & 255u, g = c >> 8 & 255u, b = c & 255u, s = r > b ? r - b : b - r;
+    g = g * (1024u - s * 430u / 255u) >> 10;
+    return (c & 0xFF000000u) | r << 16 | g << 8 | b;
+}
 static uint32_t fa_grid_w[25];                   /* the last screen sent, by the pad's own numbers (the simulator's checks) */
 
 /* 1.6, LOOPS: a square's colour and look (sq: 0 = the bottom left one), in the pad's part colours or the screen's. A
@@ -841,7 +854,8 @@ static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
     if (col == 4) {
         if (row != FPP_LQ_LOOP)
             return FGRID_OWN | FGRID_LOOK(FGRID_SOLID);
-        return FGRID_OWN | FGRID_LOOK(fp_st.master_len <= 0 ? FGRID_DARK : fp_st.running ? FGRID_SOLID : FGRID_OUTLINE) | 0x3CE070u;
+        return FGRID_OWN | FGRID_LOOK(fpp_st.phrase || (fp_st.running && fp_st.master_len > 0) ? FGRID_SOLID
+                                      : fp_st.master_len <= 0 ? FGRID_DARK : FGRID_OUTLINE) | 0x3CE070u;
     }
     pc = pcol[col];
     st = fp_st.state[col];
@@ -945,7 +959,7 @@ static void fa_grid(uint32_t now)
     if (fx) {
         n = 16;
         for (i = 0; i < 16; i++)
-            w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | FA_FXCOL[i >> 2];
+            w[fa_grid_pad(i, 4)] = FGRID_OWN | FGRID_LOOK(FGRID_SOLID) | fa_led(FA_FXCOL[i >> 2]);
     } else if (fa_mode == FPM_FXPAD) {   /* the FX PAD (FINGERPAINT GRID 5): four zones in their kinds' two colours, a
                                             latched one pulsing with its place lit, and 'XYZ' 1 in pad word 24 */
         n = 25;
@@ -953,8 +967,8 @@ static void fa_grid(uint32_t now)
             uint32_t k = (uint32_t)fp_prm.xy_kind[i] < XY_KINDS ? (uint32_t)fp_prm.xy_kind[i] : 0u;
             int lat = fp_xy[i].on == 2;
             float x = fp_xy[i].x, y = fp_xy[i].y;
-            w[i] = FGRID_OWN | FGRID_LOOK(lat ? FGRID_PULSE : FGRID_SOLID) | FP_XY_COL[k][0];
-            w[8 + i] = FGRID_OWN | FP_XY_COL[k][1];
+            w[i] = FGRID_OWN | FGRID_LOOK(lat ? FGRID_PULSE : FGRID_SOLID) | fa_led(FP_XY_COL[k][0]);
+            w[8 + i] = FGRID_OWN | fa_led(FP_XY_COL[k][1]);
             if (lat)
                 w[4 + i] = 0x80000000u | (uint32_t)(clamp((int32_t)(x * 255.0f), 0, 255) << 8) | (uint32_t)clamp((int32_t)(y * 255.0f), 0, 255);
         }
@@ -962,14 +976,14 @@ static void fa_grid(uint32_t now)
     } else if (fa_mode == FPM_LOOPS) {
         n = 25;
         for (i = 0; i < 25; i++)
-            w[fa_grid_pad(i, 5)] = fa_loops_word(i, FA_PCOL);
+            w[fa_grid_pad(i, 5)] = fa_led(fa_loops_word(i, FA_PCOL));
     } else if (drums) {
         n = g * g;
         for (i = 0; i < n; i++) {
             uint32_t c = i % g == 0 ? pc : KIT[(i % g) & 3];
             if (i / g == g - 1 && g > 1)
                 c = fa_mix(c, 0xFFFFFFu, 90);
-            w[fa_grid_pad(i, g)] = FGRID_OWN | c;
+            w[fa_grid_pad(i, g)] = FGRID_OWN | fa_led(c);
         }
     } else {                             /* melodic, as NOISE: a two-colour gradient by the note's place in the octave, the
                                             root white, the notes outside the scale a dim slate */
@@ -977,7 +991,7 @@ static void fa_grid(uint32_t now)
         n = g * g;
         for (i = 0; i < n; i++) {
             int nt = fpp_grid_note(sel, i % g, i / g), pcl = ((nt - (int)fa_set.key) % 12 + 12) % 12;
-            w[fa_grid_pad(i, g)] = FGRID_OWN | (fpp_is_root(nt) ? 0xFFFFFFu : fpp_in_scale(nt) ? fa_mix(pc, c2, pcl * 256 / 12) : 0x373744u);
+            w[fa_grid_pad(i, g)] = FGRID_OWN | fa_led(fpp_is_root(nt) ? 0xFFFFFFu : fpp_in_scale(nt) ? fa_mix(pc, c2, pcl * 256 / 12) : 0x373744u);
         }
     }
     h = 2166136261u;
@@ -997,7 +1011,7 @@ static void fa_grid(uint32_t now)
     for (i = 0; i < 25; i++)
         fa_grid_w[i] = i < n ? w[i] : 0u;
     if (!fx && !drums && fa_mode != FPM_FXPAD && fa_mode != FPM_LOOPS)
-        fgrid_colours(0xFFFFFFu, pc, 0x373744u);
+        fgrid_colours(0xFFFFFFu, fa_led(pc), fa_led(0x373744u));
     fgrid_screen(w, n, sweep);
 }
 
@@ -1493,7 +1507,7 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
 {
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     uint32_t b = 0, kl = 0, i, mask = fp_fx_mask;
-    int sel = fp_sel & 3, rec = 0, run = fp_st.running && fp_st.master_len > 0;
+    int sel = fp_sel & 3, rec = 0, run = (fp_st.running && fp_st.master_len > 0) || fpp_st.phrase;   /* (PLAY: the loops or the phrase) */
     uint32_t blink = (now >> 8) & 1u;
     for (i = 0; i < FP_PARTS; i++)
         if (fp_st.state[i] == PS_REC || fp_st.state[i] == PS_DUB)
@@ -1794,7 +1808,7 @@ static void fa_loops_scene(void)
             cv_rect(x, y, 22, 22, fa_rgb16(rgb, lvl));
         ink = look == FGRID_OUTLINE || !lvl ? fa_rgb16(rgb, 16u) : look == FGRID_DARK ? fa_rgb16(rgb, 7u) : C_BLACK;
         if (c == 4) {                    /* PLAY (a triangle) while the loops wait, STOP (a square) while they play */
-            if (r == FPP_LQ_LOOP && fp_st.running && fp_st.master_len > 0) {
+            if (r == FPP_LQ_LOOP && ((fp_st.running && fp_st.master_len > 0) || fpp_st.phrase)) {
                 cv_rect(cx - 4, cy - 4, 9, 9, ink);
             } else if (r == FPP_LQ_LOOP) {
                 int k;
@@ -1956,6 +1970,7 @@ static void fa_draw_tile(int i, int all)
     int st = fp_st.state[i], sel = (fp_sel & 3) == i, mute = fp_prm.part[i].mute, takes = fp_st.takes[i];
     int32_t len = fp_st.len[i], pos = fp_st.pos[i], bar = 0, pk;
     int field = fp_st.f_n[i], fstep = fp_st.f_step[i], fsteps = fp_st.f_steps[i];
+    int phrase = fpp_st.phrase && sel && st == PS_EMPTY;   /* (1.6: PLAY's phrase plays the selected part) */
     float peak = fp_st.peak[i];
     uint32_t h = 2166136261u;
     fa_txt t;
@@ -1972,6 +1987,7 @@ static void fa_draw_tile(int i, int all)
     h = fa_h(h, (uint32_t)pk);
     h = fa_h(h, fa_set.part[i].sound);
     h = fa_h(h, (uint32_t)field);
+    h = fa_h(h, (uint32_t)phrase);
     if (!all && h == fa_ui.h_tile[i])
         return;
     fa_ui.h_tile[i] = h;
@@ -1997,10 +2013,10 @@ static void fa_draw_tile(int i, int all)
         if (field && !mute)
             fa_ts(&t, " + FIELD");
     } else {
-        fa_ts(&t, mute ? "MUTED" : field ? "FIELD" : "EMPTY");
+        fa_ts(&t, mute ? "MUTED" : field ? "FIELD" : phrase ? "PHRASE" : "EMPTY");
     }
     cv_text(9, 13, &FONT_XS, t.t,
-            st == PS_REC || st == PS_DUB ? RGB(255, 80, 70) : (st == PS_PLAY || field) && !mute ? C_HI : C_DIM);
+            st == PS_REC || st == PS_DUB ? RGB(255, 80, 70) : (st == PS_PLAY || field || phrase) && !mute ? C_HI : C_DIM);
     if (bar)
         cv_rect(9, 27, bar, 2, fa_col(i, mute ? 6u : 14u));
     if (pk)
@@ -2511,6 +2527,8 @@ int app_expect(const char *what, int *got)
         *got = (int)fpp_st.side_taps;
     else if (!strcmp(what, "loopsheld"))            /* LOOPS: the squares a finger holds (a bit each) */
         *got = (int)fpp_st.loops_held;
+    else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */
+        *got = fpp_st.phrase;
     else if (!strcmp(what, "vnote"))
         *got = first < 0 ? -1 : fp_st.v_note[first];
     else if (!strcmp(what, "vpart"))

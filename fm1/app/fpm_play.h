@@ -81,7 +81,7 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_COUNT };   /* (SAY_XY_*: arg = the zone) */
+       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_PHRASE, SAY_COUNT };   /* (SAY_XY_*: arg = the zone) */
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
   volatile int32_t bend_st;           /* semitones a full bend means now */
@@ -100,6 +100,7 @@ typedef struct {
   volatile uint32_t side_taps;        /* 1.6: quick side-button presses that selected the next part, and */
   volatile int32_t side_from;         /*   the part selected before the last of them (a double tap goes back to it) */
   volatile uint32_t loops_held;       /* 1.6, LOOPS: bit sq = a finger on that square (0 = the bottom left one) */
+  volatile int32_t phrase;            /* 1.6: PLAY's phrase plays (PLAY with no loops) */
 } fpp_state_t;
 extern fpp_state_t fpp_st;
 void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a message in two halves, for the screen */

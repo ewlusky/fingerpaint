@@ -15,6 +15,10 @@
 int fa_ble_off(void);
 #define APP_OVERLOAD                     /* a block that took too long: one voice fewer */
 void app_overload(void);
+#define FM1B_ERASE_SLICED 1              /* 1.6: keeping the loops (SAVE held) erases the flash in windows of about 1 ms with
+                                            the sound on between them, instead of one 17 ms silence a sector (fm1-base's
+                                            sliced erase, beta; a flash part that will not pause its erase gets one window,
+                                            silenced, as before) */
 
 /* the store: the settings, the panel calibration (the platform's), Bluetooth's address and pairings */
 enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_NOBJ };

@@ -157,19 +157,20 @@ expect playmode 6
 expect kpage 0
 expect gridloops 1
 # the pad's squares: every loop empty (an outline in its part's colour), PLAY dark (no loops), MUTE outlined, LAYER OFF
-# and BACK dark (nothing to take off or put back), the part the keys play (4) bright, the others a gradient
+# and BACK dark (nothing to take off or put back), the part the keys play (4) bright, the others a gradient. (Colours
+# as the LEDs get them: green taken down where it mixes with red or blue, fa_led: part 1's FF4FA3 goes as FF43A3)
 expect padlook20 2
-expect padrgb20 0xFF4FA3
+expect padrgb20 0xFF43A3
 expect padlook23 2
-expect padrgb23 0x5BE37A
+expect padrgb23 0x5BD77A
 expect padlook24 5
 expect padlook15 2
-expect padrgb15 0x8080A0
+expect padrgb15 0x8079A0
 expect padlook10 5
 expect padlook5 5
 expect padlook3 1
 expect padlook0 0
-expect padrgb0 0xFF4FA3
+expect padrgb0 0xFF43A3
 expect padlook4 1
 expect padrgb4 0
 expect padlook19 1
@@ -180,7 +181,7 @@ wait 40
 expect state0 1
 expect sel 0
 expect padlook20 4
-expect padrgb20 0xFF2A2A
+expect padrgb20 0xFF1B2A
 expect padlook0 1
 expect loopsheld 1048576
 expect live 0
@@ -205,18 +206,18 @@ expect state0 2
 expect running 1
 expect takes0 1
 expect padlook20 1
-expect padrgb20 0xFF4FA3
+expect padrgb20 0xFF43A3
 expect padlook24 1
-expect padrgb24 0x3CE070
+expect padrgb24 0x3CCC70
 expect padlook10 2
-expect padrgb10 0xFFB030
+expect padrgb10 0xFF7430
 shot loops_playing.png
 # MUTE (note 63): muted (solid red), again: not
 usbh midi 92 3F 64
 wait 40
 expect mute0 1
 expect padlook15 1
-expect padrgb15 0xD02020
+expect padrgb15 0xD01620
 expect loopsheld 32768
 usbh midi 82 3F 40
 wait 40
@@ -233,7 +234,7 @@ usbh midi 83 3A 40
 wait 60
 expect takes0 0
 expect padlook5 2
-expect padrgb5 0x30E0C0
+expect padrgb5 0x30ABC0
 usbh midi 93 35 64
 wait 40
 usbh midi 83 35 40
