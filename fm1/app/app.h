@@ -6,7 +6,8 @@
 
 #define APP_NAME "FINGERPAINT"
 #define APP_SPLASH_RGB RGB(255, 110, 150)
-#define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
+#define APP_BLOCK 128u                   /* frames per audio block: 2.9 ms at 44.1 kHz. 256 (5.8 ms) until 1.6: a touch is
+                                            heard a block and a half later on average, now 4.4 ms instead of 8.7 */
 #define APP_TOUCH                        /* velocity and pressure from the keys */
 #define APP_BTDEV                        /* the pad over Bluetooth MIDI */
 #define APP_USB_HOST_NAME                /* the pad's name when it is on the USB port */
@@ -19,7 +20,7 @@ void app_overload(void);
 void app_log(void (*line)(const char *t));
 #define FM1B_UAC_DEEP 1                  /* 1.6: the USB recording keeps a block more in hand. FINGERPAINT's blocks take 46 to
                                             64 % of their time (measured), and past about 40 % the plain ring ran dry: the
-                                            first seconds of a recording crackled. 5.8 ms more latency on the recording */
+                                            first seconds of a recording crackled. A block more latency on the recording */
 #define FM1B_ERASE_SLICED 1              /* 1.6: keeping the loops (SAVE held) erases the flash in windows of about 1 ms with
                                             the sound on between them, instead of one 17 ms silence a sector (fm1-base's
                                             sliced erase, beta; a flash part that will not pause its erase gets one window,
