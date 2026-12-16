@@ -26,6 +26,9 @@ What it holds the build to:
   ear      a line painted note after note: the field steps as the player stepped, and not just back
   macros   (1.6) each sound's three named macros: each heard all the way up, under full level, 0 as made, what some
            do by name, a turn moves a ringing note, another sound leaves it ringing, WANDER moves them by the dice
+  levels   (1.6) one touch is as loud on every sound (the loudest 400 ms, K-weighted), a kit 1.5 LU over
+  arcade   (1.6) KIT ARCADE, the sampled kit: each square its sample at its rate, as loud as KIT 808's drum there, the
+           glide its pitch, SLIDE down shorter and darker, a hard press rolls, KICK, SNAP and GRIT
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -256,7 +259,7 @@ def one(name, press, slide=0.0, note=60, hold=2.0):
 
 
 def check_sounds():
-    ok(len(NAMES) == 30 and all(n in NAMES for n in V09 + NEW), "sounds: thirty, the twenty of 0.9 among them", str(len(NAMES)))
+    ok(len(NAMES) == 31 and all(n in NAMES for n in V09 + NEW), "sounds: thirty-one, the twenty of 0.9 among them", str(len(NAMES)))
     old = []
     for n in V09[:17]:
         _, seg, _ = one(n, 0.72)
@@ -1378,7 +1381,7 @@ def jump(x):
 def check_macros():
     _, tr = run(["print macros"], "mac_names")
     ms = [l.split(" ", 2)[2].split("|") for l in tr if l.startswith("macros ")]
-    ok(len(ms) == 30 and [m[0] for m in ms] == NAMES and all(len(m) == 4 and all(0 < len(x) <= 8 for x in m[1:])
+    ok(len(ms) == 31 and [m[0] for m in ms] == NAMES and all(len(m) == 4 and all(0 < len(x) <= 8 for x in m[1:])
                                                              and len(set(m[1:])) == 3 for m in ms),
        "macros: every sound has three, each named (8 letters at most), none twice", str(ms[:2]))
     ok(all(m[1:] == ["KICK", "SNAP", "GRIT"] for m in ms if "KIT" in m[0]), "macros: a kit's three are KICK, SNAP and GRIT")
@@ -1600,7 +1603,7 @@ def lv_want(name):
 
 def check_levels():
     rows = [(nm,) + lv_touch(nm) for nm in NAMES]
-    ok(len(rows) == 30, "levels: thirty sounds", "%d" % len(rows))
+    ok(len(rows) == 31, "levels: thirty-one sounds", "%d" % len(rows))
     off = sorted(((abs(l - lv_want(nm)), nm, l) for nm, l, _ in rows), reverse=True)
     ok(off[0][0] <= 0.3, "levels: one touch is as loud on every sound (a kit %.1f LU over): within 0.3 LU" % LV_KIT_OVER,
        ", ".join("%s %.1f" % (nm, l) for d, nm, l in off[:3]))
@@ -1612,7 +1615,84 @@ def check_levels():
     ok(4.5 < a - b < 7.5, "levels: MIX's level still sets a part against the others", "%.1f LU for half the level" % (a - b))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels)]
+# -------------------------------------------------------------------------------------------- the sampled kit ----
+# 1.6: KIT ARCADE, sixteen 8-bit samples on the squares the other kits have their drums on (fpm_kit_smp.h), played as
+# a console's DAC played them. What a finger and the knobs do to the other kits they do to it.
+def arc_table():
+    src = open(os.path.join(APP, "fpm_kit_smp.h")).read()
+    rows = re.findall(r'\{ "([A-Z0-9 ]+)", KS_\d+, (\d+), (\d+), (-?\d+), ([0-9.]+)f \}', src)
+    return [(nm, int(n), int(rate), int(semis), float(g)) for nm, n, rate, semis, g in rows]
+
+
+def arc_hit(d, sets=(), touch=None, tail=900, kit="KIT ARCADE"):
+    """one drum of the kit, dry and with no DRIVE -> the sound (one side)"""
+    s = ["set sound0 %d" % ix(kit), "set slide_abs 1", "set drive 0", "set space0 0"] + list(sets) + ["wait 50"]
+    s += (touch or ["midi 144 %d 100" % (36 + d), "wait 60", "midi 128 %d 64" % (36 + d)]) + ["wait %d" % tail]
+    return run(s, "arc")[0].mean(axis=1)
+
+
+def arc_len(x, db=-40.0):
+    """how long a hit lasts: from its first frame to the last one within db of its peak, in s"""
+    e = np.abs(x)
+    on = np.nonzero(e > e.max() * 10 ** (db / 20.0))[0]
+    return (on[-1] - on[0]) / SR if len(on) else 0.0
+
+
+def arc_loud(kit, d):
+    s = ["set sound0 %d" % ix(kit), "set slide_abs 1", "set drive 0.15", "set space0 0", "wait 50"]
+    for _ in range(3):
+        s += ["midi 144 %d 100" % (36 + d), "wait 300", "midi 128 %d 64" % (36 + d), "wait 300"]
+    return float(momentary(run(s + ["wait 500"], "arc")[0]).max())
+
+
+def check_arcade():
+    tb = arc_table()
+    ok(len(tb) == 16 and len({t[0] for t in tb}) == 16, "arcade: sixteen drums, each with its own name", str([t[0] for t in tb]))
+    # each square plays its sample, at its rate: as long as the sample is
+    bad = []
+    for d, (nm, n, rate, semis, g) in enumerate(tb):
+        x = arc_hit(d)
+        want = n / rate / 2 ** (semis / 12.0)
+        got = arc_len(x, -46)
+        if not (np.abs(x).max() > 0.05 and 0.6 * want <= got <= want + 0.02):
+            bad.append("%s %.3f s (its sample %.3f s), peak %.2f" % (nm, got, want, np.abs(x).max()))
+    ok(not bad, "arcade: each square plays its sample, at its rate", "; ".join(bad))
+    # the kit's mix is KIT 808's: each drum as loud as the drum on its square there
+    off = [(abs(arc_loud("KIT ARCADE", d) - arc_loud("KIT 808", d)), tb[d][0]) for d in range(16)]
+    ok(max(off)[0] <= 1.0, "arcade: each drum as loud as KIT 808's on the same square (within 1 LU)", "%s %.1f LU" % (max(off)[1], max(off)[0]))
+    # the finger: a glide up is a higher, shorter hit; SLIDE down a shorter and darker one
+    snare = 36 + 2
+    base = arc_hit(2)
+    up = arc_hit(2, touch=["midi 0xE1 127 127", "midi 0x91 %d 100" % snare, "wait 60", "midi 0x81 %d 64" % snare])
+    ok(arc_len(up) < 0.8 * arc_len(base) and centroid(up) > 1.15 * centroid(base), "arcade: a finger that glides up plays the drum higher and shorter",
+       "%.3f s %.0f Hz, was %.3f s %.0f Hz" % (arc_len(up), centroid(up), arc_len(base), centroid(base)))
+    low = arc_hit(2, touch=finger(snare, 100, None, 0) + ["wait 60"] + lift(snare))
+    ok(arc_len(low, -30) < 0.7 * arc_len(base, -30) and centroid(low) < 0.9 * centroid(base), "arcade: SLIDE down makes the drum shorter and darker",
+       "%.3f s %.0f Hz, was %.3f s %.0f Hz" % (arc_len(low, -30), centroid(low), arc_len(base, -30), centroid(base)))
+    # held down hard after the hit, it rolls
+    roll = arc_hit(2, sets=["set tempo 120"], touch=finger(snare, 100, 120, 64) + ["wait 1000"] + lift(snare), tail=600)
+    e = np.array([np.abs(roll[i:i + 441]).max() for i in range(0, len(roll) - 441, 441)])
+    hits = int(np.sum((e[:-1] > 0.3 * e.max()) & (e[1:] > 1.3 * e[:-1])))        # (the level jumps back up while it still rings)
+    ok(hits >= 8, "arcade: a hard press after the hit rolls the drum", "%d more hits in a second" % hits)
+    # the macros: KICK the kick lower and longer, SNAP the snare harder, GRIT fewer steps
+    k0, k1 = arc_hit(0), arc_hit(0, sets=["set maca0 1"])
+    ok(arc_len(k1) > 1.2 * arc_len(k0) and centroid(k1) < 0.9 * centroid(k0), "arcade: KICK makes the kick lower and longer",
+       "%.3f s %.0f Hz, was %.3f s %.0f Hz" % (arc_len(k1), centroid(k1), arc_len(k0), centroid(k0)))
+    s1 = arc_hit(2, sets=["set macb0 1"])
+    ok(20 * np.log10(rms(s1) / rms(base)) > 2.0 and centroid(s1) > centroid(base), "arcade: SNAP makes the snare harder",
+       "%.1f dB, %.0f Hz from %.0f" % (20 * np.log10(rms(s1) / rms(base)), centroid(s1), centroid(base)))
+    g1 = arc_hit(2, sets=["set macc0 1"])
+    steps = lambda z: len(np.unique(np.round(z[np.abs(z) > 1e-4] * 32768)))
+    ok(steps(g1) < 0.3 * steps(base), "arcade: GRIT plays it at a lower rate with fewer steps", "%d levels, was %d" % (steps(g1), steps(base)))
+    # two hits of a sampled drum are the same hit (no noise is drawn for it)
+    two = arc_hit(2, touch=["midi 144 %d 100" % snare, "wait 10k", "midi 128 %d 64" % snare, "wait 128k", "midi 144 %d 100" % snare, "wait 10k",
+                            "midi 128 %d 64" % snare], tail=740)        # (138 blocks apart: the same place in a block)
+    n1 = int(np.argmax(np.abs(two) > 1e-4)); half = 138 * 256
+    a, b = two[n1:n1 + 6000], two[n1 + half:n1 + half + 6000]
+    ok(len(b) == 6000 and np.abs(a - b).max() < 2.5 / 32768, "arcade: two hits of a drum are the same hit, to the sample", "%.6f apart" % (np.abs(a - b).max() if len(b) == 6000 else -1))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

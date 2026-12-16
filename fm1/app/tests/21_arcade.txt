@@ -1,0 +1,46 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: KIT ARCADE, the sampled kit. The last of PRESETS' sounds: sixteen 8-bit
+# drums on the squares the other kits have theirs on (the KICK in the corner), with the kits' macros (KICK, SNAP, GRIT).
+wait 1300
+tap EDIT
+expect sel 3
+expect sound3 27
+# three clicks of PRESETS to the right: past KIT TIGHT and KIT GLITCH to the new kit, the last sound
+listen
+turn PRESET 3
+expect sound3 30
+wait 400
+said KIT ARCADE
+turn PRESET 2
+expect sound3 30
+# a key plays one of its drums, on part 4's own line of the stems and nowhere else
+expect stempk3 <32768
+expect stempk0 <32768
+key 0 down
+wait 60
+expect live 1
+shot arcade.png
+key 0 up
+wait 500
+expect stempk3 >300
+expect stempk0 0
+# its macros are a kit's
+turn ALGO 1
+expect kpage 9
+listen
+turn K3 50
+expect mdmacc3 100
+expect engmacc3 100
+wait 400
+said GRIT 100
+key 2 down
+wait 60
+key 2 up
+wait 400
+expect stempk3 >300
+shot arcade_grit.png
+# back to KIT GLITCH and on again: a sound that comes starts its macros at 0
+turn PRESET -1
+expect sound3 29
+turn PRESET 1
+expect sound3 30
+expect mdmacc3 0
