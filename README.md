@@ -40,11 +40,12 @@ play the same sound engine, `fm1/app/fpm_engine.c`: this one builds it with twen
 
 ## Try it
 
-1. Open the web player at <https://play.thefirmwarehub.com/> in Chrome or Edge.
-2. **Choose a firmware ▾ → Load your own .wasm …** and pick `fingerpaint.wasm` (or drop the file onto the device).
-3. **Power on**, then press **MIDI** in the top bar and allow MIDI. Leave **Channel: all**, or the pad's fingers
-   (channels 2 to 16) are filtered away.
-4. **Stage** in the top bar opens the big view. Touch the pad.
+1. Open [FINGERPAINT in the web player](https://play.thefirmwarehub.com/?fw=fingerpaint-vibe) in Chrome or Edge. It
+   is in the player's own list, and the link opens it loaded and running. (For a build of your own, choose **Load
+   your own .wasm …** at the end of that list, or drop the file onto the device.)
+2. Press **MIDI** in the top bar and allow MIDI. Leave **Channel: all**, or the pad's fingers (channels 2 to 16) are
+   filtered away.
+3. Set **View** in the top bar to **Stage** for the big view. Touch the pad.
 
 In a DAW: drop `fingerpaint.zip` onto the VIBE FM VST window and give the track an MPE input. FINGERPAINT follows the DAW
 (4/4): before there is a loop its tempo is the DAW's, a first loop begins on the bar you press REC in and is 1, 2, 4
