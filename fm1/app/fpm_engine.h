@@ -22,7 +22,11 @@
 #endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
+#ifndef FP_HOST
+#define FP_SOUNDS  31                 /* (1.6: KIT ARCADE, the sampled kit, is the FM-1 edition's alone) */
+#else
 #define FP_SOUNDS  30
+#endif
 #define FP_MACROS  3                  /* (1.6, the FM-1) named macros a sound */
 #define FP_TAKES   8                  /* layers a part: each REC pass is one, UNDO takes the last one off */
 #define FP_LAPS    32                 /* loop passes a part's layers were played over, in all */

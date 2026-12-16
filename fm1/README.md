@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-321 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-two scripts press the
+331 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-three scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -143,6 +143,12 @@ within 0.3 LU; a kit 1.5 LU over the rest, about where the kits were). Turning P
 where a part sits in the mix is MIX's to set, not the sound's. GLASS KEYS, the first sound you hear, is 8 dB lower than
 in 1.5, and the FX PAD's DRIVE bites on it as it does on the other sounds. Loops you kept play their sounds at the new
 levels. The VIBE edition keeps its own levels. (`fm1/test/levels.py` prints the table.)
+
+**A fourth kit, sampled: KIT ARCADE.** The last of PRESETS' sounds, after KIT GLITCH: sixteen 8-bit drum samples on the
+squares the other kits have their drums on, played as a game console played them. Each is as loud as KIT 808's drum on
+the same square, so a loop's beat keeps its balance when the kit changes. The finger and the knobs do what they do on
+the other kits (a glide is the pitch, SLIDE down shorter and darker, a hard press rolls, KICK, SNAP and GRIT on the
+MACROS page). See "The sounds".
 
 **Your loops and settings, kept on a computer.** Plug the FM-1 into a computer and open the FM-1 companion page
 (fm1-base's, on [evanlusky.com/fm1/companion/](https://evanlusky.com/fm1/companion/), in Chrome or Edge) or run
@@ -315,7 +321,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 2. **REC**, play a phrase, **REC** again. That is the first loop. It sets the length and the tempo.
 3. **ENV** is part 2 (SUB PRESS, a bass: pressure opens it), **LFO** part 3 (SAW HERO, a lead), **EDIT** part 4
    (KIT 808: the pad's bottom left square is the kick). **REC** on each gives it a loop. **PRESETS** changes the
-   selected part's sound (thirty of them: "The sounds").
+   selected part's sound (thirty-one of them: "The sounds").
 4. **REC** on a part that plays adds a **layer**. Hold REC a second to take the last layer off; **SEQ** brings it
    back.
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap latches it.
@@ -387,7 +393,7 @@ part. DRIFT to 0 stops the wandering, DENSITY to 100 brings every note back.
 
 ## The sounds
 
-PRESETS turns through thirty, in five groups. Twenty are the Vibe's; the ten in bold are the FM-1 edition's own.
+PRESETS turns through thirty-one, in five groups. Twenty are the Vibe's; the eleven in bold are the FM-1 edition's own.
 
 | Group | |
 | --- | --- |
@@ -395,7 +401,7 @@ PRESETS turns through thirty, in five groups. Twenty are the Vibe's; the ten in 
 | BASS | SUB PRESS, ACID SLIDE, FM BASS, RUBBER BASS, **GROWL BASS** |
 | LEAD | SAW HERO, PULSE HERO, BREATH, BOWED, **SYNC HERO**, **SWARM**, **CHAOS** |
 | PAD | SWELL PAD, TAPE STRINGS, CHOIR GLASS, SHIMMER, DRONE, **VOWELS**, **HIVE**, **EMBERS** |
-| DRUMS | KIT 808, KIT TIGHT, KIT GLITCH |
+| DRUMS | KIT 808, KIT TIGHT, KIT GLITCH, **KIT ARCADE** |
 
 - **Six wavetable sounds** (DRAWBARS, CHIP KEYS, GLASS HARP, GROWL BASS, SYNC HERO, VOWELS): each is a row of eight
   waves, and the finger moves through the row. PRESS and SLIDE morph the wave: more drawbars, a wider pulse, a harder
@@ -406,7 +412,14 @@ PRESETS turns through thirty, in five groups. Twenty are the Vibe's; the ten in 
 - **CHAOS and EMBERS** have no fixed wave at all: twelve points that wander a little every time they come round.
   PRESS makes the wave rougher and brighter, SLIDE lets its pitch waver. EMBERS is the soft one.
 
-The tables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothing is sampled.
+- **KIT ARCADE** (1.6) is the one kit that is sampled: sixteen short 8-bit drums, played as a game console's DAC
+  played them (each at the rate it was made for, held between its points, a little rounded). They sit on the squares
+  the other kits have their drums on: KICK, RIM, SNARE, CLAP, CRACK, TOM LO, HAT, TOM MID, HAT 2, TOM HI, OPEN HAT,
+  TAIKO, BELL, CRASH, SHAKER and SCRATCH. The finger does what it does on the other kits: a glide is the drum's pitch
+  (glide across the SCRATCH), SLIDE down makes it shorter and darker, a hard press after the hit rolls it, and the
+  kit's macros are KICK, SNAP and GRIT.
+
+The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; nothing in them is sampled.
 
 **Each sound's three macros** (1.6, the MACROS page; 0 is the sound as it was made):
 
@@ -578,8 +591,9 @@ a seed and of where it is asked, with no state), `db_ear.h` the ear the field li
 FINGERPAINT's files are MIT (see [LICENSE](../LICENSE)), copyright Evan (ewlusky). The firmware is built on
 [fm1-base](https://github.com/charlesvestal/fm1-base) by Charles Vestal and
 [felucca-bsp](https://github.com/hugelton/felucca-bsp) by Leo Kuroshita (both MPL-2.0), with fm1-base's own Bluetooth
-stack by Henri David (used under MPL-2.0); a package also carries JieLi's boot files, as every FM-1 firmware does. All sounds are synthesized by the
-firmware. No samples ship with it.
+stack by Henri David (used under MPL-2.0); a package also carries JieLi's boot files, as every FM-1 firmware does. Thirty of the
+thirty-one sounds are synthesized by the firmware. KIT ARCADE (1.6) is sixteen short drum samples, 38 KB in all, the
+ones [FMLOOP](https://github.com/ewlusky/megamloop)'s sampled kits play; the VIBE edition has none of them.
 
 The dice owe their ideas to others, and none of their code: sawtooths coupled as Kuramoto's oscillators are in Vald
 Labs' Kurare; the wave that wanders is Iannis Xenakis' dynamic stochastic synthesis (GENDYN); a change that repeats

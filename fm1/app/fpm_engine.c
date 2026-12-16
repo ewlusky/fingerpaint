@@ -173,6 +173,11 @@ static const fp_sound SOUNDS[FP_SOUNDS] = {
   { "KIT 808", K_DRUM, CAT_DRUMS, 0, 0, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.05f, 0.12f, LV(0.8f, 0.712f) },
   { "KIT TIGHT", K_DRUM, CAT_DRUMS, 0, 1, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.0f, 0.18f, LV(0.8f, 0.753f) },
   { "KIT GLITCH", K_DRUM, CAT_DRUMS, 0, 2, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.2f, 0.15f, LV(0.78f, 0.933f) },
+#ifndef FP_HOST
+  /* (1.6) the sampled kit: sixteen 8-bit drums (fpm_kit_smp.h), played as a console's DAC played them. Its number in
+     the column "shape" is its kit, as the three above: 3 and up are sampled */
+  { "KIT ARCADE", K_DRUM, CAT_DRUMS, 0, 3, 0, 0, 0, 0, 0, 0, 130, 0, 0, 0, 0.1f, 0.001f, 0.1f, 0, 0.1f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.0f, 0.05f, 0.12f, LV(0.8f, 0.689f) },
+#endif
 };
 const char *const FP_CAT_NAME[CAT_COUNT] = { "DRUMS", "BASS", "KEYS", "LEAD", "PAD" };
 #ifdef FP_HOST
@@ -256,6 +261,7 @@ static const msounddef MACROS[FP_SOUNDS] = {
   { "KIT 808",      { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
   { "KIT TIGHT",    { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
   { "KIT GLITCH",   { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
+  { "KIT ARCADE",   { { "KICK", T1(KICK, ADD, 1) }, { "SNAP", T1(SNAP, ADD, 1) }, { "GRIT", T1(GRIT, ADD, 1) } } },
 };
 #undef T1
 #undef T2
@@ -302,8 +308,15 @@ static const float DRUM_LVL[16] = { 1.000f, 1.567f, 1.622f, 1.905f, 1.303f, 0.76
 typedef struct { float pitch, decay, noise, sweep, crush; } kitdef;
 static const kitdef KITS[3] = { { 1.0f, 1.0f, 1.0f, 1.0f, 0 }, { 1.4f, 0.55f, 1.25f, 0.7f, 0 }, { 0.75f, 0.7f, 1.0f, 2.6f, 1 } };
 static int drum_of(int note) { int d = (note - 36) % 16; return d < 0 ? d + 16 : d; }
+#ifndef FP_HOST
+#include "fpm_kit_smp.h"                 /* (1.6) SMPKIT: the sampled kit's sixteen drums */
+#define KIT_SMP 3                        /* the first sampled kit's number (a sound's "shape") */
+#endif
 const char *fp_drum_name(int s, int note)
 {
+#ifndef FP_HOST
+  if (SOUNDS[snd(s)].kind == K_DRUM && (int)SOUNDS[snd(s)].shape >= KIT_SMP) return SMPKIT[drum_of(note)].name;
+#endif
 #ifdef FP_HOST
   if (snd(s) >= FP_SOUNDS) { const char *n = fp_pk[snd(s) - FP_SOUNDS].pad[drum_of(note)]; return n[0] ? n : DRUMS[drum_of(note)].name; }
 #endif
@@ -380,6 +393,9 @@ typedef struct {                                     /* what sounds: the voices'
                                                         kept a DRONE computing some 5 s after it was heard no more) */
   /* drum */
   float d_t, d_ta, d_na, d_ph, d_mph[4], d_hold, roll; int d_cnt;
+#ifndef FP_HOST
+  float d_lv, d_lp, d_x1;               /* (1.6, a sampled drum) the hit's level, the pole after the DAC's steps, the last step */
+#endif
   /* a wavetable: where in its table it is; a swarm: its five; a wave that wanders: its points and where it is among them */
   float wpos, sw[SWN], ga[GENN], gd[GENN], gy0, gy1, ginv, gph; int gi;
   uint32_t dlane;                                    /* what plays by itself: the dice its DRIFT wanders by (0: a touch) */
@@ -620,6 +636,9 @@ static void drum_start(vrender *v, int d, float vel)
   v->drum = (uint8_t)d; v->d_t = 0; v->d_ph = 0; v->d_clap = DRUMS[d].clap ? 3 : 0; v->d_cnt = 0;
   v->d_ta = DRUMS[d].tone * vel; v->d_na = (DRUMS[d].nlev + (DRUMS[d].metal ? 1.0f : 0.0f)) * vel;
   v->roll = 0;
+#ifndef FP_HOST
+  v->d_lv = vel; v->d_lp = 0; v->d_x1 = 0;
+#endif
 }
 static const float GEN_HOME[GENN] = { 0.0f, 0.5f, 0.8660254f, 1.0f, 0.8660254f, 0.5f, 0.0f, -0.5f, -0.8660254f, -1.0f, -0.8660254f, -0.5f };
 static void op_apply(vrender *v, int idx, const vop *op)
@@ -741,6 +760,51 @@ static void voice_render(vrender *v, int idx, float *out)
   v->t += dts;
 
   if (v->kind == K_DRUM) {
+#ifndef FP_HOST
+    if ((int)s->shape >= KIT_SMP) {
+      /* (1.6) a sampled drum: the sample at the rate it was made for, held between its points as the console's DAC held
+         them, and a pole above that rounds the steps. The finger and the knobs do what they do on the other kits: the
+         glide and TONE are its pitch, SLIDE down makes it shorter and darker (up: a little higher), RELEASE its length,
+         a hard press after the hit rolls it. The macros: KICK the kick lower and fuller, SNAP the snares, the rim and
+         the clap harder at the front, GRIT a lower rate and fewer steps. */
+      const smpdrum *sd = &SMPKIT[v->drum];
+      const msound *km = ms_of(s);
+      float kick = km && v->drum == 0 ? km->kick : 0.0f, snap = km && v->drum >= 1 && v->drum <= 4 ? km->snap : 0.0f;
+      float crush = km ? km->grit : 0.0f;
+      float c_inc = crush >= 1.0f ? 0.16f / crush : 1.0f - 0.84f * crush, c_lv = crush >= 1.0f ? 12.0f / crush : 64.0f - 52.0f * crush;
+      float c_iv = 1.0f / c_lv;
+      float decm = f_exp2(slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f) * (v->gate || v->drum != 10 ? 1.0f : 0.25f);
+      float pr = f_exp2((v->bend * p->glide + (p->tone - 0.5f) * 14.0f + (float)sd->semis - 5.0f * kick) * (1.0f / 12.0f) + (slide > 0 ? slide * 0.25f : 0.0f));
+      float inc = (float)sd->rate * pr * ISR, end = (float)sd->n;
+      float fc = f_clamp(0.45f * inc * SR * (slide < 0 ? f_exp2(slide * 2.0f) : 1.0f), 200.0f, 18000.0f);
+      float c = 1.0f - f_coef(1.0f / (6.2832f * fc), SR), edge = 1.5f * snap;
+      /* its length: as it was made at the middle and above; below, a fade that takes hold sooner the further down */
+      float eco = decm < 0.98f ? f_coef(0.5f * end / ((float)sd->rate * pr) * decm / (1.0f - decm), SR) : 1.0f;
+      if (v->d_t == 0.0f) v->d_ta = 1.0f;
+      if (v->gate && !v->autop && v->press_t * p->press > 0.42f) {
+        v->roll += (float)n;
+        float iv = beat_len * (v->press_t * p->press > 0.8f ? 0.125f : 0.25f);
+        if (v->roll >= iv) { float lv = f_clamp(v->press_t * p->press, 0, 1); drum_start(v, v->drum, lv * lv * 0.8f); v->d_ta = 1.0f; }
+      }
+      float g = sd->gain * (1.0f / 127.0f) * v->d_lv * s->gain * (1.0f + 0.4f * kick) * (1.0f + 0.6f * snap);
+      float sp = v->d_ph, lp = v->d_lp, x1 = v->d_x1, e = v->d_ta;
+      for (int i = 0; i < n; i++) {
+        float x = 0, o;
+        if (sp < end) { x = (float)sd->pcm[(int)sp]; sp += inc; }
+        lp += c * (x - lp);
+        o = (lp + edge * (x - x1)) * g * e; x1 = x; e *= eco;
+        if (crush > 0) { v->d_hold += c_inc; if (v->d_hold >= 1) { v->d_hold -= 1; v->fbz = (float)(int)(o * c_lv) * c_iv; } o = v->fbz; }
+        if (p->dat != 0.0f) o *= drum_atk(v->d_t + (float)i * ISR, p->dat);
+        out[i] = o;
+      }
+      v->d_ph = sp; v->d_lp = snap0(lp); v->d_x1 = x1; v->d_ta = e;
+      v->d_t += dts;
+      v->env = sp < end ? e * v->d_lv : 0.0f;
+      if ((e < 0.0003f || (sp >= end && lp < 0.5f && lp > -0.5f)) && !(v->gate && !v->autop && v->press_t > 0.3f)) v->on = 0;
+      if (v->d_t > 6) v->on = 0;
+      return;
+    }
+#endif
     const drumdef *d = &DRUMS[v->drum]; const kitdef *kt = &KITS[(int)s->shape];
     float decm = kt->decay * f_exp2(slide * 1.6f + (p->rel - 1.0f) * 0.5f) * (v->choke ? 0.12f : 1.0f);
 #ifndef FP_HOST
