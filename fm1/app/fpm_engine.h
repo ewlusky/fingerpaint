@@ -84,7 +84,7 @@ const char *fp_macro_name(int s, int k);
    NULL: nobody takes this block's, and the engine does no work for them. n under FP_STEMS: only the first n lines. */
 #define FP_STEMS (FP_PARTS + 2)
 #define FP_STEM_G 0.25f               /* the lines' level under the output's: 12 dB of room. The output's DRIVE rounds a loud
-                                         chord off; a line is clean, and eight hard notes of the loudest sound reach 0.86 of
+                                         chord off; a line is clean, and eight hard notes of the loudest sound reach 0.89 of
                                          its full scale (measured: SYNC HERO, KIT 808, RUBBER BASS) */
 typedef int16_t *(*fp_stem_fn)(uint32_t off, uint32_t *run);
 void fp_stems(fp_stem_fn get, int stride, int n);

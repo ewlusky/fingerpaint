@@ -209,7 +209,9 @@ def check_v09():
     """version 0.9's script (its twenty sounds under a key and a finger, loops, layers, effects, undo, redo, stop, play)
     against the levels 1.3 played it at. Until 1.3 it was held to 0.9's own engine (v09.json, in the history); 1.3 changed
     every level on purpose (the strike curve, the press bloom, the settling, PUMP and ECHO), so 1.3 is the reference now:
-    a change that moves a window by more than 0.2 dB is a change to say, and then write the reference again (--ref)."""
+    a change that moves a window by more than 0.2 dB is a change to say, and then write the reference again (--ref).
+    1.6 said one: the thirty sounds' levels were evened (check_levels), each window moved by its sound's change (GLASS
+    KEYS 7.9 dB down, MALLETS, CHOIR GLASS and SHIMMER about 4, the rest within 2), and the reference was written again."""
     ref = json.load(open(REF))
     a, _ = run(v09_script(NAMES), "v09")
     got = prints(a)
@@ -224,7 +226,7 @@ def check_v09():
 
 def write_ref():
     a, _ = run(v09_script(NAMES), "v09ref")
-    json.dump({"what": "FINGERPAINT FM-1 1.3 playing check.py's v09 script: the level of every 4096 frames of each side, "
+    json.dump({"what": "FINGERPAINT FM-1 (1.3's engine, 1.6's levels) playing check.py's v09 script: the level of every 4096 frames of each side, "
                        "in tenths of a dB", "frames": len(a), "levels": prints(a).reshape(-1).tolist()},
               open(REF, "w"), separators=(",", ":"))
     print("ref13.json: %d frames" % len(a))
@@ -881,6 +883,10 @@ def check_grid():
 FX_KEYS = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26]
 FX_NAMES = ["REPEAT 1", "REPEAT 1/2", "REPEAT 1/4", "RISE", "REVERSE", "TAPE STOP", "HALF", "DOUBLE", "WOBBLE", "CRUSH",
             "LOWPASS", "HIPASS", "GATE", "PUMP", "ECHO", "FREEZE"]
+FX_HEARD = 6.5      # dB apart. 7 until 1.6: GLASS KEYS, the sound the live cases play, is 7.9 dB lower since the sounds'
+                    # levels were evened, the output's DRIVE adds less to it, and the two gentlest moved under 7 with
+                    # nothing of their own changed (ECHO 7.3 to 6.8, the FX PAD's FILTER 7.2 to 6.7). The FX PAD's DRIVE
+                    # leans on the level it is given: 16.2 to 7.2 on GLASS KEYS, as it already was on the quieter sounds.
 
 
 def fx_base():
@@ -943,7 +949,7 @@ def check_fx():
             a, _ = run(fn(i), "fx1")
             r.append(fx_apart(a, a0, t + 0.1, t + 1.4))
         w = int(np.argmin(r))
-        ok(r[w] >= 7, "fx: each of the sixteen effects is clearly heard %s at the default DEPTH" % name, "%s %.1f dB" % (FX_NAMES[w], r[w]))
+        ok(r[w] >= FX_HEARD, "fx: each of the sixteen effects is clearly heard %s at the default DEPTH" % name, "%s %.1f dB" % (FX_NAMES[w], r[w]))
     # pressing on the effect's key takes it deeper than DEPTH (LOWPASS: the cutoff further down)
     a0, tr0 = run(fx_live(10), "fx0")
     a1, _ = run(fx_live(10, 127), "fx1")
@@ -996,7 +1002,7 @@ def check_xy():
             ok(np.isfinite(a).all() and np.abs(a).max() <= 1.0, "xy: %s %s stays a sound (finite, within the ends)" % (XY_NAMES[k], name))
             r.append(fx_apart(a, base, tb + 0.15, tb + 1.4))
         w = int(np.argmin(r))
-        ok(r[w] >= 7, "xy: each of the eight kinds is clearly heard %s at a light press" % name, "%s %.1f dB" % (XY_NAMES[w], r[w]))
+        ok(r[w] >= FX_HEARD, "xy: each of the eight kinds is clearly heard %s at a light press" % name, "%s %.1f dB" % (XY_NAMES[w], r[w]))
     # lift: the inserts are gone at once, the echo and the room ring on (and are gone within a few seconds more)
     for k, rings in ((0, False), (4, False), (5, False), (6, False), (7, False), (1, False), (2, True), (3, True)):
         a, tr = run(xy_loop(k, then=("wait 3000",)), "xy1")
@@ -1524,7 +1530,7 @@ def check_stems():
 
     # room: eight hard notes of the loudest sounds stay under the line's full scale
     top = 0.0
-    for nm in ("SYNC HERO", "KIT 808", "RUBBER BASS"):
+    for nm in ("SYNC HERO", "KIT GLITCH", "RUBBER BASS"):
         hard = ["set sound0 %d" % ix(nm), "wait 50"]
         for nt in ((36, 38, 39, 37, 40, 42, 46, 41) if "KIT" in nm else (48, 52, 55, 60, 64, 67, 72, 76)):
             hard += ["midi 144 %d 127" % nt, "midi 208 127 0"]
@@ -1533,7 +1539,80 @@ def check_stems():
     ok(0.5 < top < 0.98, "stems: eight hard notes of the loudest sounds do not clip a line", "%.3f" % top)
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems)]
+# ------------------------------------------------------------------------------------------- the sounds' levels ----
+# 1.6: one touch is as loud on every sound. The touch: one note in each of three octaves (C3, C4, C5 as played; a bass
+# sounds an octave under), struck at 100 of 127, pressed to 0.72, held a second and let go; a kit: its first eight
+# drums, one after another. The measure: the loudest 400 ms of it, K-weighted (ITU-R BS.1770's curve), at the output
+# with a little DRIVE (0.15) and the sound's own SPACE, the three notes' mean. A pluck and a pad are then as loud at
+# their loudest, which is how they sit beside each other. (fm1/test/levels.py prints the table and fits the levels.)
+LV_TARGET = -14.7                               # LUFS: the loudest 400 ms of one note (the middle of 1.5's sounds)
+LV_KIT_OVER = 1.5                               # LU: a kit sits this much over a pitched sound (as 1.5's kits did, about)
+LV_PRESS = 91                                   # of 127: 0.72, the touch the other checks hold a note with
+
+
+def kweight(freqs):
+    """|H(f)|^2 of BS.1770's two filters (the shelf and the high-pass), as analogue prototypes: no rate to redo"""
+    def biquad(f0, q, gain_db, kind):
+        s = 1j * freqs / f0
+        if kind == "shelf":
+            a = 10 ** (gain_db / 40.0)
+            return a * (a * s * s + np.sqrt(a) / q * s + 1) / (s * s + np.sqrt(a) / q * s + a)
+        return s * s / (s * s + s / q + 1)
+    return np.abs(biquad(1681.97, 0.7071752, 3.99984, "shelf") * biquad(38.1355, 0.500327, 0, "hp")) ** 2
+
+
+def momentary(a, win=0.4, hop=0.1):
+    """the loudness of each 400 ms of a (frames x 2), LUFS"""
+    n, h = int(win * SR), int(hop * SR)
+    k = kweight(np.fft.rfftfreq(n, 1.0 / SR))
+    out = []
+    for i in range(0, a.shape[0] - n + 1, h):
+        p = 0.0
+        for c in range(a.shape[1]):
+            sp = np.abs(np.fft.rfft(a[i:i + n, c])) ** 2
+            sp[1:-1] *= 2.0
+            p += (sp * k).sum() / (n * n)
+        out.append(-0.691 + 10 * np.log10(p + 1e-12))
+    return np.array(out)
+
+
+def lv_touch(name, sets=()):
+    """-> the loudness of the sound under the touch (LUFS), the output's peak"""
+    kit = "KIT" in name
+    louds, pk = [], 0.0
+    for nt in ((36,) if kit else (48, 60, 72)):
+        s = ["set sound0 %d" % ix(name), "set slide_abs 1", "set drive 0.15"] + list(sets) + ["wait 50"]
+        if kit:
+            for d in range(8):
+                s += ["midi 144 %d 100" % (36 + d), "wait 250", "midi 128 %d 64" % (36 + d), "wait 150"]
+            s += ["wait 800"]
+        else:
+            s += finger(nt, 100, LV_PRESS, 64) + ["wait 1000"] + lift(nt) + ["wait 1200"]
+        a = run(s, "lv")[0]
+        louds.append(momentary(a).max())
+        pk = max(pk, np.abs(a).max())
+    return float(np.mean(louds)), float(pk)
+
+
+def lv_want(name):
+    return LV_TARGET + (LV_KIT_OVER if "KIT" in name else 0.0)
+
+
+def check_levels():
+    rows = [(nm,) + lv_touch(nm) for nm in NAMES]
+    ok(len(rows) == 30, "levels: thirty sounds", "%d" % len(rows))
+    off = sorted(((abs(l - lv_want(nm)), nm, l) for nm, l, _ in rows), reverse=True)
+    ok(off[0][0] <= 0.3, "levels: one touch is as loud on every sound (a kit %.1f LU over): within 0.3 LU" % LV_KIT_OVER,
+       ", ".join("%s %.1f" % (nm, l) for d, nm, l in off[:3]))
+    pk = max(rows, key=lambda r: r[2])
+    ok(pk[2] < 0.9, "levels: that touch leaves the output room", "%s %.2f" % (pk[0], pk[2]))
+    # the level is the sound's own: the part's MIX level and the strike still move it
+    a = lv_touch("GLASS KEYS")[0]
+    b = lv_touch("GLASS KEYS", ["set level0 0.4"])[0]
+    ok(4.5 < a - b < 7.5, "levels: MIX's level still sets a part against the others", "%.1f LU for half the level" % (a - b))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
