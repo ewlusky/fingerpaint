@@ -1451,7 +1451,89 @@ def check_macros():
     ok(np.array_equal(a1, a2) and not np.array_equal(a1, a3), "macros: WANDER goes the same way with the same dice, another way with others")
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros)]
+def run_stems(script, name="stems", take=True):
+    """-> (the sound, frames x 2; the stems, frames x 6: parts 1 to 4, the effects' return left and right)"""
+    p = os.path.join(OUT, name)
+    a = run((["stems %s.st.wav" % p] if take else []) + list(script), name)[0]
+    if not take:
+        return a, None
+    with wave.open(p + ".st.wav") as w:
+        st = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, w.getnchannels()).astype(np.float64) / 32768
+    return a, st
+
+
+def check_stems():
+    """(1.6) the stems: each part on a line of its own and the effects' return, for a computer that records them"""
+    G = 4.0                                             # 1 / FP_STEM_G: the lines are 12 dB under the output
+    soft = lambda n: ["midi 144 %d 34" % n]
+    # a phrase on every part in turn, DRIVE at 0, played softly and turned down in MIX: the output is then the mix
+    # itself (its last stage rounds a loud sound off, and less than a thousandth of one this quiet)
+    low = ["set level%d 0.2" % i for i in range(4)]
+    base = ["set sound0 %d" % ix("GLASS KEYS"), "set sound1 %d" % ix("FM BASS"), "set sound2 %d" % ix("SAW HERO"),
+            "set sound3 %d" % ix("KIT 808"), "set drive 0"] + low + ["wait 50"]
+    scr = list(base)
+    for part, nt in ((0, 60), (1, 36), (2, 67), (3, 38)):
+        scr += ["sel %d" % part, "wait 20"] + soft(nt) + ["wait 250", "midi 128 %d 64" % nt, "wait 750"]
+    a, st = run_stems(scr, "stems_parts")
+    a_off, _ = run_stems(scr, "stems_off", take=False)
+    ok(a.shape == a_off.shape and np.array_equal(a, a_off), "stems: the output is the same, bit for bit, with the stems taken or not")
+    ok(st.shape[1] == 6 and st.shape[0] == a.shape[0], "stems: six lines, a frame for each of the output's", str(st.shape))
+    sec = int(44100 * 1.02)
+    t0 = int(44100 * 0.05)
+    alone = True
+    detail = []
+    for part in range(4):
+        w = st[t0 + part * sec: t0 + part * sec + int(0.25 * 44100)]
+        pk = np.abs(w).max(axis=0)
+        detail.append(" ".join("%.4f" % v for v in pk[:4]))
+        if not (pk[part] > 0.004 and all(pk[o] < 0.02 * pk[part] for o in range(4) if o != part)):   # (a tail still rings)
+            alone = False
+    ok(alone, "stems: a part sounds on its own line and on no other part's", " | ".join(detail))
+    mid = a.mean(axis=1)
+    back = G * (st[:, :4].sum(axis=1) + st[:, 4:].mean(axis=1))
+    err = np.abs(mid - back).max()
+    ok(np.abs(mid).max() > 0.02 and err < 0.0015, "stems: the four parts and the effects' return add up to the output",
+       "the output's peak %.4f, the most they are apart %.5f" % (np.abs(mid).max(), err))
+    ok(np.abs(st[:, 4:]).max() > 0.002, "stems: the echo and the room are on the effects' lines", "%.5f" % np.abs(st[:, 4:]).max())
+
+    # dry: SPACE at 0 and the returns down, a sound with no chorus: nothing on the effects' lines, the part's is the output
+    dry = ["set sound0 %d" % ix("FM BASS"), "set drive 0", "set space0 0", "set echo 0", "set reverb 0"] + low + ["wait 50"]
+    dry += soft(40) + ["wait 400", "midi 128 40 64", "wait 600"]
+    a, st = run_stems(dry, "stems_dry")
+    mid = a.mean(axis=1)
+    ok(np.abs(st[:, 4:]).max() == 0.0 and np.abs(mid - G * st[:, 0]).max() < 0.0008 and np.abs(mid).max() > 0.02,
+       "stems: with no effects the part's line is the output, and the effects' lines are silent",
+       "effects %.5f, apart %.5f, peak %.4f" % (np.abs(st[:, 4:]).max(), np.abs(mid - G * st[:, 0]).max(), np.abs(mid).max()))
+
+    # more notes than voices: a voice taken for a new note fades on its part's line as it does in the mix (no step)
+    steal = ["set sound0 %d" % ix("SWELL PAD"), "set drive 0", "set release0 0.9"] + low + ["wait 50"]
+    for i in range(16):
+        steal += ["midi 144 %d 30" % (48 + i * 2), "wait 60", "midi 128 %d 64" % (48 + i * 2)]
+    steal += ["wait 800"]
+    a, st = run_stems(steal, "stems_steal")
+    mid = a.mean(axis=1)
+    back = G * (st[:, :4].sum(axis=1) + st[:, 4:].mean(axis=1))
+    ok(np.abs(mid - back).max() < 0.0015 and np.abs(mid).max() > 0.02, "stems: a voice taken for a new note leaves no step on its line",
+       "apart %.5f, peak %.4f" % (np.abs(mid - back).max(), np.abs(mid).max()))
+
+    # MIX and mute are the line's too
+    lv = ["set sound0 %d" % ix("FM BASS"), "set space0 0", "wait 50"] + soft(40) + ["wait 300", "midi 128 40 64", "wait 300"]
+    p_full = np.abs(run_stems(lv, "stems_lv1")[1][:, 0]).max()
+    p_half = np.abs(run_stems(["set level0 0.4"] + lv, "stems_lv2")[1][:, 0]).max()
+    ok(p_full > 0.004 and p_half < 0.8 * p_full, "stems: a part turned down in MIX is turned down on its line", "%.4f %.4f" % (p_full, p_half))
+
+    # room: eight hard notes of the loudest sounds stay under the line's full scale
+    top = 0.0
+    for nm in ("SYNC HERO", "KIT 808", "RUBBER BASS"):
+        hard = ["set sound0 %d" % ix(nm), "wait 50"]
+        for nt in ((36, 38, 39, 37, 40, 42, 46, 41) if "KIT" in nm else (48, 52, 55, 60, 64, 67, 72, 76)):
+            hard += ["midi 144 %d 127" % nt, "midi 208 127 0"]
+        hard += ["wait 1200"]
+        top = max(top, np.abs(run_stems(hard, "stems_hard")[1]).max())
+    ok(0.5 < top < 0.98, "stems: eight hard notes of the loudest sounds do not clip a line", "%.3f" % top)
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

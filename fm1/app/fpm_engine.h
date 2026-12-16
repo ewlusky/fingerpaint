@@ -74,6 +74,20 @@ extern volatile int32_t fp_lock;
 int fp_sound_mono(int s);             /* one voice a part: a chord would be its last note alone */
 /* (1.6) Studio's synth macros: three a sound, each named for what it does to that sound (a kit's: KICK, SNAP, GRIT) */
 const char *fp_macro_name(int s, int k);
+/* (1.6) the stems: each part on a line of its own and what the effects add, as 16-bit samples (32767: the output's
+   full scale), FP_STEMS a frame: parts 1 to 4, then the effects' return, left and right. A part's line is its voices
+   at its place in MIX (mute and all), left and right as one, before every effect; the return is what the chorus, the
+   echo and the room add to the dry mix. Neither has the punch-in effects or DRIVE: those are the output's. They are
+   FP_STEM_G of the output's level (its level with DRIVE at 0).
+   fp_stems (once, or before a fp_block_begin): get(off, &run) says where frame off of the block being made goes
+   (n samples there, the next frame's stride int16s on, run frames in a row: it is asked again where they end), or
+   NULL: nobody takes this block's, and the engine does no work for them. n under FP_STEMS: only the first n lines. */
+#define FP_STEMS (FP_PARTS + 2)
+#define FP_STEM_G 0.25f               /* the lines' level under the output's: 12 dB of room. The output's DRIVE rounds a loud
+                                         chord off; a line is clean, and eight hard notes of the loudest sound reach 0.86 of
+                                         its full scale (measured: SYNC HERO, KIT 808, RUBBER BASS) */
+typedef int16_t *(*fp_stem_fn)(uint32_t off, uint32_t *run);
+void fp_stems(fp_stem_fn get, int stride, int n);
 #endif
 
 /* ---- what the knobs say (the main loop writes, a block reads once) ------------------------------------------- */

@@ -17,6 +17,9 @@ int fa_ble_off(void);
 void app_overload(void);
 #define APP_LOG                          /* the development readout (F0 7D 4C 47 F7): the load, the voices, the last keep */
 void app_log(void (*line)(const char *t));
+#define FM1B_UAC_DEEP 1                  /* 1.6: the USB recording keeps a block more in hand. FINGERPAINT's blocks take 46 to
+                                            64 % of their time (measured), and past about 40 % the plain ring ran dry: the
+                                            first seconds of a recording crackled. 5.8 ms more latency on the recording */
 #define FM1B_ERASE_SLICED 1              /* 1.6: keeping the loops (SAVE held) erases the flash in windows of about 1 ms with
                                             the sound on between them, instead of one 17 ms silence a sector (fm1-base's
                                             sliced erase, beta; a flash part that will not pause its erase gets one window,

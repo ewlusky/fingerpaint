@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-308 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-one scripts press the
+317 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-two scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -116,6 +116,25 @@ Lightpad) and sets it up only when the block on the cable says it is one (its se
 software checks). Anything else is left exactly as it is and plays as a keyboard; the screen says NOT A LIGHTPAD, LEFT
 AS IT IS, and PAD CHECK says "NO: LKB, NOT A PAD". A device that answers nothing (any other MIDI keyboard) is asked six
 times, then every 4 s, and gets nothing else. The VIBE edition has the same fix (1.8.1).
+
+**The stems: every part on a channel of its own.** A computer that records the FM-1 over USB (the FM-1 is an audio
+input there, "FINGERPAINT FM-1") now gets eight channels instead of two, at 44.1 kHz and 16 bits:
+
+| Channel | What |
+| --- | --- |
+| 1, 2 | The output, left and right, as before: everything, at MASTER. |
+| 3, 4, 5, 6 | Parts 1, 2, 3 and 4, each alone: its voices at its level in MIX (a muted part is silent), left and right as one, before every effect. |
+| 7, 8 | What the effects add, left and right: the chorus, the echo and the room. |
+
+Put 3 to 6 on four tracks and 7 and 8 on a fifth, and the tracks together are the mix, with each part yours to
+balance, pan and treat again. The punch-in effects and DRIVE are the output's alone (1 and 2): a REPEAT or a TAPE STOP
+is not on the parts' channels. Channels 3 to 8 do not follow MASTER, so a take is at the same level however loud the
+FM-1 plays, and they are 12 dB under the output's level: DRIVE rounds a loud chord off, a part's own channel has room
+for it instead (eight hard notes of the loudest sound reach 0.86 of its full scale). The FM-1 does no work for the
+stems while no computer records, and what it plays is the same bit for bit either way. The USB recording also keeps
+one block more in hand than before (5.8 ms later on the computer): FINGERPAINT's blocks take about half their time,
+and the first seconds of a recording could crackle. Not yet tried on an FM-1: what eight channels cost there while a
+computer records, and how Windows and macOS list them.
 
 **Your loops and settings, kept on a computer.** Plug the FM-1 into a computer and open the FM-1 companion page
 (fm1-base's, on [evanlusky.com/fm1/companion/](https://evanlusky.com/fm1/companion/), in Chrome or Edge) or run
