@@ -211,6 +211,25 @@ static void fa_sx_in(uint32_t pkt, uint32_t cin)
     }
 }
 
+#if defined PLAT_HOST && PLAT_USB_CH > 0
+static int32_t fa_stem_pk[PLAT_USB_CH];  /* the simulator: each stem's peak since it was last asked for (expect stempkN) */
+static void fa_stem_meter(uint32_t n)
+{
+    uint32_t off = 0, run = 0, c;
+    while (off < n) {
+        const int16_t *p = plat_usb_ch(off, &run);
+        if (!p || !run)
+            return;
+        for (; run && off < n; run--, off++, p += PLAT_USB_CH_STRIDE)
+            for (c = 0; c < PLAT_USB_CH; c++) {
+                int32_t v = p[c] < 0 ? -p[c] : p[c];
+                if (v > fa_stem_pk[c])
+                    fa_stem_pk[c] = v;
+            }
+    }
+}
+#endif
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     uint32_t pkt, i;
@@ -239,6 +258,9 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (!on2 || plat_cpu2_wait() != 0)
         fa_job(0);                                   /* one core: its share here */
     fp_block_end(fa_l, fa_r);
+#if defined PLAT_HOST && PLAT_USB_CH > 0
+    fa_stem_meter(n);
+#endif
     sv = spk && !plat_usb_audio_rec();               /* a computer records the USB audio before MASTER and the speaker: it
                                                         gets the sound as it is (folded, with the jack empty) */
     if (sv || fa_vmix > 0.0005f) {
@@ -855,6 +877,10 @@ void app_file_changed(uint32_t obj)      /* a computer wrote the settings: they 
 void app_init(void)
 {
     fp_engine_init(44100.0f);
+#if PLAT_USB_CH > 0
+    fp_stems(plat_usb_ch, PLAT_USB_CH_STRIDE, PLAT_USB_CH);   /* (1.6) the stems: the USB audio's channels after the output's
+                                                                 two; no work in a block that no computer records */
+#endif
     fa_load();
     fa_apply();
     fpp_init(44100.0f);
@@ -2903,6 +2929,13 @@ int app_expect(const char *what, int *got)
         *got = live;
     else if (!strncmp(what, "xyon", 4))             /* the FX PAD's zone N: 0 off, 1 a finger, 2 latched */
         *got = fp_xy[i].on;
+#if PLAT_USB_CH > 0
+    else if (!strncmp(what, "stempk", 6) && what[6] >= '0' && what[6] < '0' + PLAT_USB_CH) {   /* stempkN: stem N's peak (of
+                                                        32767) since it was last asked for; 0..3 the parts, 4 and 5 the effects */
+        *got = fa_stem_pk[what[6] - '0'];
+        fa_stem_pk[what[6] - '0'] = 0;
+    }
+#endif
     else if (!strncmp(what, "xykind", 6))           /* what zone N is (XY_*) */
         *got = fp_prm.xy_kind[i];
     else if (!strncmp(what, "xyx", 3))              /* where its finger is, 0..100 */

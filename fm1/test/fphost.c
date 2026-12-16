@@ -76,6 +76,39 @@ static void wav_stop(void)
     wav = 0;
 }
 
+/* the stems (the FM-1's more channels of USB audio): "stems FILE" takes them into a WAV of FP_STEMS channels. The
+   frames are handed out a run of at most 100 at a time, as a ring that wraps inside a block would */
+static FILE *stw;
+static uint32_t stw_frames;
+static int16_t st_buf[FP_BLOCK][FP_STEMS];
+static int16_t *st_get(uint32_t off, uint32_t *run)
+{
+    if (!stw || off >= FP_BLOCK) { *run = 0; return 0; }
+    *run = 100u - off % 100u;
+    if (*run > FP_BLOCK - off) *run = FP_BLOCK - off;
+    return st_buf[off];
+}
+static void stw_head(FILE *f, uint32_t n)
+{
+    uint32_t v;
+    uint16_t c;
+    fseek(f, 0, SEEK_SET);
+    fwrite("RIFF", 1, 4, f); v = 36 + n * 2 * FP_STEMS; fwrite(&v, 4, 1, f);
+    fwrite("WAVEfmt ", 1, 8, f); v = 16; fwrite(&v, 4, 1, f);
+    c = 1; fwrite(&c, 2, 1, f); c = FP_STEMS; fwrite(&c, 2, 1, f);
+    v = (uint32_t)(rate + 0.5f); fwrite(&v, 4, 1, f); v *= 2 * FP_STEMS; fwrite(&v, 4, 1, f);
+    c = 2 * FP_STEMS; fwrite(&c, 2, 1, f); c = 16; fwrite(&c, 2, 1, f);
+    fwrite("data", 1, 4, f); v = n * 2 * FP_STEMS; fwrite(&v, 4, 1, f);
+}
+static void stw_stop(void)
+{
+    if (!stw)
+        return;
+    stw_head(stw, stw_frames);
+    fclose(stw);
+    stw = 0;
+}
+
 /* MIDI is read between the player's block and the engine's, as the app does */
 static uint8_t mq[256][4];                   /* [3]: 1 = from the linked pad */
 static int mqn;
@@ -93,6 +126,10 @@ static void run_block(void)
     fp_block_voices(0, FP_SPLIT, 0);
     fp_block_voices(FP_SPLIT, FP_VOICES, 1);
     fp_block_end(l, r);
+    if (stw) {
+        fwrite(st_buf, sizeof st_buf[0], (size_t)block, stw);
+        stw_frames += (uint32_t)block;
+    }
     if (wav) {
         int16_t o[2 * FP_BLOCK];
         for (int i = 0; i < block; i++) {
@@ -256,6 +293,7 @@ int main(int argc, char **argv)
         wav_head(wav, 0);
     }
     fp_engine_init(rate);
+    fp_stems(st_get, FP_STEMS, FP_STEMS);
     fpp_set.key_press = 1;
     fpp_set.scale = 7;
     for (int i = 0; i < FP_PARTS; i++) {               /* (the chords and the arp off, as the app's defaults set them) */
@@ -310,11 +348,20 @@ int main(int argc, char **argv)
             wav_head(wav, 0);
         }
         else if (!strcmp(a[0], "wavstop")) wav_stop();
+        else if (!strcmp(a[0], "stems") && n >= 2) {
+            stw_stop();
+            if (!(stw = fopen(a[1], "wb")))
+                die("cannot write", a[1]);
+            stw_frames = 0;
+            stw_head(stw, 0);
+        }
+        else if (!strcmp(a[0], "stemsstop")) stw_stop();
         else if (!strcmp(a[0], "mark")) { if (trace) fprintf(trace, "mark %u %s\n", frames, a[1] ? a[1] : ""); }
         else if (!strcmp(a[0], "print") && n >= 2) print(a[1], a[2]);
         else die("what is", a[0]);
     }
     wav_stop();
+    stw_stop();
     if (trace)
         fclose(trace);
     if (!quiet)

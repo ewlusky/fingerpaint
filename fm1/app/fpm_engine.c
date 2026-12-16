@@ -1078,7 +1078,11 @@ static void voice_render(vrender *v, int idx, float *out)
 
 /* ---- the busses: what a core's voices sum into ---------------------------------------------------------------- */
 enum { B_L, B_R, B_CHO, B_DLY, B_REV, B_N };
+#ifndef FP_HOST
+typedef struct { float x[B_N][FP_BLOCK]; float pk[FP_PARTS]; int used[B_N]; float st[FP_PARTS][FP_BLOCK]; } bus_t;   /* (st: the stems) */
+#else
 typedef struct { float x[B_N][FP_BLOCK]; float pk[FP_PARTS]; int used[B_N]; } bus_t;
+#endif
 static bus_t BUS[2];
 typedef struct { float l0, r0, dl, dr, send[3]; } partmix;      /* a part's place in the mix: at the block's start, and its change a step */
 static partmix PMX[FP_PARTS];
@@ -1089,8 +1093,46 @@ static int blk_frames, blk_sub;
 #define FP_TAKEN_C 0.995f
 static float v_last[FP_VOICES][B_N], v_fade[FP_VOICES][B_N];
 static uint8_t v_fading[FP_VOICES];
+#ifndef FP_HOST
+/* ---- (1.6) the stems: each part on a line of its own, and what the effects add, for a computer that records them ----
+   A part's line is its voices at its place in MIX (mute and all), left and right as one, before every effect: a
+   core's voices sum into its bus's st, as into the mix. The effects' return is what the chorus, the echo and the
+   room add to the dry mix. fp_block_end writes them as 16-bit samples where the app says (fp_stems); with nobody
+   taking them (st_on 0) a block does no work for them, and the mix is the same bit for bit either way. */
+static fp_stem_fn st_get;
+static int st_stride, st_n;
+static uint8_t st_on;                                /* this block (fp_block_begin) */
+static float vs_last[FP_VOICES], vs_fade[FP_VOICES]; /* a taken voice's fade on its part's line, as on the busses */
+static uint8_t vs_part[FP_VOICES];
+void fp_stems(fp_stem_fn get, int stride, int n) { st_get = get; st_stride = stride; st_n = n > FP_STEMS ? FP_STEMS : n; }
+static inline int16_t st_q(float x) { x *= 32767.0f; return (int16_t)(x > 32767.0f ? 32767.0f : x < -32767.0f ? -32767.0f : x); }
+/* frames o .. o+FP_SUB-1: the parts' lines of both busses, then the effects' return (the mix less the dry mix) */
+static void stem_put(int o, const bus_t *b0, const bus_t *b1, const float *wl, const float *wr, const float *dl, const float *dr, float g)
+{
+  for (int k = 0; k < FP_SUB; ) {
+    uint32_t run = 0;
+    int16_t *p = st_get((uint32_t)(o + k), &run);
+    if (!p || !run) return;
+    for (; run && k < FP_SUB; run--, k++, p += st_stride) {
+      for (int t = 0; t < FP_PARTS && t < st_n; t++) p[t] = st_q((b0->st[t][o + k] + b1->st[t][o + k]) * g);
+      if (st_n >= FP_PARTS + 2) { p[FP_PARTS] = st_q((wl[k] - dl[k]) * g); p[FP_PARTS + 1] = st_q((wr[k] - dr[k]) * g); }
+    }
+  }
+}
+#endif
 static void taken_run(bus_t *b, int i, int s0, int s1)
 {
+#ifndef FP_HOST
+  if (vs_fade[i] != 0.0f && s1 > s0) {
+    float g = vs_fade[i];
+    if (st_on) {
+      float *x = b->st[vs_part[i]] + s0 * FP_SUB;
+      for (int j = 0, n = (s1 - s0) * FP_SUB; j < n; j++) { g *= FP_TAKEN_C; x[j] += g; }
+      if (g < 1e-6f && g > -1e-6f) g = 0.0f;
+    } else g = 0.0f;
+    vs_fade[i] = g;
+  }
+#endif
   if (!v_fading[i] || s1 <= s0) return;
   int any = 0;
   for (int k = 0; k < B_N; k++) {
@@ -1110,6 +1152,9 @@ void fp_block_voices(int first, int last, int bus)
   float vb[FP_SUB];
   for (int k = 0; k < B_N; k++) { memset(b->x[k], 0, (size_t)blk_frames * sizeof(float)); b->used[k] = 0; }
   for (int t = 0; t < FP_PARTS; t++) b->pk[t] = 0;
+#ifndef FP_HOST
+  if (st_on) for (int t = 0; t < FP_PARTS; t++) memset(b->st[t], 0, (size_t)blk_frames * sizeof(float));
+#endif
   for (int i = first; i < last; i++) {
     voice *v = &V[i]; vrender *r = &v->r;
     int op = 0, nops = v->nops, f0 = 0;
@@ -1120,6 +1165,9 @@ void fp_block_voices(int first, int last, int bus)
           taken_run(b, i, f0, s); f0 = s;
           for (int k = 0; k < B_N; k++) v_fade[i][k] += v_last[i][k];
           v_fading[i] = 1;
+#ifndef FP_HOST
+          vs_fade[i] += vs_last[i]; vs_part[i] = (uint8_t)r->part;
+#endif
         }
         op_apply(r, i, &v->ops[op++]);
       }
@@ -1132,6 +1180,10 @@ void fp_block_voices(int first, int last, int bus)
       for (int k = 0; k < FP_SUB; k++) { xl[k] += vb[k] * gl; xr[k] += vb[k] * gr; }
       float vl = r->on ? vb[FP_SUB - 1] : 0.0f;
       v_last[i][B_L] = vl * gl; v_last[i][B_R] = vl * gr;
+#ifndef FP_HOST
+      vs_last[i] = vl * gm;
+      if (st_on) { float *xs = b->st[part] + s * FP_SUB; for (int k = 0; k < FP_SUB; k++) xs[k] += vb[k] * gm; }
+#endif
       for (int e = 0; e < 3; e++) {
         float ge = gm * m->send[e];
         v_last[i][B_CHO + e] = ge < 1e-5f ? 0.0f : vl * ge;
@@ -2585,6 +2637,9 @@ void fp_block_begin(int frames)
   if (frames > FP_BLOCK) frames = FP_BLOCK;
   frames -= frames % FP_SUB; if (frames < FP_SUB) frames = FP_SUB;
   blk_frames = frames; blk_sub = frames / FP_SUB;
+#ifndef FP_HOST
+  { uint32_t run = 0; st_on = (uint8_t)(st_get && st_n > 0 && st_get(0, &run) != 0); }   /* (the stems: somebody takes this block's) */
+#endif
   n_onr = 0;
   for (int i = 0; i < FP_VOICES; i++) {
     voice *v = &V[i]; v->nops = 0;
@@ -2790,6 +2845,10 @@ void fp_block_end(float *out_l, float *out_r)
     float dl[FP_SUB], dr[FP_SUB], sv[FP_SUB];
     const int o = s * FP_SUB;
     for (int k = 0; k < FP_SUB; k++) { dl[k] = b0->x[B_L][o + k] + b1->x[B_L][o + k]; dr[k] = b0->x[B_R][o + k] + b1->x[B_R][o + k]; sv[k] = b0->x[B_REV][o + k] + b1->x[B_REV][o + k]; }
+#ifndef FP_HOST
+    float sdl[FP_SUB], sdr[FP_SUB];                  /* (the stems: the dry mix, before the effects add to it) */
+    if (st_on) { memcpy(sdl, dl, sizeof sdl); memcpy(sdr, dr, sizeof sdr); }
+#endif
 
     /* chorus */
     if (b0->used[B_CHO] || b1->used[B_CHO]) cho_live = CHN + FP_SUB;
@@ -2909,6 +2968,9 @@ void fp_block_end(float *out_l, float *out_r)
       if (rv_quiet >= FP_ROOM_N / 2) { rv_z = rv_prev[0] = rv_prev[1] = 0; for (int a = 0; a < RVN; a++) rv_lp[a] = 0; memset(ap_buf, 0, sizeof ap_buf); }
     }
 
+#ifndef FP_HOST
+    if (st_on) stem_put(o, b0, b1, dl, dr, sdl, sdr, vol * (1.25f * FP_STEM_G));
+#endif
     /* the punch-in effects: the mix's memory and its heads */
     float *ol = out_l + o, *orr = out_r + o;
     int hold = frozen_mode(rd_cur.mode) || (xf < 1 && frozen_mode(rd_old.mode));

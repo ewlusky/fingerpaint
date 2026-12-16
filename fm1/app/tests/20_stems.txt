@@ -1,0 +1,56 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: the stems. A computer that records the FM-1 over USB gets eight channels:
+# the output on 1 and 2, parts 1 to 4 on 3 to 6 (each part alone, before every effect, left and right as one) and what
+# the chorus, the echo and the room add on 7 and 8. stempkN is stem N's peak since it was last asked for (0..3 the
+# parts, 4 and 5 the effects' return); usbwav records the eight channels as the computer gets them.
+wait 1300
+expect sel 0
+expect stempk0 0
+expect stempk1 0
+expect stempk4 0
+usbwav stems.wav
+# ---- part 1 alone: its line and the effects' return, no other part's
+key 7 down
+wait 300
+key 7 up
+expect stempk0 >300
+expect stempk1 0
+expect stempk2 0
+expect stempk3 0
+expect stempk4 >20
+expect stempk5 >20
+wait 2500
+# ---- part 2: its own line (part 1's tail may still ring on line 1, far under a played note)
+turn SELECT 1
+expect sel 1
+expect stempk1 0
+expect stempk0 <32768
+key 3 down
+wait 300
+key 3 up
+expect stempk1 >300
+expect stempk0 <60
+expect stempk2 0
+expect stempk3 0
+wait 1500
+# ---- part 4, the kit
+turn SELECT 2
+expect sel 3
+expect stempk3 0
+key 0 down
+wait 200
+key 0 up
+expect stempk3 >300
+expect stempk2 0
+wait 1500
+# ---- MASTER is the output's, not the stems': at 0 the lines still carry the part (a silent check can read them)
+master 0
+expect stempk0 <60
+turn SELECT -3
+expect sel 0
+key 7 down
+wait 300
+key 7 up
+expect stempk0 >300
+wait 800
+usbwavstop
+master 4096
