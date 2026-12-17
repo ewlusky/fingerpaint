@@ -68,7 +68,9 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w);   /* the aud
    begins (running: from the first loop's top; else the free clock): fp_beat_n whole beats and fp_beat_pos frames into
    the next one, fp_beat_len frames a beat. fp_lock (the player): an arp plays in time, so a first loop begins on the
    bar REC came in (as with a host) and is 1, 2, 4 or 8 whole bars long (as with a field). */
-enum { C_PHASE = C_PANIC + 1 };
+enum { C_PHASE = C_PANIC + 1,
+       C_SECTION };                   /* (1.6) a = the section the loops are to be, 0..FP_SECS-1 (below) */
+#define FP_SECS 4                     /* sections: four sets of the four parts' loops, A to D */
 #define FP_AT(step) ((step) << 2)
 #define ON_CLOCK 4                    /* C_ON flag: a note the arp put on the beat. A layer lays it where it fell (a
                                          finger's notes go in earlier by what the ear hears them late; this one is not
@@ -200,6 +202,12 @@ typedef struct {
   volatile int32_t f_n[FP_PARTS], f_note[FP_PARTS][FP_FIELD], f_step[FP_PARTS], f_steps[FP_PARTS], f_dice[FP_PARTS];
   volatile float f_w[FP_PARTS][FP_FIELD];
   volatile int32_t m_pos;              /* where the first loop's clock is in it (0..master_len-1) */
+#ifndef FP_HOST
+  /* (1.6) sections. The loops are one of four sets, A to D (C_SECTION): sec is the one that is on, and state[], len[],
+     takes[] and the rest above are its parts'. sec_next: the one asked for, which comes at the next bar line (-1:
+     none). sec_has: bit s = section s has a loop. The first loop's length (master_len) is all the sections'. */
+  volatile int32_t sec, sec_next, sec_has;
+#endif
 } fp_state_t;
 extern fp_state_t fp_st;
 

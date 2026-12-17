@@ -22,11 +22,19 @@
  *   side                    the pad's side button was pressed (the app sees it in fpm_pad.c)
  *   fxk FX K V              (1.6) effect FX's (0..15) own setting K (1..3), as its knob has it: 0..100, or a place
  *   lock FX 0|1             (1.6) KNOB 4 turned while effect FX is held: it is locked on, or lets go
+ *   section N               (1.6) the loops' section 0..3 (A to D), as FX + PRESETS asks for it
+ *   keep                    (1.6) the loops kept and loaded again, as SAVE held and a power-on do: every kept byte read
+ *                           (fp_keep_read, 256 at a time), checked (fp_keep_check) and loaded (fp_keep_load); a trace
+ *                           line "keep FRAME size N ver V check C load L"
+ *   keepfuzz N SEED         (1.6) N times: the kept bytes with a few of them changed, or cut short, checked; what the
+ *                           check lets through is loaded and played for a moment. Then the loops as they were are
+ *                           loaded again. A trace line "keepfuzz FRAME n N passed P"
  *   sustain 0|1             ARP held down, let go
  *   wait X                  let time pass: 250 (milliseconds), 2.5s, 4b (beats at the tempo now), 10k (blocks)
  *   wav FILE | wavstop      what comes out from here on, 16 bits stereo
  *   mark TEXT               a line in the trace
- *   print WHAT              a line in the trace: st (the loops), voices, field N (part N's paint), fx (the effects on,
+ *   print WHAT              a line in the trace: st (the loops), sec (1.6: the section that is on, the one asked for,
+ *                           a bit a section with a loop, the loop memory free, and 1 while every piece of it is counted right), voices, field N (part N's paint), fx (the effects on,
  *                           and those latched), time, grid N (part N's grid: pads a side, what the pad is asked to
  *                           show, the notes from the bottom left), macros (each sound's three, by name)
  * The trace also has a line for every note that starts: "on FRAME PART NOTE VEL OWN" (OWN: 1.. a touch, L a loop's
@@ -38,6 +46,7 @@
 #include "../app/fpm_engine.h"
 #include "../app/fpm_play.h"
 
+int fp_test_pool(void);                      /* (fpm_engine.c, the bench's: the loop memory's count is right) */
 static FILE *wav, *trace;
 static uint32_t frames, wav_frames;
 static int block = 256, quiet;
@@ -145,6 +154,71 @@ static void run_block(void)
     frames += (uint32_t)block;
 }
 
+/* (1.6) the loops as SAVE held keeps them: every byte, a flash page at a time */
+static uint8_t kbuf[1 << 17], kmut[1 << 17];
+static int keep_take(void)
+{
+    int size = fp_keep_size(), off = 0, n;
+    if (size <= 0 || size > (int)sizeof kbuf)
+        die("keep", "too big");
+    while (off < size && (n = fp_keep_read((uint32_t)off, kbuf + off, size - off > 256 ? 256 : size - off)) > 0)
+        off += n;
+    if (off != size)
+        die("keep", "short");
+    return size;
+}
+static void keep_trip(void)
+{
+    int size = keep_take(), ck = fp_keep_check(kbuf, size), ld = fp_keep_load(kbuf, size);
+    if (trace)
+        fprintf(trace, "keep %u size %d ver %d check %d load %d\n", frames, size, (int)kbuf[4], ck, ld);
+}
+static uint32_t krnd;
+static uint32_t krand(void) { krnd ^= krnd << 13; krnd ^= krnd >> 17; krnd ^= krnd << 5; return krnd; }
+static void keep_fuzz(int rounds, uint32_t seed)
+{
+    int size = keep_take(), passed = 0;
+    int np = kbuf[4] == 2 ? kbuf[15] : 0, rec0 = 16 + np * FP_EV_CHUNK * 8;   /* (format 2: where the parts' records begin) */
+    krnd = seed ? seed : 1u;
+    for (int k = 0; k < rounds; k++) {
+        int n = size, m = 1 + (int)(krand() % 4u);
+        memcpy(kmut, kbuf, (size_t)size);
+        while (m--) {
+            uint32_t r = krand(), where = r >> 8 & 3u;
+            int pos = where == 0 ? (int)(krand() % 16u)                         /* the header */
+                    : where == 3 || rec0 >= size ? (int)(krand() % (uint32_t)size)   /* anywhere */
+                    : rec0 + (int)(krand() % (uint32_t)(size - rec0));          /* the records */
+            uint8_t v = (uint8_t)krand();
+            kmut[pos] = (r & 7u) == 0 ? 0xFF : (r & 7u) == 1 ? 0 : (r & 7u) == 2 ? (uint8_t)(kmut[pos] + 1) : (r & 7u) == 3 ? (uint8_t)(kmut[pos] ^ (1u << (v & 7))) : v;
+        }
+        if ((krand() & 15u) == 0)
+            n = (int)(krand() % (uint32_t)(size + 1));
+        if (!fp_keep_check(kmut, n))
+            continue;
+        passed++;
+        if (!fp_keep_load(kmut, n))
+            die("keepfuzz", "checked, not loaded");
+        for (int sc = 0; sc < FP_SECS; sc++) {       /* each section played for a moment, with a layer begun and undone */
+            fp_send(C_SECTION, sc, 0, 0, 0, 0);
+            run_block();
+            fp_send(C_PLAY, 0, 0, 0, 0, 0);
+            for (int b = 0; b < 3; b++)
+                run_block();
+            fp_send(C_REC, (int)(krand() & 3u), 0, 0, 0, 0);
+            run_block();
+            fp_send(C_STOP, 0, 0, 0, 0, 0);
+            run_block();
+            if (!fp_test_pool())
+                die("keepfuzz", "the loop memory's count is off");
+        }
+    }
+    if (!fp_keep_load(kbuf, size))
+        die("keepfuzz", "the loops as they were did not load");
+    run_block();
+    if (trace)
+        fprintf(trace, "keepfuzz %u n %d passed %d\n", frames, rounds, passed);
+}
+
 static void wait_for(const char *s)
 {
     char *e;
@@ -231,6 +305,9 @@ static void print(const char *what, const char *arg)
             fprintf(trace, " | %d %d %d %d %d", fp_st.state[i], fp_st.len[i], fp_st.takes[i], fp_st.events[i],
                     fp_prm.part[i].mute);
         fprintf(trace, "\n");
+    } else if (!strcmp(what, "sec")) {
+        fprintf(trace, "sec %u on %d next %d has %d free %d pool %d\n", frames, (int)fp_st.sec, (int)fp_st.sec_next,
+                (int)fp_st.sec_has, (int)fp_st.ev_free, fp_test_pool());
     } else if (!strcmp(what, "voices")) {
         fprintf(trace, "voices %u %d", frames, fp_st.voices);
         for (int i = 0; i < FP_VOICES; i++)
@@ -365,6 +442,9 @@ int main(int argc, char **argv)
             stw_head(stw, 0);
         }
         else if (!strcmp(a[0], "stemsstop")) stw_stop();
+        else if (!strcmp(a[0], "section") && n >= 2) fpp_post(PE_SECTION, atoi(a[1]), 0);
+        else if (!strcmp(a[0], "keep")) keep_trip();
+        else if (!strcmp(a[0], "keepfuzz") && n >= 3) keep_fuzz(atoi(a[1]), (uint32_t)strtoul(a[2], 0, 0));
         else if (!strcmp(a[0], "mark")) { if (trace) fprintf(trace, "mark %u %s\n", frames, a[1] ? a[1] : ""); }
         else if (!strcmp(a[0], "print") && n >= 2) print(a[1], a[2]);
         else die("what is", a[0]);

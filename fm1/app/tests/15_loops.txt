@@ -1,7 +1,8 @@
 # FINGERPAINT FM-1 1.6 in the host simulator: LOOPS, the seventh way to play, and the side button tapped twice.
 # The keys play; the Lightpad is the loop pedal, as ROLI Studio's drum grid shows its loop slots: a column a part, from
 # the top LOOP (as the part's loop button: record, play, a new layer; held a second, the last layer off), MUTE, LAYER
-# OFF, LAYER BACK and the part the keys play; the fifth column's top square PLAY / STOP. Every square from C3 (note 48,
+# OFF, LAYER BACK and the part the keys play; the fifth column's top square PLAY / STOP, and under it the four sections,
+# A at the top (23_sections). Every square from C3 (note 48,
 # the bottom left one): square = note - 48. The side button: a tap the next part and held the effects, as before; two
 # taps (the second within 350 ms) go back to the part it left and on to the next way to play, as ARP does.
 # (The pad linked and FINGERPAINT GRID running as in 12_fxpad.)
@@ -171,10 +172,13 @@ expect padlook5 5
 expect padlook3 1
 expect padlook0 0
 expect padrgb0 0xFF43A3
-expect padlook4 1
-expect padrgb4 0
+# the fifth column under PLAY: the sections. A is on (solid), B to D have no loop (outlines); violet C090FF as the LEDs get it
 expect padlook19 1
-expect padrgb19 0
+expect padrgb19 0xC081FF
+expect padlook14 2
+expect padlook9 2
+expect padlook4 2
+expect padrgb4 0xC081FF
 # part 1's LOOP square (top left, note 68): it records, blinking red, and the keys play part 1 now
 usbh midi 91 44 64
 wait 40
@@ -272,16 +276,77 @@ wait 60
 expect takes0 0
 expect state0 0
 expect padlook20 2
-# (holding part 1's LOOP square made it the part the keys play.) The fifth column's other squares do nothing
+# (holding part 1's LOOP square made it the part the keys play.) The fifth column's other squares are the sections.
+# With no loop anywhere one is the loops at once: C (note 57), then A again (note 67)
 expect sel 0
+expect sec 0
 usbh midi 96 39 64
 wait 40
+expect loopsheld 512
 usbh midi 86 39 40
 wait 40
+expect sec 2
+expect padlook9 1
+expect padlook19 2
 expect running 1
 expect sel 0
 expect state0 0
 expect fingers 0
+usbh midi 96 43 64
+wait 40
+usbh midi 86 43 40
+wait 40
+expect sec 0
+expect padlook19 1
+expect padlook9 2
+# a loop on part 1, playing: B (note 62) blinks until the bar line, then is on, a copy of A's loop; A has loops (a gradient)
+usbh midi 91 44 64
+wait 40
+usbh midi 81 44 40
+key 7 down
+wait 200
+key 7 up
+wait 300
+usbh midi 91 44 64
+wait 40
+usbh midi 81 44 40
+wait 60
+expect state0 2
+expect running 1
+usbh midi 96 3E 64
+wait 40
+usbh midi 86 3E 40
+wait 20
+expect secnext 1
+expect sec 0
+expect padlook14 4
+wait 800
+expect sec 1
+expect secnext -1
+expect padlook14 1
+expect padlook19 0
+expect state0 2
+expect takes0 1
+shot loops_sections.png
+# A again at the bar line, and every section's loops gone (FX + PLAY twice): as it was
+usbh midi 96 43 64
+wait 40
+usbh midi 86 43 40
+wait 800
+expect sec 0
+expect padlook19 1
+expect padlook14 0
+press FX
+wait 20
+tap PLAY
+wait 20
+tap PLAY
+release FX
+wait 50
+expect looplen 0
+expect sechas 0
+expect padlook14 2
+expect state0 0
 # the side button held on LOOPS: the effects (4 x 4), back to the loops when it comes up
 side down
 wait 400

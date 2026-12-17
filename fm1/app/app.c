@@ -1138,7 +1138,9 @@ static uint32_t fa_grid_w[25];                   /* the last screen sent, by the
 /* 1.6, LOOPS: a square's colour and look (sq: 0 = the bottom left one), in the pad's part colours or the screen's. A
  * column a part, from the top: LOOP as its loop button (empty: an outline; recording: blinking red; a new layer: pulsing
  * orange; playing: solid; stopped: a gradient), MUTE (red while muted), LAYER OFF and LAYER BACK (an outline while there
- * is a layer to take off or put back, else dark), and the part (bright while the keys play it). The fifth column's top
+ * is a layer to take off or put back, else dark), and the part (bright while the keys play it). Under PLAY / STOP the
+ * four sections, A at the top (the one that is on solid, one that comes at the bar line blinking, one that has loops a
+ * gradient, an empty one an outline). The fifth column's top
  * square is PLAY / STOP (green: solid while the loops play, an outline while they wait, dark with none), the rest dark. */
 static const uint32_t FA_SCOL[FP_PARTS] = { 0xFF606E, 0xFFBE40, 0x5AE196, 0x64AAFF };   /* (the screen's: FA_RGB) */
 static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
@@ -1146,8 +1148,11 @@ static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
     int row = sq / 5, col = sq % 5, st;
     uint32_t pc;
     if (col == 4) {
-        if (row != FPP_LQ_LOOP)
-            return FGRID_OWN | FGRID_LOOK(FGRID_SOLID);
+        if (row != FPP_LQ_LOOP) {            /* (1.6) the sections */
+            int sc = FPP_LQ_MUTE - row;
+            return FGRID_OWN | FGRID_LOOK(sc == fp_st.sec_next ? FGRID_BLINK : sc == fp_st.sec ? FGRID_SOLID
+                                          : fp_st.sec_has >> sc & 1 ? FGRID_GRADIENT : FGRID_OUTLINE) | 0xC090FFu;
+        }
         return FGRID_OWN | FGRID_LOOK(fpp_st.phrase || (fp_st.running && fp_st.master_len > 0) ? FGRID_SOLID
                                       : fp_st.master_len <= 0 ? FGRID_DARK : FGRID_OUTLINE) | 0x3CE070u;
     }
@@ -1784,6 +1789,13 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         fa_post(PE_SELECT, clamp(sel + e, 0, FP_PARTS - 1), 0);
     } else if (enc == EN_ALGO) {
         fa_kpage(e);
+    } else if (enc == EN_PRESET && (fa_ui.btn >> B_FX & 1u)) {   /* (1.6) FX held: the loops' section, A to D */
+        static uint32_t want_t;
+        static int32_t want;
+        int32_t base = now - want_t < 400u ? want : fp_st.sec_next >= 0 ? fp_st.sec_next : fp_st.sec;   /* (clicks in a row count on) */
+        want = clamp(base + e, 0, FP_SECS - 1);
+        want_t = now;
+        fa_post(PE_SECTION, (int)want, 0);
     } else if (enc == EN_PRESET) {
         fa_part_t *p = &fa_set.part[sel];
         int32_t v = clamp((int32_t)p->sound + e, 0, FP_SOUNDS - 1);
@@ -2203,6 +2215,9 @@ static void fa_loops_scene(void)
                 int k;
                 for (k = 0; k < 6; k++)
                     cv_rect(cx - 2 + k, cy - 5 + k, 1, 11 - 2 * k, ink);
+            } else {                     /* (1.6) the sections: A to D */
+                char t[2] = { (char)('A' + FPP_LQ_MUTE - r), 0 };
+                cv_text(cx - (int32_t)text_w(&FONT_XS, t) / 2, cy - 7, &FONT_XS, t, ink);
             }
         } else if (r == FPP_LQ_LOOP) {
             fa_disc(cx, cy, 4, ink);
@@ -2562,12 +2577,23 @@ static void fa_draw_status(uint32_t now, int all)
     if (fa_ui.page == FA_PG_SETUP) {
         fa_ts(&b, fa_dirty ? "SAVE KEEPS IT" : "HOME: BACK");
     } else {
+        if (fp_st.master_len > 0 || fp_st.sec > 0 || fp_st.sec_next >= 0) {   /* (1.6) the loops' section: "B", or "A>B" until the bar line */
+            char t[2] = { (char)('A' + (fp_st.sec & 3)), 0 };
+            fa_ts(&b, t);
+            if (fp_st.sec_next >= 0) {
+                t[0] = (char)('A' + (fp_st.sec_next & 3));
+                fa_ts(&b, ">");
+                fa_ts(&b, t);
+            }
+            if (bpm)
+                fa_ts(&b, "  ");
+        }
         if (bpm) {
             fa_ti(&b, bpm);
             fa_ts(&b, " BPM");
         }
         if (fa_set.octave) {
-            fa_ts(&b, bpm ? "  OCT " : "OCT ");
+            fa_ts(&b, b.t[0] ? "  OCT " : "OCT ");
             fa_tsigned(&b, fa_set.octave);
         }
     }
@@ -3227,6 +3253,12 @@ int app_expect(const char *what, int *got)
         *got = (int)fa_side_doubles;
     else if (!strcmp(what, "sidetaps"))             /* its taps the player took as the next part */
         *got = (int)fpp_st.side_taps;
+    else if (!strcmp(what, "sec"))                  /* (1.6) the loops' section (0 = A), */
+        *got = fp_st.sec;
+    else if (!strcmp(what, "secnext"))              /*   the one that comes at the bar line (-1: none), */
+        *got = fp_st.sec_next;
+    else if (!strcmp(what, "sechas"))               /*   a bit a section that has a loop */
+        *got = fp_st.sec_has;
     else if (!strcmp(what, "loopsheld"))            /* LOOPS: the squares a finger holds (a bit each) */
         *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */

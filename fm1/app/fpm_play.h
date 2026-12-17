@@ -20,7 +20,7 @@ enum { FPM_DUO,                       /* the pad and the keys both play */
        FPM_FIELD,                     /* the pad and the keys play and paint: what they play goes into the part's field, which plays on */
        FPM_FXPAD,                     /* 1.5: the keys play; the pad is four XY effect zones (fp_xy: Studio's effects screen) */
        FPM_LOOPS,                     /* 1.6: the keys play; the pad is the loop pedal: a column a part (from the top LOOP,
-                                         MUTE, LAYER OFF, LAYER BACK, the part the keys play), the fifth column's top PLAY */
+                                         MUTE, LAYER OFF, LAYER BACK, the part the keys play), the fifth column PLAY and the sections A to D */
        FPM_MODES };
 #define FPP_LOOPS_BASE 48             /* LOOPS: the pad's 5 x 5 of every note from C3 (key 0, octave 0): square = note - 48 */
 enum { FPP_LQ_LOOP = 4, FPP_LQ_MUTE = 3, FPP_LQ_OFF = 2, FPP_LQ_BACK = 1, FPP_LQ_PART = 0 };   /* LOOPS: a column's rows */
@@ -90,7 +90,8 @@ enum { PE_KEY = 1,                    /* a = key 0..26 (0 = F3), b = velocity 1.
        PE_SIDE_HOLD,                  /* 1.4, FINGERPAINT GRID on the pad: a = 1 the side button down (the pad's squares are the
                                          effects while it is held), 0 up (b = how long it was held, in 4 ms steps up to 255:
                                          a press under 0.3 s with no effect touched is the next part) */
-       PE_FX_LOCK };                  /* 1.6: a = an effect 0..15, b = 1 it is locked on (it stays when its key is let go), 0 it lets go */
+       PE_FX_LOCK,                    /* 1.6: a = an effect 0..15, b = 1 it is locked on (it stays when its key is let go), 0 it lets go */
+       PE_SECTION };                  /* 1.6: a = the loops' section, 0..3 (A to D): at once, or at the next bar line while they play */
 #define FPP_SIDE_TAP 75               /* (PE_SIDE_HOLD's b: under 0.3 s, a tap. 1.6: b was ms in a byte, so a long hold could
                                          wrap round and count as a tap) */
 enum { PB_FX,                         /* held: the keys work as in PAINT (white = effects, black = loops) */
@@ -107,7 +108,7 @@ enum { TM_STRIKE, TM_PRESS, TM_GLIDE, TM_SLIDE, TM_LIFT, TM_COUNT };
 enum { SAY_NONE, SAY_MUTED, SAY_UNMUTED, SAY_MEMORY_FULL, SAY_8_LAYERS, SAY_NOTHING_OFF, SAY_TAKE_CANCELLED, SAY_LAYER_OFF,
        SAY_LAYER_BACK, SAY_NOTHING_BACK, SAY_PART_CLEARED, SAY_PART_EMPTY, SAY_CLEAR_ALL_ASK, SAY_ALL_CLEARED,
        SAY_LATCHED, SAY_LATCH_OFF, SAY_FX_OFF, SAY_FULL_CLOSED, SAY_GRID, SAY_GRID_SET, SAY_PLAY, SAY_STOP, SAY_NO_LOOPS,
-       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_PHRASE, SAY_REC_BAR, SAY_COUNT };   /* (SAY_XY_*: arg = the zone;
+       SAY_FIELD_CLEARED, SAY_SIDE, SAY_SUSTAIN, SAY_XY_LATCHED, SAY_XY_OFF, SAY_PHRASE, SAY_REC_BAR, SAY_SECTION, SAY_COUNT };   /* (SAY_XY_*: arg = the zone;
                                          SAY_REC_BAR, 1.6: an arp plays, so a first loop's REC waits for the bar) */
 typedef struct {
   volatile int32_t layout;            /* LY_*: the pad's grid as the picture shows it */
