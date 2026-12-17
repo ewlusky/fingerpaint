@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-345 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-four scripts press the
+365 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-five scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -37,12 +37,39 @@ small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a pl
 side button twice, and the FM-1's keys play while the Lightpad shows the four parts' loops, as ROLI Studio's drum grid
 shows its loop slots: a column a part, from the top **LOOP** (the part's loop button: record, play, a new layer; held a
 second, the last layer off), **MUTE**, **LAYER OFF**, **LAYER BACK** and the **part** the keys play, and in the fifth
-column's top square **PLAY / STOP**. The squares show what they would do: an empty loop is an outline in its part's
+column's top square **PLAY / STOP**, with the four sections **A** to **D** under it (violet: the one that is on lit, one
+that comes at the bar line blinking, one with loops dim, an empty one an outline). The squares show what they would do: an empty loop is an outline in its part's
 colour, a recording one blinks red, a new layer pulses orange, a playing loop is lit (a gradient while stopped), a
 muted part's MUTE is red, LAYER OFF and LAYER BACK light only when there is a layer to take off or put back, and the
 part the keys play is the bright one. The FM-1's screen shows the same squares with what each does (a dot, M, -1, +1,
 the part's number, PLAY or STOP), a square under a finger framed in white. Holding the side button is still the
 sixteen effects, a tap still the next part.
+
+**Sections: four sets of loops, A to D.** The loops you record are section **A**. Hold **FX** and turn **PRESETS**
+(or, in LOOPS, press one of the four squares under PLAY / STOP on the pad) and the loops are section **B**, **C** or
+**D**: each section has its own loops for the four parts, so a verse, a chorus and a break can sit side by side and you
+move between them as you play.
+
+- **It comes on the bar line.** While the loops play, the section you ask for waits for the next bar line of the first
+  loop (a first loop of fewer than four beats: its top), and plays from its top there. Beside the tempo the screen
+  says **A>B** until then, and the pad's square blinks. Ask for the section that is on and the one that waited is called
+  off. With the loops stopped a section is the loops at once, and PLAY plays it.
+- **A new section starts as a copy.** A section with no loop in it yet starts as a copy of the one you leave, so the
+  music goes on: take a part out (FX + REC), play another into it, add a layer. What you change in one section does
+  not change the other. A copy takes no loop memory until one of the two is played into, and then only the piece the
+  new notes go into.
+- **One tempo.** The first loop's length is every section's: a loop recorded in any section is as long as the first,
+  or 2, 4 or 8 times it. The sounds, the knobs and the mutes belong to the parts, not to a section.
+- **What a section change ends.** A layer being recorded is laid when its section goes, at the bar line, and a layer
+  taken off can no longer be brought back there (SEQ) once you have left.
+- **Kept with the loops.** SAVE held keeps every section's loops and the section that was on, and the backup file on a
+  computer holds them all. With loops in section A alone the kept bytes are what 1.4 and 1.5 write and read, so going
+  back to an older FINGERPAINT keeps them; with a loop in another section an older version reads no loops from them.
+- **FX + PLAY twice** empties every section and goes back to A.
+
+Checked on the bench (the switch lands within a millisecond of the bar line; a copy plays as its original, note for
+note; a kept set comes back to the frame; 4000 damaged backups are refused or load safely) and in the simulator. Not
+yet played on an FM-1.
 
 **Every effect has settings of its own, and a lock.** Hold an effect (FX and its white key, its key alone in PAINT, or
 its square on the pad) and the four knobs are that effect's: **KNOB 1 to 3** its three settings, **KNOB 4** its lock. A
@@ -356,8 +383,10 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
    back.
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap locks it on, and
    while you hold it the four knobs are its own (1.6).
-6. **ARP** changes who plays what: see "Seven ways to play".
-7. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
+6. **Hold FX and turn PRESETS** for section B (1.6): at the next bar line the loops play on as a copy, yours to change,
+   and FX + PRESETS back is section A as you left it.
+7. **ARP** changes who plays what: see "Seven ways to play".
+8. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
    playing them by itself. That is the dice: see "The dice".
 
 ## Seven ways to play
@@ -370,7 +399,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
 | **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
 | **FX PAD** | four XY effects, a zone a quarter: a finger brings its effect in, moving and pressing play it ("New in 1.5") | play the notes |
-| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right ("Coming in 1.6") | play the selected part |
+| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right and the sections A to D under it ("Coming in 1.6") | play the selected part |
 
 ## The dice
 
@@ -495,12 +524,12 @@ The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; no
 | OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
-| PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again. |
+| PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
 | SEQ | The layer taken off comes back. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at its own DEPTH, and pressing harder on its key takes it deeper; while one is held, KNOB 1 to 3 are its settings and KNOB 4 its lock (1.6). Tapped alone: the locked effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
-| PRESETS | The selected part's sound. |
+| PRESETS | The selected part's sound. With **FX** held: the loops' section, A to D (1.6). |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. While an effect is held: its own three settings and its lock (1.6). |
 | HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
 | The pad's side button | The next part (a Lightpad set up by FINGERPAINT). Held: the pad's squares are the sixteen effects. Tapped twice: the next way to play, as ARP (1.6). |
@@ -549,8 +578,8 @@ The pad's picture is on the left: its grid with the scale lit (a kit: its sixtee
 dot for every note that sounds, as big as it is pressed, moved by its glide, in its part's colour, and the paint it
 leaves; a frame round every note of a field, as bright as the note is heavy. The four parts are beside it: sound,
 what the part does (EMPTY, REC, LOOP x3, LAYER 4, FIELD, LOOP + FIELD, MUTED), where the loop or the field's phrase
-is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the tempo and the
-keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
+is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the loops' section
+(1.6: A to D, A>B while B waits for the bar line), the tempo and the keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
 time the firmware plays fewer voices at once (MAX 8, say) and gives them back when there is room. In FX PAD the pad's
 picture is its four zones, named, each in its effect's colour and brighter as the effect comes in, a white dot where the
 finger is (as big as it presses), a latched zone framed in white. While an effect sounds (1.6), the header shows a
@@ -601,7 +630,9 @@ files in Chrome or Edge, or with M-VAVE's own updater. Its identity is `FM-1_953
 ## Build
 
 `fm1/build.sh check` builds the sound engine and the player for the bench (`fm1/test/fphost.c`: a C compiler and
-Python 3 with numpy, nothing else) and runs `fm1/test/check.py`, which plays scripts through them and listens.
+Python 3 with numpy, nothing else) and runs `fm1/test/check.py`, which plays scripts through them and listens. (One
+group of checks, `sections`, builds the bench a second time with the compiler's address checker, `-fsanitize=address,undefined`,
+which gcc and clang bring along.)
 
 `fm1/build.sh host` builds the app for fm1-base's host simulator (a C compiler, Python 3 with Pillow) and runs the
 scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in `fm1/out/host/`. The last picture of

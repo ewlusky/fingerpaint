@@ -31,6 +31,10 @@ What it holds the build to:
   levels   (1.6) one touch is as loud on every sound (the loudest 400 ms, K-weighted), a kit 1.5 LU over
   arcade   (1.6) KIT ARCADE, the sampled kit: each square its sample at its rate, as loud as KIT 808's drum there, the
            glide its pitch, SLIDE down shorter and darker, a hard press rolls, KICK, SNAP and GRIT
+  sections (1.6) the loops' four sections: one asked for while the loops play comes on the bar line, from its top, as a
+           copy of the one left that takes no loop memory until it is played into; kept and loaded they come back to
+           the frame, loops in A alone in 1.4's format; and the kept bytes changed at random 4000 times, under the
+           compiler's address and undefined-behaviour checkers, are refused or load and play inside their memory
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -1772,7 +1776,152 @@ def check_arcade():
     ok(len(b) == 6000 and np.abs(a - b).max() < 2.5 / 32768, "arcade: two hits of a drum are the same hit, to the sample", "%.6f apart" % (np.abs(a - b).max() if len(b) == 6000 else -1))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade)]
+# ---- (1.6) sections: four sets of the loops, a switch on the bar line, a copy that takes no memory, kept with the loops ----
+SEC_X, SEC_Y, SEC_Z = 60, 64, 67                     # (keys 7, 11 and 14 of part 1)
+
+
+def sec_base(more=()):
+    """a loop of two bars (4.8 s: eight beats at 100) on part 1: a note at its top and one just after its second bar line"""
+    return ["set sound0 %d" % ix("GLASS KEYS"), "set echo 0", "set reverb 0", "tap PART1", "wait 30", "tap REC", "wait 5",
+            "key 7 100", "wait 100", "key 7 0", "wait 2400", "key 11 100", "wait 100", "key 11 0", "wait 2190", "tap REC",
+            "mark closed", "wait 50", "print st"] + list(more)
+
+
+def sec_loop_notes(tr, frm=0, to=1 << 62):
+    return [(f, n) for f, n, _ in notes(tr, "L", 0) if frm <= f < to]
+
+
+SEC_POOL = []                                        # (every look at the loop memory's count: 1 = right)
+
+
+def sec_line(tr, i):
+    f = lines(tr, "sec")[i]
+    SEC_POOL.extend(int(x[11]) for x in lines(tr, "sec"))
+    return {"at": int(f[1]), "on": int(f[3]), "next": int(f[5]), "has": int(f[7]), "free": int(f[9])}
+
+
+def build_san():
+    """the bench with the address and undefined-behaviour checkers (the kept loops' bytes changed at random: nothing may
+    reach outside its memory)"""
+    cc = os.environ.get("CC", "cc")
+    host = HOST + "_san"
+    cmd = [cc, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DFP_TEST_TRACE", "-o", host,
+           os.path.join(HERE, "fphost.c"), os.path.join(APP, "fpm_engine.c"), os.path.join(APP, "fpm_play.c")]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return host if r.returncode == 0 else None
+
+
+def check_sections():
+    # a section asked for while the loops play comes on the next bar line, from its top, as a copy of the one left
+    _, tr = run(sec_base(["wait 600", "print sec", "section 1", "wait 20", "print sec", "mark asked", "wait 2500", "print sec",
+                          "wait 5200", "print st"]), "sec0")
+    st = lines(tr, "st")[0]
+    M, beats = int(st[5]), int(st[7])
+    touch = [f for f, n, _ in notes(tr, "T", 0)]
+    L = sec_loop_notes(tr)
+    asked = marks(tr)["asked"]
+    first = L[0][0]                                  # the top note's first time round (the loop's second round)
+    after = [(f - first, n) for f, n in L if f > asked]
+    ok(beats == 8 and abs(M - 4.8 * SR) < 2000, "sections: the bench's loop is two bars, eight beats", "%d frames, %d beats" % (M, beats))
+    s0, s1, s2 = sec_line(tr, 0), sec_line(tr, 1), sec_line(tr, 2)
+    ok((s0["on"], s0["next"], s0["has"]) == (0, -1, 1) and (s1["on"], s1["next"]) == (0, 1) and (s2["on"], s2["next"], s2["has"]) == (1, -1, 3),
+       "sections: asked for while the loops play, B waits, and then is the loops", "%s %s %s" % (s0, s1, s2))
+    ok(len(after) >= 3 and after[0][1] == SEC_X and abs(after[0][0] - M / 2) <= 32,
+       "sections: it comes on the bar line, from its top (the top's note half a loop after A's, not the second bar's)",
+       "%s, half a loop is %d" % (after[:3], M // 2))
+    ok(len(after) >= 3 and after[1][1] == SEC_Y and abs(after[1][0] - after[0][0] - (touch[1] - touch[0])) <= 320 and after[2][1] == SEC_X
+       and abs(after[2][0] - after[0][0] - M) <= 32, "sections: and plays on as the loop it was copied from, round after round", "%s" % (after[:4],))
+    ok(s2["free"] == s0["free"], "sections: the copy takes no loop memory", "%d before, %d after" % (s0["free"], s2["free"]))
+    ok(int(lines(tr, "st")[1][11]) == 2 and int(lines(tr, "st")[1][13]) == 1, "sections: B's part plays, with A's one layer")
+
+    # a layer played into B is B's alone: A is as it was, and B has taken one piece of loop memory for its own
+    dub = ["wait 600", "section 1", "wait 2500", "print sec", "tap REC", "wait 30", "key 14 100", "wait 100", "key 14 0", "wait 4800", "tap REC",
+           "wait 100", "print sec", "print st", "mark dubbed", "wait 5000", "section 0", "mark toa", "wait 4900", "mark ina", "wait 9700",
+           "print sec", "print st", "section 1", "mark tob", "wait 4900", "mark inb", "wait 9700", "print sec"]
+    _, tr = run(sec_base(dub), "sec1")
+    m = marks(tr)
+    inb0 = {n for f, n in sec_loop_notes(tr, m["dubbed"], m["toa"])}
+    ina = {n for f, n in sec_loop_notes(tr, m["ina"], m["tob"])}
+    inb = {n for f, n in sec_loop_notes(tr, m["inb"])}
+    s0, s1, s2 = sec_line(tr, 0), sec_line(tr, 1), sec_line(tr, 2)
+    ok(inb0 == {SEC_X, SEC_Y, SEC_Z} and ina == {SEC_X, SEC_Y} and inb == {SEC_X, SEC_Y, SEC_Z},
+       "sections: a layer played into B is B's alone, and is there when B comes back", "B %s, A %s, B %s" % (sorted(inb0), sorted(ina), sorted(inb)))
+    ok(s1["free"] == s0["free"] - 64 and s2["free"] == s1["free"], "sections: B takes a piece of loop memory when it is played into, not before",
+       "%d, then %d" % (s0["free"], s1["free"]))
+    ok(int(lines(tr, "st")[1][13]) == 2 and int(lines(tr, "st")[2][13]) == 1 and (s2["on"], s2["has"]) == (0, 3), "sections: B has two layers, A its one")
+
+    # stopped, a section is the loops at once; and a first loop still being recorded closes when a section is asked for
+    _, tr = run(sec_base(["tap PLAY", "wait 100", "section 2", "wait 20", "print sec", "print st", "tap PLAY", "wait 300", "print st"]), "sec2")
+    s0 = sec_line(tr, 0)
+    ok((s0["on"], s0["next"], s0["has"]) == (2, -1, 5) and int(lines(tr, "st")[1][3]) == 0 and int(lines(tr, "st")[2][3]) == 1,
+       "sections: with the loops stopped a section is the loops at once, and PLAY plays it", "%s" % s0)
+    _, tr = run(["set sound0 %d" % ix("GLASS KEYS"), "tap PART1", "wait 30", "tap REC", "wait 5", "key 7 100", "wait 100", "key 7 0", "wait 1500",
+                 "section 3", "mark asked", "wait 20", "print sec", "print st", "wait 4000"], "sec3")
+    s0, st = sec_line(tr, 0), lines(tr, "st")[0]
+    L = sec_loop_notes(tr)
+    ok((s0["on"], s0["has"]) == (3, 9) and int(st[5]) > 60000 and int(st[11]) == 2 and len(L) >= 2 and abs(L[0][0] - marks(tr)["asked"]) < 1200
+       and abs(L[1][0] - L[0][0] - int(st[5])) <= 32,
+       "sections: a first loop being recorded closes where a section is asked for, and the section plays it from its top", "%s %s %s" % (s0, st[5], L[:2]))
+
+    # a layer being played when the section goes is laid in the section left (the one gone to copies it with the rest)
+    _, tr = run(sec_base(["wait 300", "tap REC", "wait 30", "key 14 100", "wait 100", "key 14 0", "wait 200", "section 1", "wait 2500", "print st",
+                          "section 0", "wait 2500", "print st"]), "sec4")
+    ok(int(lines(tr, "st")[1][13]) == 2 and int(lines(tr, "st")[2][13]) == 2 and int(lines(tr, "st")[1][11]) == 2,
+       "sections: a layer being played is laid when its section goes, at the bar line")
+
+    # kept and loaded again: every section's loops as they were, the shared pieces shared again; A alone is 1.4's format
+    def heard(sections):
+        o = []
+        for s in sections:
+            o += ["section %d" % s, "wait 20", "mark p%d" % s, "tap PLAY", "wait 4900", "tap PLAY", "wait 300", "mark q%d" % s]
+        return o
+    made = ["wait 600", "section 1", "wait 2500", "tap REC", "wait 30", "key 14 100", "wait 100", "key 14 0", "wait 4800", "tap REC", "wait 2500",
+            "section 2", "wait 2500", "tap PLAY", "wait 300", "print sec"]
+    def rounds_of(tr, secs):
+        m = marks(tr)
+        return [[(f - m["p%d" % s], n) for f, n in sec_loop_notes(tr, m["p%d" % s], m["q%d" % s])] for s in secs]
+    _, t0 = run(sec_base(made + heard([0, 1, 2])), "sec5")
+    _, t1 = run(sec_base(made + ["keep", "wait 20", "print sec", "print st"] + heard([0, 1, 2])), "sec6")
+    k = lines(t1, "keep")[0]
+    r0, r1 = rounds_of(t0, [0, 1, 2]), rounds_of(t1, [0, 1, 2])
+    a, b = sec_line(t1, 0), sec_line(t1, 1)
+    ok(k[5] == "2" and k[7] == "1" and k[9] == "1" and (b["on"], b["has"], b["free"]) == (a["on"], a["has"], a["free"]) and lines(t1, "st")[1][3] == "0",
+       "sections: kept and loaded, the sections are there again, stopped, in the section that was on, in the memory they took", "%s, %s, %s" % (k, a, b))
+    ok(r0 == r1 and len(r0[0]) == 3 and len(r0[1]) == 4 and len(r0[2]) == 4, "sections: and each plays as it did, to the frame", "%s / %s" % (r0, r1))
+    _, t2 = run(sec_base(["tap PLAY", "wait 300", "keep", "wait 20", "print sec"]), "sec7")
+    k = lines(t2, "keep")[0]
+    ok(k[5] == "1" and k[7] == "1" and k[9] == "1" and int(k[3]) == 16 + 20 + 20 + 16 + 8 * int(lines(t2, "st")[0][14]),
+       "sections: loops in A alone are kept in 1.4's format (a header, the part's record, layer, lap and touches)", "%s" % k)
+
+    # every loop gone (FX + PLAY twice): all the loop memory is free again, and it is A
+    _, tr = run(sec_base(made + ["btn FX 1", "tap PLAY", "wait 30", "tap PLAY", "btn FX 0", "wait 50", "print sec", "print st"]), "sec8")
+    s0 = sec_line(tr, 1)
+    ok((s0["on"], s0["has"], s0["free"]) == (0, 0, 9600) and int(lines(tr, "st")[1][5]) == 0, "sections: FX + PLAY twice empties every section, and all the loop memory is free", "%s" % s0)
+
+    # the kept bytes changed at random, 4000 times, under the address and undefined-behaviour checkers: what the check
+    # lets through loads and plays, nothing reaches outside its memory, and no piece of loop memory is lost
+    san = build_san()
+    if san is None:
+        ok(False, "sections: the bench builds with the address checker")
+    else:
+        fz = made + ["print sec", "keepfuzz 4000 20261217", "print sec", "btn FX 1", "tap PLAY", "wait 30", "tap PLAY", "btn FX 0", "wait 50", "print sec"]
+        p = os.path.join(OUT, "sec9")
+        open(p + ".txt", "w").write("\n".join(sec_base(fz)) + "\n")
+        r = subprocess.run([san, p + ".txt", "-o", p + ".wav", "-t", p + ".trace", "-q"], capture_output=True, text=True)
+        tr = open(p + ".trace").read().splitlines() if os.path.exists(p + ".trace") else []
+        fzl = lines(tr, "keepfuzz")
+        ok(r.returncode == 0 and len(fzl) == 1, "sections: 4000 kept images changed at random are refused or load and play, inside their memory",
+           (r.stderr or "")[-400:])
+        if r.returncode == 0 and len(fzl) == 1:
+            a, b, c = sec_line(tr, 1), sec_line(tr, 2), sec_line(tr, 3)
+            ok(b["free"] == a["free"] and b["has"] == a["has"] and c["free"] == 9600, "sections: and afterwards no piece of loop memory is lost",
+               "%s passed the check; %s %s %s" % (fzl[0][5], a, b, c))
+            ok(int(fzl[0][5]) > 100, "sections: (hundreds of the changed images pass the check, so loading and playing them was tried)", fzl[0][5])
+    ok(len(SEC_POOL) > 20 and all(x == 1 for x in SEC_POOL), "sections: at every look each piece of loop memory is free or held as often as it is counted",
+       "%d of %d" % (sum(SEC_POOL), len(SEC_POOL)))
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

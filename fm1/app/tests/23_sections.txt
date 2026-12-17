@@ -1,0 +1,219 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: sections. The loops are one of four sets, A to D: FX + PRESETS turned (or,
+# with a pad, the squares under PLAY in LOOPS: 15_loops). Stopped, or with no loop anywhere, a section is the loops at
+# once; while they play, at the next bar line, from its top. A section that has no loop when it is gone to starts as a
+# copy of the one left, and the copy takes no loop memory until one of the two is played into. SAVE held keeps every
+# section's loops (the pieces two sections share once), and FX + PLAY twice empties them all.
+wait 700
+master 4096
+expect sec 0
+expect secnext -1
+expect sechas 0
+expect sound0 0
+expect evfree 9600
+# with nothing recorded: B at once, empty; PRESETS with FX held does not change the sound; and A again
+listen
+press FX
+turn PRESET 1
+release FX
+wait 30
+said SECTION B
+expect sec 1
+expect secnext -1
+expect sechas 0
+expect sound0 0
+press FX
+turn PRESET -1
+release FX
+wait 30
+expect sec 0
+# FX let go after it is no tap of FX (the locked effects stay), and PRESETS alone is still the sound
+turn PRESET 1
+wait 30
+expect sound0 1
+turn PRESET -1
+wait 30
+expect sound0 0
+# a loop in A, on part 3: two notes
+tap LFO
+tap REC
+wait 30
+tapkey 7
+wait 300
+tapkey 11
+wait 300
+tap REC
+wait 30
+expect state2 2
+expect running 1
+expect sechas 1
+expect evfree 9536
+expect looplen 39168
+# B while they play: asked for, it waits for the bar line (this loop has two beats: its top)
+listen
+press FX
+turn PRESET 1
+release FX
+wait 20
+said SECTION B COPY AT THE BAR
+expect secnext 1
+expect sec 0
+shot waiting.png
+# asked for A again meanwhile: it stays
+listen
+press FX
+turn PRESET -1
+release FX
+wait 20
+said SECTION A STAYS
+expect secnext -1
+expect sec 0
+# and B after all: at the top it is the loops, a copy of A's (the same layer, playing), and no memory was taken
+press FX
+turn PRESET 1
+release FX
+wait 900
+expect sec 1
+expect secnext -1
+expect sechas 3
+expect state2 2
+expect takes2 1
+expect running 1
+expect evfree 9536
+expect looplen 39168
+# a layer in B: B's part gets a piece of its own (A keeps the old one)
+tap REC
+wait 30
+tapkey 14
+wait 700
+tap REC
+wait 30
+expect takes2 2
+expect evfree 9472
+# A at the next top: its one layer, as it was
+listen
+press FX
+turn PRESET -1
+release FX
+wait 20
+said SECTION A AT THE BAR
+wait 900
+expect sec 0
+expect takes2 1
+expect state2 2
+shot sections.png
+# C: a copy of A; its part emptied (FX + REC), C is empty and nothing sounds, but the first loop's length stays
+press FX
+turn PRESET 2
+release FX
+wait 900
+expect sec 2
+expect sechas 7
+press FX
+tap REC
+release FX
+wait 40
+expect state2 0
+expect sechas 3
+expect looplen 39168
+expect running 1
+# (the echo and the room ring out first)
+wait 3000
+peakreset
+wait 600
+expect peak_db_max -70
+# a loop recorded in C is as long as the first, in time with it
+tap REC
+wait 30
+tapkey 9
+wait 500
+tap REC
+wait 900
+expect state2 2
+expect sechas 7
+expect looplen 39168
+# D: a copy of C, which takes no memory
+press FX
+turn PRESET 1
+release FX
+wait 900
+expect sec 3
+expect sechas 15
+expect evfree 9408
+# SAVE held: every section's loops (the second format: the piece C and D share is in it once)
+press SAVE
+wait 700
+release SAVE
+wait 50
+expect keeprc 0
+expect keepseq 1
+expect data.0xB3024 2
+expect evfree 9408
+# a restart: the four sections are back, stopped, in the section that was on (D); the shared piece is shared again
+reboot
+wait 700
+expect back 1
+expect running 0
+expect sec 3
+expect sechas 15
+expect state2 2
+expect takes2 1
+expect evfree 9408
+expect looplen 39168
+# stopped: a section is the loops at once
+press FX
+turn PRESET -2
+release FX
+wait 30
+expect sec 1
+expect takes2 2
+press FX
+turn PRESET -1
+release FX
+wait 30
+expect sec 0
+expect takes2 1
+# PLAY plays A's loop
+peakreset
+tap PLAY
+wait 600
+expect running 1
+expect peak_db_min -40
+# FX + PLAY twice: every section's loops are gone, and it is A again
+press FX
+turn PRESET 1
+release FX
+wait 900
+expect sec 1
+press FX
+wait 20
+tap PLAY
+wait 20
+tap PLAY
+release FX
+wait 50
+expect looplen 0
+expect sechas 0
+expect sec 0
+expect evfree 9600
+# loops in A alone are kept in 1.4's format, byte for byte as before (the other copy, one number on)
+tap LFO
+tap REC
+wait 30
+tapkey 7
+wait 400
+tap REC
+wait 60
+expect state2 2
+press SAVE
+wait 700
+release SAVE
+wait 50
+expect keeprc 0
+expect keepseq 2
+expect data.0xC7024 1
+reboot
+wait 700
+expect back 1
+expect sec 0
+expect sechas 1
+expect state2 2
