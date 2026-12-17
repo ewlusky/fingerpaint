@@ -1797,7 +1797,7 @@ SEC_POOL = []                                        # (every look at the loop m
 def sec_line(tr, i):
     f = lines(tr, "sec")[i]
     SEC_POOL.extend(int(x[11]) for x in lines(tr, "sec"))
-    return {"at": int(f[1]), "on": int(f[3]), "next": int(f[5]), "has": int(f[7]), "free": int(f[9])}
+    return {"at": int(f[1]), "on": int(f[3]), "next": int(f[5]), "has": int(f[7]), "free": int(f[9]), "own": int(f[13])}
 
 
 def build_san():
@@ -1888,10 +1888,46 @@ def check_sections():
     ok(k[5] == "2" and k[7] == "1" and k[9] == "1" and (b["on"], b["has"], b["free"]) == (a["on"], a["has"], a["free"]) and lines(t1, "st")[1][3] == "0",
        "sections: kept and loaded, the sections are there again, stopped, in the section that was on, in the memory they took", "%s, %s, %s" % (k, a, b))
     ok(r0 == r1 and len(r0[0]) == 3 and len(r0[1]) == 4 and len(r0[2]) == 4, "sections: and each plays as it did, to the frame", "%s / %s" % (r0, r1))
+    ok(int(k[11]) >> 16 & 0xFC == 0 and int(k[11]) & 0xFFFF == 0x111 and int(k[11]) >> 16 & 3 == 2,
+       "sections: with no section emptied the header is the one 1.6-dev6 wrote and reads (parts, the section that was on, nothing else)", "%#x" % int(k[11]))
     _, t2 = run(sec_base(["tap PLAY", "wait 300", "keep", "wait 20", "print sec"]), "sec7")
     k = lines(t2, "keep")[0]
     ok(k[5] == "1" and k[7] == "1" and k[9] == "1" and int(k[3]) == 16 + 20 + 20 + 16 + 8 * int(lines(t2, "st")[0][14]),
        "sections: loops in A alone are kept in 1.4's format (a header, the part's record, layer, lap and touches)", "%s" % k)
+
+    # a section that was emptied stays empty: it is a copy only the first time it is gone to (REC held a second takes
+    # B's one layer off). Its piece of loop memory is A's alone again, and A plays on as it was
+    off = ["wait 600", "section 1", "wait 2500", "print sec", "btn REC 1", "wait 1100", "btn REC 0", "wait 100", "print sec", "print st",
+           "section 0", "wait 5000", "print sec", "mark toa", "wait 4900", "section 1", "mark tob", "wait 4900", "mark inb", "print sec", "print st",
+           "wait 9700", "mark endb", "section 0", "wait 4900", "mark ina", "wait 9700", "print sec"]
+    _, tr = run(sec_base(off), "sec10")
+    m = marks(tr)
+    s0, s1, s2, s3, s4 = (sec_line(tr, i) for i in range(5))
+    inb = sec_loop_notes(tr, m["inb"], m["endb"])
+    ina = {n for f, n in sec_loop_notes(tr, m["ina"])}
+    ok((s0["on"], s0["has"], s0["own"]) == (1, 3, 3) and (s1["on"], s1["has"], s1["own"]) == (1, 1, 3) and int(lines(tr, "st")[1][5]) == M,
+       "sections: B's one layer taken off, B is empty, still B's own, and the first loop's length stays", "%s %s" % (s0, s1))
+    ok((s3["on"], s3["has"]) == (1, 1) and not inb and int(lines(tr, "st")[2][13]) == 0 and int(lines(tr, "st")[2][3]) == 1,
+       "sections: gone back to, an emptied section stays empty (it was a copy only the first time), and the clock runs on",
+       "%s, %d notes in B" % (s3, len(inb)))
+    ok(ina == {SEC_X, SEC_Y} and (s4["on"], s4["has"], s4["free"]) == (0, 1, s0["free"]), "sections: and A comes back as it was, in the memory it had",
+       "%s %s" % (sorted(ina), s4))
+    # kept and loaded, it is still empty and still its own (the second format says which sections are); a section
+    # never gone to is a copy the first time, as before; and FX + PLAY twice forgets it all
+    kept = ["wait 600", "section 1", "wait 2500", "btn REC 1", "wait 1100", "btn REC 0", "wait 100", "section 0", "wait 2500", "tap PLAY", "wait 300",
+            "print sec", "keep", "wait 20", "print sec", "section 1", "wait 20", "print sec", "tap PLAY", "mark p", "wait 4900", "tap PLAY", "wait 300",
+            "mark q", "section 0", "wait 20", "section 2", "wait 20", "print sec",
+            "btn FX 1", "tap PLAY", "wait 30", "tap PLAY", "btn FX 0", "wait 50", "print sec"]
+    _, tr = run(sec_base(kept), "sec11")
+    k = lines(tr, "keep")[0]
+    a, b, c, d, e = (sec_line(tr, i) for i in range(5))
+    m = marks(tr)
+    ok(k[5] == "2" and k[7] == "1" and k[9] == "1" and (b["on"], b["has"], b["own"], b["free"]) == (a["on"], a["has"], a["own"], a["free"]) == (0, 1, 3, a["free"])
+       and int(k[11]) >> 18 & 15 == 2 and int(k[11]) & 0xFFFF == 1,
+       "sections: an emptied section is kept as emptied (the second format, its bit in the header), and loaded it is that again", "%s, %s, %s" % (k, a, b))
+    ok((c["on"], c["has"]) == (1, 1) and not sec_loop_notes(tr, m["p"], m["q"]), "sections: so after a restart it is still empty when gone to", "%s" % c)
+    ok((d["on"], d["has"], d["own"]) == (2, 5, 7), "sections: a section never gone to is still a copy the first time (C, from A)", "%s" % d)
+    ok((e["on"], e["has"], e["own"], e["free"]) == (0, 0, 0, 9600), "sections: FX + PLAY twice forgets which sections were their own", "%s" % e)
 
     # every loop gone (FX + PLAY twice): all the loop memory is free again, and it is A
     _, tr = run(sec_base(made + ["btn FX 1", "tap PLAY", "wait 30", "tap PLAY", "btn FX 0", "wait 50", "print sec", "print st"]), "sec8")

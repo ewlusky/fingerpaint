@@ -1149,9 +1149,11 @@ static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
     uint32_t pc;
     if (col == 4) {
         if (row != FPP_LQ_LOOP) {            /* (1.6) the sections */
-            int sc = FPP_LQ_MUTE - row;
+            int sc = FPP_LQ_MUTE - row, on = sc == fp_st.sec || sc == fp_st.sec_next, has = fp_st.sec_has >> sc & 1;
+            /* (one that was emptied stays empty when it is gone to: its outline is dim; a bright outline will be a copy) */
             return FGRID_OWN | FGRID_LOOK(sc == fp_st.sec_next ? FGRID_BLINK : sc == fp_st.sec ? FGRID_SOLID
-                                          : fp_st.sec_has >> sc & 1 ? FGRID_GRADIENT : FGRID_OUTLINE) | 0xC090FFu;
+                                          : has ? FGRID_GRADIENT : FGRID_OUTLINE)
+                   | (!on && !has && (fp_st.sec_own >> sc & 1) ? 0x584078u : 0xC090FFu);
         }
         return FGRID_OWN | FGRID_LOOK(fpp_st.phrase || (fp_st.running && fp_st.master_len > 0) ? FGRID_SOLID
                                       : fp_st.master_len <= 0 ? FGRID_DARK : FGRID_OUTLINE) | 0x3CE070u;
@@ -3342,6 +3344,8 @@ int app_expect(const char *what, int *got)
         *got = fp_st.sec_next;
     else if (!strcmp(what, "sechas"))               /*   a bit a section that has a loop */
         *got = fp_st.sec_has;
+    else if (!strcmp(what, "secown"))               /*   a bit a section that has had loops of its own (emptied, it stays empty) */
+        *got = fp_st.sec_own;
     else if (!strcmp(what, "loopsheld"))            /* LOOPS: the squares a finger holds (a bit each) */
         *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */

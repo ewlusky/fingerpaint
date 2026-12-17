@@ -1,8 +1,9 @@
 # FINGERPAINT FM-1 1.6 in the host simulator: sections. The loops are one of four sets, A to D: FX + PRESETS turned (or,
 # with a pad, the squares under PLAY in LOOPS: 15_loops). Stopped, or with no loop anywhere, a section is the loops at
-# once; while they play, at the next bar line, from its top. A section that has no loop when it is gone to starts as a
-# copy of the one left, and the copy takes no loop memory until one of the two is played into. SAVE held keeps every
-# section's loops (the pieces two sections share once), and FX + PLAY twice empties them all.
+# once; while they play, at the next bar line, from its top. A section that never had a loop starts as a copy of the one
+# left when it is gone to, and the copy takes no loop memory until one of the two is played into; one that was emptied
+# stays empty. SAVE held keeps every section's loops (the pieces two sections share once) and which were emptied, and
+# FX + PLAY twice empties them all.
 wait 700
 master 4096
 expect sec 0
@@ -121,6 +122,29 @@ wait 3000
 peakreset
 wait 600
 expect peak_db_max -70
+# A, and C again: C was emptied, so it stays empty (a section is a copy only the first time), and the screen says so
+press FX
+turn PRESET -2
+release FX
+wait 900
+expect sec 0
+expect secown 7
+listen
+press FX
+turn PRESET 2
+release FX
+wait 20
+said SECTION C EMPTY AT THE BAR
+wait 900
+expect sec 2
+expect sechas 3
+expect state2 0
+expect running 1
+expect evfree 9472
+wait 3000
+peakreset
+wait 600
+expect peak_db_max -70
 # a loop recorded in C is as long as the first, in time with it
 tap REC
 wait 30
@@ -217,3 +241,47 @@ expect back 1
 expect sec 0
 expect sechas 1
 expect state2 2
+# B at once (stopped): a copy of A. Its part emptied, B is empty and B's own. SAVE held keeps that (the second format)
+tap LFO
+press FX
+turn PRESET 1
+release FX
+wait 30
+expect sec 1
+expect sechas 3
+press FX
+tap REC
+release FX
+wait 40
+expect state2 0
+expect sechas 1
+expect secown 3
+press SAVE
+wait 700
+release SAVE
+wait 50
+expect keeprc 0
+expect keepseq 3
+expect data.0xB3024 2
+# a restart: B is on, still empty; A, and B again: no copy this time
+reboot
+wait 700
+expect back 1
+expect sec 1
+expect sechas 1
+expect secown 3
+press FX
+turn PRESET -1
+release FX
+wait 30
+expect sec 0
+expect state0 0
+listen
+press FX
+turn PRESET 1
+release FX
+wait 30
+said SECTION B EMPTY
+expect sec 1
+expect sechas 1
+expect evfree 9536

@@ -46,8 +46,10 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
   *a = T[code][0]; *b = T[code][1];
   if (code == SAY_SECTION) {                         /* (1.6) arg: the section, and above its two bits how it comes */
     static const char *const SEC[FP_SECS] = { "SECTION A", "SECTION B", "SECTION C", "SECTION D" };
-    static const char *const HOW[8] = { "", "AT THE BAR", "STAYS", "COPY AT THE BAR", "COPY OF A", "COPY OF B", "COPY OF C", "COPY OF D" };
-    *a = SEC[arg & 3]; *b = HOW[arg >> 2 & 7]; return;
+    static const char *const HOW[10] = { "", "AT THE BAR", "STAYS", "COPY AT THE BAR", "COPY OF A", "COPY OF B", "COPY OF C", "COPY OF D",
+                                         "EMPTY AT THE BAR", "EMPTY" };
+    int h = arg >> 2 & 15;
+    *a = SEC[arg & 3]; *b = HOW[h < 10 ? h : 0]; return;
   }
   if (code == SAY_XY_LATCHED || code == SAY_XY_OFF) { int k = fp_prm.xy_kind[arg & 3]; *a = FP_XY_NAME[k < 0 || k >= XY_KINDS ? 0 : k]; return; }
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
@@ -164,16 +166,17 @@ static void play_stop(void)                            /* PLAY: the phrase stops
   else if (fp_st.master_len > 0) { fp_send_audio(C_PLAY, 0, 0, 0, 0, 0); say(SAY_PLAY, 0); }
   else { phrase_go(); say(SAY_PHRASE, 1); }
 }
-/* (1.6) the loops' section, A to D: at once while the loops are stopped, at the next bar line while they play. One with
-   no loop yet starts as a copy of the one that is on. The one that is on, asked for again: what was asked for is not */
+/* (1.6) the loops' section, A to D: at once while the loops are stopped, at the next bar line while they play. One that
+   never had a loop starts as a copy of the one that is on; one that was emptied stays empty (the screen says which).
+   The one that is on, asked for again: what was asked for is not */
 static void section_go(int s)
 {
   int cur = fp_st.sec & 3, wait = fp_st.running && fp_st.master_len > 0;
   if (s < 0 || s >= FP_SECS) return;
   fp_send_audio(C_SECTION, s, 0, 0, 0, 0);
   if (s == cur) { say(SAY_SECTION, s | (fp_st.sec_next >= 0 ? 2 << 2 : 0)); return; }
-  int copy = !(fp_st.sec_has >> s & 1) && (fp_st.sec_has >> cur & 1);
-  say(SAY_SECTION, s | (wait ? (copy ? 3 : 1) : copy ? 4 + cur : 0) << 2);
+  int bare = !(fp_st.sec_has >> s & 1) && (fp_st.sec_has >> cur & 1), copy = bare && !(fp_st.sec_own >> s & 1);
+  say(SAY_SECTION, s | (wait ? (copy ? 3 : bare ? 8 : 1) : copy ? 4 + cur : bare ? 9 : 0) << 2);
 }
 /* tap = record / play / a new layer; held a second = take the last layer off. A playing part waits for the button to
    come up before it starts a layer, so a hold never records one. */
