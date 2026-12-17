@@ -23,7 +23,7 @@ the speaker's voice). 1.3 installs from and back to the other firmwares and M-VA
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. **The test builds of 1.6** ("Coming in 1.6") ran there on 13 and 16
 December with its sound at zero, the last one with everything that section lists: no crash, no block of sound late,
-eight keys and a loop at most 57 % (the same with an effect locked, while sections change and with the screen mirror
+eight keys and a loop at most 58 % (the same with an effect locked, while sections change and with the screen mirror
 on), keeping the loops while they play a stall of 2.1 ms, and the sections back after a restart. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
 373 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
