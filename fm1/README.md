@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-365 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
+373 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -38,7 +38,8 @@ side button twice, and the FM-1's keys play while the Lightpad shows the four pa
 shows its loop slots: a column a part, from the top **LOOP** (the part's loop button: record, play, a new layer; held a
 second, the last layer off), **MUTE**, **LAYER OFF**, **LAYER BACK** and the **part** the keys play, and in the fifth
 column's top square **PLAY / STOP**, with the four sections **A** to **D** under it (violet: the one that is on lit, one
-that comes at the bar line blinking, one with loops dim, an empty one an outline). The squares show what they would do: an empty loop is an outline in its part's
+that comes at the bar line blinking, one with loops dim, one that will start as a copy a bright outline, one you emptied a
+dim outline). The squares show what they would do: an empty loop is an outline in its part's
 colour, a recording one blinks red, a new layer pulses orange, a playing loop is lit (a gradient while stopped), a
 muted part's MUTE is red, LAYER OFF and LAYER BACK light only when there is a layer to take off or put back, and the
 part the keys play is the bright one. The FM-1's screen shows the same squares with what each does (a dot, M, -1, +1,
@@ -54,17 +55,22 @@ move between them as you play.
   loop (a first loop of fewer than four beats: its top), and plays from its top there. Beside the tempo the screen
   says **A>B** until then, and the pad's square blinks. Ask for the section that is on and the one that waited is called
   off. With the loops stopped a section is the loops at once, and PLAY plays it.
-- **A new section starts as a copy.** A section with no loop in it yet starts as a copy of the one you leave, so the
+- **A new section starts as a copy.** A section that never had a loop starts as a copy of the one you leave, so the
   music goes on: take a part out (FX + REC), play another into it, add a layer. What you change in one section does
   not change the other. A copy takes no loop memory until one of the two is played into, and then only the piece the
   new notes go into.
+- **What you leave in a section is what you find there.** It is a copy only that first time. Empty a section (every
+  part's loops taken off) and it stays empty: come back to it and the loops fall silent on the bar line, a break, with
+  the tempo running on (the screen says **SECTION B EMPTY AT THE BAR**), and what you play into it then is all it
+  has.
 - **One tempo.** The first loop's length is every section's: a loop recorded in any section is as long as the first,
   or 2, 4 or 8 times it. The sounds, the knobs and the mutes belong to the parts, not to a section.
 - **What a section change ends.** A layer being recorded is laid when its section goes, at the bar line, and a layer
   taken off can no longer be brought back there (SEQ) once you have left.
-- **Kept with the loops.** SAVE held keeps every section's loops and the section that was on, and the backup file on a
-  computer holds them all. With loops in section A alone the kept bytes are what 1.4 and 1.5 write and read, so going
-  back to an older FINGERPAINT keeps them; with a loop in another section an older version reads no loops from them.
+- **Kept with the loops.** SAVE held keeps every section's loops, the section that was on and which sections you
+  emptied, and the backup file on a computer holds them all. With loops in section A alone and no section emptied,
+  the kept bytes are what 1.4 and 1.5 write and read, so going back to an older FINGERPAINT keeps them; otherwise an
+  older version reads no loops from them.
 - **FX + PLAY twice** empties every section and goes back to A.
 
 Checked on the bench (the switch lands within a millisecond of the bar line; a copy plays as its original, note for

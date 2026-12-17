@@ -205,8 +205,10 @@ typedef struct {
 #ifndef FP_HOST
   /* (1.6) sections. The loops are one of four sets, A to D (C_SECTION): sec is the one that is on, and state[], len[],
      takes[] and the rest above are its parts'. sec_next: the one asked for, which comes at the next bar line (-1:
-     none). sec_has: bit s = section s has a loop. The first loop's length (master_len) is all the sections'. */
-  volatile int32_t sec, sec_next, sec_has;
+     none). sec_has: bit s = section s has a loop. sec_own: bit s = it has had loops of its own (a copy too): gone to
+     while it is empty, such a one stays empty, and only one that never had any starts as a copy of the one left. The
+     first loop's length (master_len) is all the sections'. */
+  volatile int32_t sec, sec_next, sec_has, sec_own;
 #endif
 } fp_state_t;
 extern fp_state_t fp_st;

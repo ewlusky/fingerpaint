@@ -171,7 +171,8 @@ static void keep_trip(void)
 {
     int size = keep_take(), ck = fp_keep_check(kbuf, size), ld = fp_keep_load(kbuf, size);
     if (trace)
-        fprintf(trace, "keep %u size %d ver %d check %d load %d\n", frames, size, (int)kbuf[4], ck, ld);
+        fprintf(trace, "keep %u size %d ver %d check %d load %d head %u\n", frames, size, (int)kbuf[4], ck, ld,   /* (head: the header's parts) */
+                (unsigned)kbuf[12] | (unsigned)kbuf[13] << 8 | (unsigned)kbuf[14] << 16 | (unsigned)kbuf[15] << 24);
 }
 static uint32_t krnd;
 static uint32_t krand(void) { krnd ^= krnd << 13; krnd ^= krnd >> 17; krnd ^= krnd << 5; return krnd; }
@@ -306,8 +307,8 @@ static void print(const char *what, const char *arg)
                     fp_prm.part[i].mute);
         fprintf(trace, "\n");
     } else if (!strcmp(what, "sec")) {
-        fprintf(trace, "sec %u on %d next %d has %d free %d pool %d\n", frames, (int)fp_st.sec, (int)fp_st.sec_next,
-                (int)fp_st.sec_has, (int)fp_st.ev_free, fp_test_pool());
+        fprintf(trace, "sec %u on %d next %d has %d free %d pool %d own %d\n", frames, (int)fp_st.sec, (int)fp_st.sec_next,
+                (int)fp_st.sec_has, (int)fp_st.ev_free, fp_test_pool(), (int)fp_st.sec_own);
     } else if (!strcmp(what, "voices")) {
         fprintf(trace, "voices %u %d", frames, fp_st.voices);
         for (int i = 0; i < FP_VOICES; i++)

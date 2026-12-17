@@ -1315,6 +1315,8 @@ typedef struct {
    takes no memory): ch_ref counts them, and a part that is about to write into a piece others hold gets its own. */
 static part_t PPS[FP_SECS][FP_PARTS];
 static int sec_cur, sec_pend = -1;                   /* the section that is the loops; the one asked for (-1: none) */
+static uint8_t sec_own;                              /* bit s: section s has had loops of its own, played in or copied.
+                                                        Emptied, it stays empty: it is a copy only the first time */
 #define PP (PPS[sec_cur])
 static uint8_t ch_ref[FP_EV_CHUNKS];
 #else
@@ -1786,8 +1788,9 @@ static void play_from(uint32_t off)
    C_SECTION asks for one. With the loops stopped, or none anywhere, it is the loops at once; while they play, at the
    next bar line of the first loop (its top, when it has fewer than four beats), and it plays from its top there, as
    PLAY starts the loops. What is being recorded closes there, as at STOP, and what could be redone in the section left
-   is given up. A section that has no loop when it is gone to starts as a copy of the one left: its parts hold the same
-   pieces of loop memory (ch_ref), so a copy takes none until one of the two is played into. */
+   is given up. A section that has no loop when it is gone to, and never had one (sec_own), starts as a copy of the one
+   left: its parts hold the same pieces of loop memory (ch_ref), so a copy takes none until one of the two is played
+   into. One that had loops and was emptied stays empty: what was left there is what is found there. */
 static void sec_go(int to, uint32_t d)                /* d: frames from here to the bar line, the new one's top */
 {
   int from = sec_cur, had = 0, has = 0;
@@ -1806,13 +1809,15 @@ static void sec_go(int to, uint32_t d)                /* d: frames from here to 
   }
   voices_off_where(-1, -1, 1);
   for (int i = 0; i < FP_PARTS; i++) for (int k = 0; k < FP_TAKES; k++) gon[i][k] = 0;
-  if (!has && had)
+  if (had) sec_own |= (uint8_t)(1u << from);
+  if (!has && had && !(sec_own >> to & 1u))
     for (int i = 0; i < FP_PARTS; i++) {
       part_t *t = &PPS[to][i];
       while (t->nchunk > 0) ch_give(t->chunk[--t->nchunk]);   /* (an empty part holds none) */
       *t = PPS[from][i];
       for (int c = 0; c < t->nchunk; c++) ch_ref[t->chunk[c]]++;
     }
+  if (has || had) sec_own |= (uint8_t)(1u << to);     /* (its own loops, or the copy) */
   sec_cur = to;
   /* a section that waited: its loops stood still while the clock went on. Each lap's round, and the part's top, come up
      to within a loop of the clock (one that is a little ahead of it stays: kept loops come back like that) */
@@ -1864,15 +1869,17 @@ int fp_test_pool(void)                               /* (the bench) every piece 
 static void sec_clear_all(void)                      /* every section's parts empty: a start again, in A */
 {
   for (int s = 0; s < FP_SECS; s++) { sec_cur = s; for (int i = 0; i < FP_PARTS; i++) part_clear(i); }
-  sec_cur = 0; sec_pend = -1; running = 0; M = 0;
+  sec_cur = 0; sec_pend = -1; sec_own = 0; running = 0; M = 0;
 }
 
 /* ---- keeping the loops (fpm_engine.h) ---------------------------------------------------------------------------
    Format 1 (1.4's, and 1.6's while every loop is in section A: the same bytes): a header, then each part with a layer:
    its length and its top, its layers, its laps (where each sits against the first loop's start) and its touches as
    they are in memory.
-   Format 2 (1.6, a loop in another section): the header (parts: bit s * 4 + i = section s's part i follows; bits 16
-   and 17 the section that was the loops; the top byte how many pieces of loop memory follow), the pieces
+   Format 2 (1.6, a loop in another section, or a section that was emptied): the header (parts: bit s * 4 + i =
+   section s's part i follows; bits 16 and 17 the section that was the loops; bits 18 to 21 the sections that were
+   emptied, which had loops of their own (sec_own) and have none, so that they come back empty and stay it; the top
+   byte how many pieces of loop memory follow), the pieces
    (FP_EV_CHUNK touches each, what no part uses of one zero), then each such part: its length and top, its layers, its
    laps, and the pieces it holds, in order, a byte each, up to a multiple of four. A piece that two sections' parts
    hold is kept once and is held by both again after a load: what fitted the loop memory fits it again. ---- */
@@ -1897,7 +1904,9 @@ static int keep_run(uint32_t off, uint8_t *dst, int n, uint32_t *total)
   uint32_t at = 0, parts = 0; int got = 0, np = 0;
   if (!dst) n = 0;
   for (int k = 0; k < FP_SECS * FP_PARTS; k++) if (keep_has(&PPS[k >> 2][k & 3])) parts |= 1u << k;
-  int v2 = (parts >> FP_PARTS) != 0;
+  uint32_t gone = sec_own & 15u;                     /* the sections that were emptied: loops of their own once, none now */
+  for (int s = 0; s < FP_SECS; s++) if (parts >> (s * FP_PARTS) & 15u) gone &= ~(1u << s);
+  int v2 = (parts >> FP_PARTS) != 0 || (parts && gone);
   if (v2) {
     memset(use, 0, sizeof keep_t0);
     for (int k = 0; k < FP_SECS * FP_PARTS; k++) {
@@ -1911,7 +1920,7 @@ static int keep_run(uint32_t off, uint8_t *dst, int n, uint32_t *total)
     if (off < at + l_ && got < n) { uint32_t a_ = off > at ? off - at : 0; while (a_ < l_ && got < n) dst[got++] = s_ ? s_[a_] : 0, a_++; off = at + a_; } \
     at += l_; } while (0)
   u.h.magic = KEEP_MAGIC; u.h.ver = v2 ? KEEP_VER2 : KEEP_VER; u.h.M = (uint32_t)M;
-  u.h.parts = v2 ? parts | (uint32_t)sec_cur << 16 | (uint32_t)np << 24 : parts;
+  u.h.parts = v2 ? parts | (uint32_t)sec_cur << 16 | gone << 18 | (uint32_t)np << 24 : parts;
   KEEP_COPY(&u.h, sizeof u.h);
   if (v2) for (int c = 0; c < FP_EV_CHUNKS; c++) if (use[c]) {
     KEEP_COPY(EVP[c], use[c] * (int)sizeof(fp_ev));
@@ -1955,7 +1964,7 @@ int fp_keep_check(const uint8_t *src, int n)
   if (h.magic != KEEP_MAGIC || (h.ver != KEEP_VER && h.ver != KEEP_VER2)) return 0;
   int v2 = h.ver == KEEP_VER2, np = v2 ? (int)(h.parts >> 24) : 0;
   uint32_t parts = v2 ? h.parts & 0xFFFFu : h.parts;
-  if (v2 ? (h.parts & 0x00FC0000u) != 0 || np > FP_EV_CHUNKS || np > (n - at) / KEEP_PIECE : h.parts > 15u) return 0;
+  if (v2 ? (h.parts & 0x00C00000u) != 0 || np > FP_EV_CHUNKS || np > (n - at) / KEEP_PIECE : h.parts > 15u) return 0;
   if (parts && (h.M < 64u || h.M > 0xFFFFF0u)) return 0;
   at += np * KEEP_PIECE;
   memset(cnt, 0, sizeof keep_t0);
@@ -2025,7 +2034,8 @@ int fp_keep_load(const uint8_t *src, int n)
     p->serial = 0; p->state = PS_PLAY;
   }
   if (parts) M = (int)h.M;
-  if (v2) sec_cur = (int)(h.parts >> 16 & 3u);
+  if (v2) { sec_cur = (int)(h.parts >> 16 & 3u); sec_own = (uint8_t)(h.parts >> 18 & 15u); }
+  for (int s = 0; s < FP_SECS; s++) if (parts >> (s * FP_PARTS) & 15u) sec_own |= (uint8_t)(1u << s);   /* (and the ones with loops) */
   tempo_set();
   return 1;
 }
@@ -3639,7 +3649,7 @@ void fp_block_end(float *out_l, float *out_r)
   fp_st.master_len = M; fp_st.running = running; fp_st.fx_active = (int32_t)mask; fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
 #ifndef FP_HOST
   { int has = 0; for (int k = 0; k < FP_SECS * FP_PARTS; k++) if (PPS[k >> 2][k & 3].L) has |= 1 << (k >> 2);
-    fp_st.sec = sec_cur; fp_st.sec_next = sec_pend; fp_st.sec_has = has; }
+    fp_st.sec = sec_cur; fp_st.sec_next = sec_pend; fp_st.sec_has = has; fp_st.sec_own = has | sec_own; }
 #endif
   fp_st.out_peak = opk > fp_st.out_peak ? opk : fp_st.out_peak * 0.85f;
   fp_st.blocks++;
