@@ -12,9 +12,9 @@
 #                            iPhone or a Mac, as an instrument or an AUv3; remotefm1.com in a browser): the host
 #                            simulator compiled to WebAssembly by fm1-base (tools/build.py --rfm1). It needs
 #                            Emscripten's emcc on the PATH (6.0.10, the version fm1-base's release workflow pins) and
-#                            node, and leaves fm1/out/fingerpaint-fm1-dev+COMMIT.rfm1, checked against the format
+#                            node, and leaves fm1/out/fingerpaint-fm1-<version>.rfm1, checked against the format
 #                            (fm1-base's tests/rfm1_test.mjs) and played as a host app plays it with an MPE pad on
-#                            its MIDI input (fm1/test/rfm1_pad.mjs). Commit first: the file names its source's commit
+#                            its MIDI input (fm1/test/rfm1_pad.mjs)
 #   fm1/build.sh [package]   prepare, then the FM-1 package: fm1/out/fingerpaint-fm1-<version>.fwsc. It needs
 #                            JieLi's toolchain (Linux x86-64): fm1-base's tools/setup_toolchain.sh fetches it, pinned
 #                            by hash; .github/workflows/fm1-build.yml does all of it on GitHub
@@ -81,13 +81,20 @@ rfm1)
     rm -rf "$HERE/app/build/rfm1"
     rm -f "$HERE"/out/*.rfm1
     mkdir -p "$HERE/out"
-    (cd "$HERE" && "$(py)" "$B/tools/build.py" app --rfm1)
-    for f in "$HERE"/app/build/rfm1/fingerpaint-*.rfm1; do
+    rm -f "$HERE"/app/build/*.rfm1
+    if [ -f "$HERE/docs/screen.png" ]; then    # as the package: the release's, named and versioned as it is
+        (cd "$HERE" && "$(py)" "$B/tools/build.py" app --rfm1 --release "$VERSION")
+    else
+        (cd "$HERE" && "$(py)" "$B/tools/build.py" app --rfm1)
+    fi
+    for f in "$HERE"/app/build/fingerpaint-*.rfm1 "$HERE"/app/build/rfm1/fingerpaint-*.rfm1; do
+        [ -f "$f" ] || continue
         o="$HERE/out/fingerpaint-fm1-${f##*/fingerpaint-}"
         cp "$f" "$o"
         node "$B/tests/rfm1_test.mjs" "$o"
         node "$HERE/test/rfm1_pad.mjs" "$o"
     done
+    ls "$HERE"/out/*.rfm1 >/dev/null 2>&1 || { echo "fm1/build.sh rfm1: no .rfm1 was built" >&2; exit 1; }
     ls -l "$HERE"/out/*.rfm1
     sha256sum "$HERE"/out/*.rfm1 2>/dev/null || shasum -a 256 "$HERE"/out/*.rfm1 ;;
 package)
