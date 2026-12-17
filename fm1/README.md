@@ -7,24 +7,30 @@ same sounds and the same rules for the loops, cut to the FM-1's memory (10 voice
 with things of its own: ten sounds that live under the finger, and dice that play a part on for you ("The dice");
 since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a field that listens to the order you
 play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3"); since 1.4 it keeps your loops and has a voice
-for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effects while the keys play ("New in 1.5").
+for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effects while the keys play ("New in 1.5"); since 1.6 the pad can be the loop
+pedal, the loops have four sections, chords and an arpeggiator play from one key, and it sends its parts and its
+screen to a computer ("New in 1.6").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.5 (the FX PAD, ten voices) is installed on a real FM-1** (13 December 2026, in from FMLOOP 2.2.1 in 1.3
-minutes, no crash recorded) and measured there with its sound at zero: idle 10 % of the time it has for
-each block of sound, ten held DRONE keys 53 %, the same with a finger in each of the four zones 62 %, with WOBBLE,
+**Status: 1.6 is the release** (16 December 2026; "New in 1.6"). Its package, byte for byte the release's file,
+ran on a real FM-1 that evening with its sound at zero (as the last test build, 1.6-dev7; the test builds before it
+on 13 and 16 December): no crash, no block of sound late, idle 12 % of the time it has for each block of sound, eight
+keys and a loop at most 58 % (the same with an effect locked, while sections change and with the screen mirror on),
+keeping the loops while they play a stall of 2.1 ms, the sections back after a restart, an emptied section still
+empty, and the mirror's pictures whole with nothing lost on a busy screen. **Not yet done with 1.6: nobody has heard
+it on the FM-1 or played it there with a Lightpad** (the pad's notes were sent as MIDI), the mirror page has not been
+opened in a browser with the FM-1 on the cable, and the `.rfm1` has not been tried in the RemoteFM1 app.
+**1.5 (the FX PAD, ten voices)** was installed on a real FM-1 on 13 December 2026 (in from FMLOOP 2.2.1 in 1.3
+minutes, no crash recorded) and measured there with its sound at zero: idle 10 %, ten held DRONE keys 53 %, the same
+with a finger in each of the four zones 62 %, with WOBBLE,
 CRUSH, DRIVE and GATE in the zones 64 %, no voice shed and no block late; let go, it is back at idle within 5 s (1.4:
-eight DRONE keys 46 %, still 46 % 3 s after). Not yet played with a Lightpad on the hardware (the zones were sent as a
-plain MPE pad's notes). **The Hub's FM-1 card is 1.4**, installed on a real FM-1 on 13 December too (in from FMLOOP
+eight DRONE keys 46 %, still 46 % 3 s after). **The Hub's FM-1 card is 1.4**, installed on a real FM-1 on 13 December too (in from FMLOOP
 2.1: it starts and runs with no crash recorded). Its kept loops were tried there on 10 December: SAVE held, the FM-1 restarted, and the same
 loop came back. Eight held notes on each of the seven heaviest sounds kept all eight voices there (10 December, before
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
-14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
-voice has not yet been heard on the FM-1. **The test builds of 1.6** ("Coming in 1.6") ran there on 13 and 16
-December with its sound at zero, the last one with everything that section lists: no crash, no block of sound late,
-eight keys and a loop at most 58 % (the same with an effect locked, while sections change and with the screen mirror
-on), keeping the loops while they play a stall of 2.1 ms, and the sections back after a restart. Its sound engine and
+14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's
+voice has not yet been heard on the FM-1. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
 373 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
@@ -35,7 +41,7 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
-## Coming in 1.6
+## New in 1.6
 
 **A seventh way to play: LOOPS, the pad as the loop pedal.** ARP round to **LOOPS** (a pad linked), or tap the pad's
 side button twice, and the FM-1's keys play while the Lightpad shows the four parts' loops, as ROLI Studio's drum grid
@@ -182,7 +188,7 @@ device who it is (ROLI's topology request: a question, nothing on it changes; ag
 Lightpad) and sets it up only when the block on the cable says it is one (its serial starts LPB or LPM, as ROLI's own
 software checks). Anything else is left exactly as it is and plays as a keyboard; the screen says NOT A LIGHTPAD, LEFT
 AS IT IS, and PAD CHECK says "NO: LKB, NOT A PAD". A device that answers nothing (any other MIDI keyboard) is asked six
-times, then every 4 s, and gets nothing else. The VIBE edition has the same fix (1.8.1).
+times, then every 4 s, and gets nothing else. The VIBE edition's source has the same fix, for its next release.
 
 **The stems: every part on a channel of its own.** A computer that records the FM-1 over USB (the FM-1 is an audio
 input there, "FINGERPAINT FM-1") now gets eight channels instead of two, at 44.1 kHz and 16 bits:
@@ -434,7 +440,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
 | **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
 | **FX PAD** | four XY effects, a zone a quarter: a finger brings its effect in, moving and pressing play it ("New in 1.5") | play the notes |
-| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right and the sections A to D under it ("Coming in 1.6") | play the selected part |
+| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right and the sections A to D under it ("New in 1.6") | play the selected part |
 
 ## The dice
 
@@ -674,7 +680,7 @@ scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in
 `5_card.txt` is `fm1/docs/screen.png`, the picture above. `24_mirror.txt` records what the screen mirror sends, and
 `fm1/tools/mirror_check.py` decodes it as the mirror page does and compares the page's picture with the screen's.
 
-`fm1/build.sh rfm1` builds the `.rfm1` for host apps (see "Coming in 1.6"): fm1-base's host simulator compiled to
+`fm1/build.sh rfm1` builds the `.rfm1` for host apps (see "New in 1.6"): fm1-base's host simulator compiled to
 WebAssembly with Emscripten (`emcc` 6.0.10 on the PATH, the version fm1-base's release workflow pins, and node). It
 lands in `fm1/out/`, checked against the format by fm1-base's `tests/rfm1_test.mjs` and played with an MPE pad's MIDI by
 `fm1/test/rfm1_pad.mjs`.

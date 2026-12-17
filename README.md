@@ -526,7 +526,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_notpad` (1.8.1: a ROLI Piano M, serial LKB, answering as a Lightpad would: asked who it is, and given no setting, no API mode and no program; its transpose stays its own; its keys play), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_notpad` (for the next release: a ROLI Piano M, serial LKB, answering as a Lightpad would: asked who it is, and given no setting, no API mode and no program; its transpose stays its own; its keys play), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it), `s_packs`
 (a made-up pack in NOISE's layout, `test/packs/TestPack` made by `tools/packs/make_testpack.py`, read through the SDK's
 own media host emulator: an Equator preset's set at the right pitch from a FLAC and a looped 24-bit WAV, a synth-only
@@ -582,7 +582,10 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.8.1** (a fix, not yet released): **only a Lightpad is set up.** ROLI's other devices answer the same
+**What is new in 1.8.1** (released 16 December 2026): the FM-1 edition 1.6 (see [fm1/README.md](fm1/README.md),
+"New in 1.6"), and that edition as an `.rfm1` file for host apps. The VIBE's files are 1.8.0's.
+
+**Waiting for the next VIBE release** (a fix, in the source, not yet in the VIBE's files): **only a Lightpad is set up.** ROLI's other devices answer the same
 SysEx as a Lightpad and keep what they are sent in their own memory: a LUMI Keys or a ROLI Piano M took FINGERPAINT's
 key, mode, octave, scale and sensitivities as its own (and our program into its memory), and kept them after
 FINGERPAINT was gone. Now FINGERPAINT first asks the device who it is (ROLI's topology request: a question, nothing on
