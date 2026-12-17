@@ -16,6 +16,8 @@ usb_audio_out = false          # a computer does not play through the FM-1 (its 
 usb_audio_channels = 8         # (1.6) the stems: a computer records the output on 1 and 2, parts 1 to 4 on 3 to 6 and what
                                # the effects add on 7 and 8 (app.c: fp_stems; the ring is 12 KB of the SRAM)
 companion = true               # (1.6) a computer keeps the settings and the kept loops as files (fm1-base's companion page)
+mirror = true                  # (1.6) the screen and the panel live on a computer, and played from it (fm1-base's mirror page);
+                               # off until a page asks, about 15 KB of the SRAM
 headphones = true              # the jack read: nothing plugged, the built-in speaker (left channel only) gets a mono mix
 cpu2 = true                    # six of the ten voices on the second core
 cpu2_fallback = true           # a unit whose second core fails plays on with one

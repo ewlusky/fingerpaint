@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-365 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-five scripts press the
+365 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -216,6 +216,29 @@ written beside the loops kept now, read back and checked whole, and only then co
 file that is not FINGERPAINT's loops leaves the kept loops as they were. The loops come back stopped, as after a
 power-on (the screen says LOOPS FROM THE COMPUTER), and PLAY plays them. The FM-1 takes a file only while nothing plays
 (stop the loops first); it can be saved from any time.
+
+**The screen and the panel on a computer.** Plug the FM-1 into a computer and open the FM-1 mirror page (fm1-base's,
+on [evanlusky.com/fm1/mirror/](https://evanlusky.com/fm1/mirror/), in Chrome or Edge): the screen is there live, as
+large as you like, with the panel under it (which buttons and keys are lit, which are held, where the knobs were
+turned). Tick **Control** and the panel plays from the computer: click a button or a key and it stays pressed while the
+mouse is held, scroll over a knob to turn it. fm1-base's `tools/fm1_mirror.py screen.png` saves a picture of the
+screen. The mirror is off until a page asks for it and takes nothing from the sound: the screen's pictures go after
+the notes on the USB cable, and when a busy screen has to drop some, FINGERPAINT sends the screen again a piece at a
+time, so the page ends with the picture the FM-1 shows. That is checked in the simulator (a script works the panel
+while the link drops hundreds of pieces, and the picture the page has at the end is the screen's, pixel for pixel). It
+has not yet been run on a real FM-1.
+
+**FINGERPAINT without an FM-1: an `.rfm1` file.** [RemoteFM1](https://remotefm1.com) is a free app that runs FM-1
+firmwares on an iPad, an iPhone or a Mac, as an instrument of its own or as an AUv3 instrument inside a host such as
+AUM, and in a browser at remotefm1.com. `fm1/build.sh rfm1` builds FINGERPAINT for it (the `fm1-build` workflow does it
+on every push: `fingerpaint-fm1-<version>.rfm1`, about 450 KB). On an iPad or an iPhone, open the file from Safari's
+downloads or from Files and choose RemoteFM1, or use the app's "Add firmware…"; in a browser, drop it on
+remotefm1.com. The app has no Bluetooth and no USB port of the FM-1's, so nothing is linked there: send the pad's MIDI
+to the app and FINGERPAINT plays it, a finger a channel (MPE) on channels 2 to 16, a plain keyboard on channel 1, and
+the PAD LINK page says so. The pad keeps the lights and the grid of its own program there: FINGERPAINT's program for
+the pad is only loaded over the FM-1's own link. It is the same engine and the same panel, built from the same sources.
+Checked here with the format's own test and by a script that plays it as a host app does (a finger's note sounds at its
+pitch, its glide bends that note alone, lifting ends it); not yet tried in the app itself.
 
 Two fixes from the code review of 9 December:
 
@@ -636,7 +659,13 @@ which gcc and clang bring along.)
 
 `fm1/build.sh host` builds the app for fm1-base's host simulator (a C compiler, Python 3 with Pillow) and runs the
 scripts in `fm1/app/tests/`: the log, the screenshots and the recordings land in `fm1/out/host/`. The last picture of
-`5_card.txt` is `fm1/docs/screen.png`, the picture above.
+`5_card.txt` is `fm1/docs/screen.png`, the picture above. `24_mirror.txt` records what the screen mirror sends, and
+`fm1/tools/mirror_check.py` decodes it as the mirror page does and compares the page's picture with the screen's.
+
+`fm1/build.sh rfm1` builds the `.rfm1` for host apps (see "Coming in 1.6"): fm1-base's host simulator compiled to
+WebAssembly with Emscripten (`emcc` 6.0.10 on the PATH, the version fm1-base's release workflow pins, and node). It
+lands in `fm1/out/`, checked against the format by fm1-base's `tests/rfm1_test.mjs` and played with an MPE pad's MIDI by
+`fm1/test/rfm1_pad.mjs`.
 
 `fm1/build.sh` builds the package, `fm1/out/fingerpaint-fm1-<version>.fwsc`. It fetches fm1-base at a pinned commit
 (and the felucca-bsp commit fm1-base pins) into `fm1/work/` and runs fm1-base's own build, which needs JieLi's Linux

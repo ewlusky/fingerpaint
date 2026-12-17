@@ -8,6 +8,13 @@
 #   fm1/build.sh host        prepare, then the app in fm1-base's host simulator: a C compiler and Python 3 with
 #                            Pillow; no FM-1, no toolchain. It runs fm1/app/tests/*.txt: the log, the screenshots
 #                            and the recordings are in fm1/out/host
+#   fm1/build.sh rfm1        prepare, then the app as an .rfm1, a file that host apps run (RemoteFM1 on an iPad, an
+#                            iPhone or a Mac, as an instrument or an AUv3; remotefm1.com in a browser): the host
+#                            simulator compiled to WebAssembly by fm1-base (tools/build.py --rfm1). It needs
+#                            Emscripten's emcc on the PATH (6.0.10, the version fm1-base's release workflow pins) and
+#                            node, and leaves fm1/out/fingerpaint-fm1-dev+COMMIT.rfm1, checked against the format
+#                            (fm1-base's tests/rfm1_test.mjs) and played as a host app plays it with an MPE pad on
+#                            its MIDI input (fm1/test/rfm1_pad.mjs). Commit first: the file names its source's commit
 #   fm1/build.sh [package]   prepare, then the FM-1 package: fm1/out/fingerpaint-fm1-<version>.fwsc. It needs
 #                            JieLi's toolchain (Linux x86-64): fm1-base's tools/setup_toolchain.sh fetches it, pinned
 #                            by hash; .github/workflows/fm1-build.yml does all of it on GitHub
@@ -59,6 +66,7 @@ host)
         "$HERE/app/build/host/fingerpaint_host" "$t" "$OUT/$n" 2>&1 | tee -a "$OUT/host.log" || true
     done
     "$(py)" "$HERE/tools/wavstat.py" "$OUT"/*/*.wav | tee -a "$OUT/host.log"
+    "$(py)" "$HERE/tools/mirror_check.py" "$B" "$OUT/24_mirror" 2>&1 | tee -a "$OUT/host.log" || true   # (a FAIL line fails below)
     n=$(grep -c '^host: ' "$OUT/host.log" || true)
     want=$(ls "$HERE"/app/tests/*.txt | wc -l)
     if grep -q '^FAIL' "$OUT/host.log" || [ "$n" != "$want" ]; then
@@ -67,6 +75,21 @@ host)
         exit 1
     fi
     echo "fm1/build.sh: $want scripts, every check passed" ;;
+rfm1)
+    prepare
+    command -v emcc >/dev/null 2>&1 || { echo "fm1/build.sh rfm1: emcc (Emscripten) is not on the PATH" >&2; exit 1; }
+    rm -rf "$HERE/app/build/rfm1"
+    rm -f "$HERE"/out/*.rfm1
+    mkdir -p "$HERE/out"
+    (cd "$HERE" && "$(py)" "$B/tools/build.py" app --rfm1)
+    for f in "$HERE"/app/build/rfm1/fingerpaint-*.rfm1; do
+        o="$HERE/out/fingerpaint-fm1-${f##*/fingerpaint-}"
+        cp "$f" "$o"
+        node "$B/tests/rfm1_test.mjs" "$o"
+        node "$HERE/test/rfm1_pad.mjs" "$o"
+    done
+    ls -l "$HERE"/out/*.rfm1
+    sha256sum "$HERE"/out/*.rfm1 2>/dev/null || shasum -a 256 "$HERE"/out/*.rfm1 ;;
 package)
     prepare
     rm -f "$HERE"/app/build/*.fwsc
@@ -81,5 +104,5 @@ package)
     ls -l "$HERE"/out/*.fwsc
     sha256sum "$HERE"/out/*.fwsc 2>/dev/null || shasum -a 256 "$HERE"/out/*.fwsc ;;
 *)
-    echo "usage: fm1/build.sh [check|prepare|host|package]" >&2; exit 2 ;;
+    echo "usage: fm1/build.sh [check|prepare|host|rfm1|package]" >&2; exit 2 ;;
 esac

@@ -1,0 +1,51 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: the screen mirror. A page on a computer (fm1-base's web/mirror) asks
+# for the screen and gets it over USB as it is drawn. The simulator's link drops a frame the moment its ring is full
+# (an FM-1 waits for room first), so the busy stretch below loses hundreds of frames; the mirror then asks the app to
+# draw again (APP_REDRAW), and the app does so a piece at a time, so that the page ends with the picture the screen has.
+# After the scripts, fm1/build.sh reads mirror.syx as a viewer does (fm1/tools/mirror_check.py) and compares what it
+# ends with to mirror_screen.png, pixel for pixel.
+wait 1300
+mirror out:mirror.syx
+wait 400
+# a busy screen: a loop, an effect held (its picture moves in the header), a knob of its own turned
+tap REC
+wait 80
+key 7 down
+wait 300
+key 7 up
+wait 500
+tap REC
+wait 400
+press FX
+wait 20
+key w14 down
+wait 60
+expect headfx 14
+turn K2 6
+wait 900
+turn K4 4
+wait 300
+key w14 up
+release FX
+wait 600
+expect latch 16384
+# the pages of the knobs, then SETUP and back
+tap HOME
+wait 300
+tap HOME
+wait 300
+tap GLO
+wait 400
+tap GLO
+wait 400
+tap GLO
+wait 400
+# let go of the effect and stop: a still screen
+tap FX
+wait 300
+tap PLAY
+wait 2500
+shot mirror_screen.png
+wait 200
+mirror off
+wait 100

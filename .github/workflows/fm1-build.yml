@@ -3,6 +3,9 @@
 #            bench of their own (fm1/test/check.py): no fm1-base, no toolchain
 #   host     the app in fm1-base's host simulator on the runner: fm1/app/tests/*.txt press the buttons and the keys
 #            and send the pad's MIDI, the log says what was checked, the screenshots are in the log as base64 PNG
+#   rfm1     the app as an .rfm1 for host apps (RemoteFM1 on an iPad, an iPhone or a Mac; remotefm1.com): the host
+#            simulator compiled to WebAssembly with Emscripten, a fixed version from emsdk at a fixed commit (the
+#            ones fm1-base's release workflow pins), checked against the format and played with an MPE pad's MIDI
 #   package  the real thing: fm1/out/fingerpaint-fm1-<version>.fwsc, identity FM-1_953
 # Built with fm1-base (github.com/charlesvestal/fm1-base, MPL-2.0) at the commit fm1/build.sh pins, and the
 # felucca-bsp commit that fm1-base pins. The toolchain is fetched by fm1-base's own tools/setup_toolchain.sh, every
@@ -87,6 +90,56 @@ jobs:
             fm1/out/host/
             fm1/app/web/words/
           if-no-files-found: warn
+
+  rfm1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: fm1-base and felucca-bsp, pinned
+        run: sh fm1/build.sh prepare
+
+      - uses: actions/cache@v4
+        with:
+          path: fm1/work/fm1-base/.toolchain/downloads
+          key: fm1-host-${{ runner.os }}-${{ hashFiles('fm1/work/fm1-base/tools/toolchain.lock') }}
+
+      - name: Python for the build tool (pinned, hash-checked)
+        run: |
+          sudo apt-get install -y -qq libfribidi0
+          fm1/work/fm1-base/tools/setup_toolchain.sh --only uv,python
+
+      - name: Emscripten 6.0.10, from emsdk at a fixed commit
+        run: |
+          git clone -q https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout -q a2b92777574c2feda07994cd4f1079a3dfc151f8
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.10
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.10
+
+      - name: Build the .rfm1, check it, play it
+        shell: bash
+        run: |
+          set +u; source "$RUNNER_TEMP/emsdk/emsdk_env.sh"; set -u
+          emcc --version
+          node --version
+          sh fm1/build.sh rfm1
+
+      - name: The .rfm1 in the log (base64)
+        run: |
+          for f in fm1/out/*.rfm1; do
+            echo "@@FILE $(basename "$f") $(stat -c %s "$f")"
+            base64 -w 120 "$f"
+            echo "@@END"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fingerpaint-fm1-rfm1
+          path: fm1/out/*.rfm1
+          if-no-files-found: error
 
   package:
     runs-on: ubuntu-24.04
