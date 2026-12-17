@@ -87,9 +87,10 @@ enum { PE_KEY = 1,                    /* a = key 0..26 (0 = F3), b = velocity 1.
        PE_FX_USED,                    /* FX was held for something the main loop does itself (the dice): letting go is no tap */
        PE_SIDE,                       /* the pad's side button: the next part (as NOISE's next instrument) */
        PE_SUSTAIN,                    /* a = 1: notes ring on after the finger or the key lets go, 0: they all let go now */
-       PE_SIDE_HOLD };                /* 1.4, FINGERPAINT GRID on the pad: a = 1 the side button down (the pad's squares are the
+       PE_SIDE_HOLD,                  /* 1.4, FINGERPAINT GRID on the pad: a = 1 the side button down (the pad's squares are the
                                          effects while it is held), 0 up (b = how long it was held, in 4 ms steps up to 255:
                                          a press under 0.3 s with no effect touched is the next part) */
+       PE_FX_LOCK };                  /* 1.6: a = an effect 0..15, b = 1 it is locked on (it stays when its key is let go), 0 it lets go */
 #define FPP_SIDE_TAP 75               /* (PE_SIDE_HOLD's b: under 0.3 s, a tap. 1.6: b was ms in a byte, so a long hold could
                                          wrap round and count as a tap) */
 enum { PB_FX,                         /* held: the keys work as in PAINT (white = effects, black = loops) */
@@ -131,6 +132,8 @@ typedef struct {
   volatile uint32_t ch_ivs, ch_n;     /*   (from the root up, 5 bits each), and a count (a change is a new one) */
   volatile uint32_t arp_run, arp_n;   /* 1.6: a bit a part whose arp plays; the notes the arps have played */
   volatile int32_t rec_wait;          /* 1.6: a part (+1) whose first loop waits for the bar (REC in an arp's last beat) */
+  volatile int32_t fx_edit;           /* 1.6: the effect held last by a key or a finger (KNOB 1 to 3 are its own settings,
+                                         KNOB 4 its lock), -1: none is held */
 } fpp_state_t;
 extern fpp_state_t fpp_st;
 void fpp_say_text(int code, int arg, const char **a, const char **b);   /* a message in two halves, for the screen */

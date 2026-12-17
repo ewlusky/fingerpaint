@@ -1,0 +1,122 @@
+# FINGERPAINT FM-1 1.6 in the host simulator: every punch-in effect's own settings. Hold an effect and KNOB 1 to 3 are
+# its own (its DEPTH and two more), KNOB 4 locks it on with a turn to the right and lets it go with one to the left.
+# While an effect sounds the header shows a moving picture of it and its name.
+# The FX page's DEPTH sets all sixteen at once, and settings saved before load with every effect as it sounded.
+wait 1300
+expect fxedit -1
+expect kpage 0
+# FX held, the eleventh white key: LOWPASS. The knobs are its own: DEPTH 50, RESO 25, SWEEP 0
+press FX
+wait 20
+key w10 down
+wait 60
+expect fxmask 1024
+expect fxedit 10
+expect headfx 10
+expect fxka10 50
+expect fxkb10 25
+expect fxkc10 0
+shot fxknobs_lowpass.png
+listen
+turn K2 20
+expect fxkb10 65
+expect engfxkb10 65
+wait 400
+said RESO 65
+turn K3 10
+expect fxkc10 20
+turn K1 -10
+expect fxka10 30
+expect engfxka10 30
+# they are LOWPASS's alone: HIPASS has its own, and the part's TONE has not moved
+expect fxkb11 25
+expect fxka11 50
+expect tone0 50
+expect dirty 1
+# KNOB 4 to the right: locked on. The key and FX let go and it stays; the knobs are the page's again
+listen
+turn K4 1
+wait 40
+expect latch 1024
+said LOWPASS LOCKED
+shot fxknobs_locked.png
+key w10 up
+wait 40
+release FX
+wait 40
+expect fxmask 1024
+expect latch 1024
+expect fxedit -1
+# the header still shows the locked effect's picture and name
+expect headfx 10
+shot fxknobs_lockedon.png
+turn K1 1
+expect tone0 52
+expect fxka10 30
+# held again (FX and its key), KNOB 4 to the left: it lets go with the key
+press FX
+wait 20
+key w10 down
+wait 60
+expect fxedit 10
+listen
+turn K4 -1
+wait 40
+expect latch 0
+said LOWPASS LET GO
+expect fxmask 1024
+key w10 up
+wait 40
+expect fxmask 0
+expect headfx -1
+# a knob with places: REPEAT 1/4's LENGTH, a quarter of the beat down to a sixteenth
+key w2 down
+wait 60
+expect fxedit 2
+expect fxkc2 0
+listen
+turn K3 2
+expect fxkc2 2
+wait 400
+said LENGTH 1/8
+turn K3 9
+expect fxkc2 4
+shot fxknobs_repeat.png
+# two held: the knobs are the one held last, and the first one's again when that lets go
+key w13 down
+wait 60
+expect fxedit 13
+turn K2 1
+expect fxkb13 2
+key w13 up
+wait 60
+expect fxedit 2
+key w2 up
+wait 60
+expect fxedit -1
+release FX
+wait 40
+expect fxmask 0
+expect latch 0
+# the FX page's DEPTH is every effect's own DEPTH at once
+turn ALGO 5
+expect kpage 4
+turn K1 10
+expect fxka0 70
+expect fxka10 70
+expect fxka15 70
+expect engfxka15 70
+expect fxkb10 65
+tap SAVE
+wait 300
+expect dirty 0
+# settings from before the effects had their own (180 bytes): every effect's DEPTH is the one DEPTH, the rest as it comes
+file 16b
+wait 100
+expect tempo 96
+expect fxka3 70
+expect fxka10 70
+expect fxkb10 25
+expect fxkc2 0
+expect fxkb12 3
+expect fxkb15 100

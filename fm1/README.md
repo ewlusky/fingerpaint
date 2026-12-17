@@ -22,7 +22,7 @@ loop came back. Eight held notes on each of the seven heaviest sounds kept all e
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
 voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
-331 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-three scripts press the
+345 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-four scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -43,6 +43,36 @@ muted part's MUTE is red, LAYER OFF and LAYER BACK light only when there is a la
 part the keys play is the bright one. The FM-1's screen shows the same squares with what each does (a dot, M, -1, +1,
 the part's number, PLAY or STOP), a square under a finger framed in white. Holding the side button is still the
 sixteen effects, a tap still the next part.
+
+**Every effect has settings of its own, and a lock.** Hold an effect (FX and its white key, its key alone in PAINT, or
+its square on the pad) and the four knobs are that effect's: **KNOB 1 to 3** its three settings, **KNOB 4** its lock. A
+turn of KNOB 4 to the right and the effect stays on when you let go (a double tap on its key still does the same); a
+turn to the left, or FX tapped alone, and it lets go. KNOB 1 is always the effect's own DEPTH, what the FX page's DEPTH
+was to it; the FX page's DEPTH now sets all sixteen at once. The other two are the effect's alone:
+
+| Effect | KNOB 2 | KNOB 3 |
+| --- | --- | --- |
+| REPEAT 1, 1/2, 1/4, REVERSE, HALF, DOUBLE | **CHOP**: how much of each pass sounds, all of it (0) down to under a third | **LENGTH**: the slice, from the effect's own down to a quarter of it by way of its triplets (REPEAT 1/4: 1/4, 1/6, 1/8, 1/12, 1/16 of the beat) |
+| RISE | **TOP**: how high it climbs, one octave to three (two in the middle) | **LENGTH**, as above |
+| TAPE STOP | **START**: let go, the tape runs up to speed again, in up to 0.8 s (0: the sound is back at once) | **BRAKE**: how it slows. Left it hangs on, then drops; right it slams and creeps to a stop |
+| WOBBLE | **FLUTTER**: the quick shake on top of the drag | **SPEED**: a quarter to four times as fast |
+| CRUSH | **BIT CUT**: fewer bits | **RATE CUT**: a lower rate. Each alone, from where DEPTH has both |
+| LOWPASS, HIPASS | **RESO**: the resonance, flat at the left to a whistle at the right | **SWEEP**: the filter opens and closes again once a beat, up to three octaves |
+| GATE | **CHOPS**: 1, 2, 3, 4, 6 or 8 a beat | **LENGTH**: how long each is |
+| PUMP | **EVERY**: it ducks every two beats, every beat, half or quarter of one | **SHIFT**: where the duck falls, from the beat (0) to the off-beat (100) |
+| ECHO | **TIME**: 1/4, 1/2, 3/4 or one beat | **REPEATS**: how long the echoes go on. Both are the whole echo's while ECHO is on and for four seconds after |
+| FREEZE | **HOLD**: 100 holds for ever; less, and the frozen room dies away (over a few seconds at 50, within about a second at 0) | **SMEAR**: what you play goes on into the frozen room |
+
+Where they start, every effect sounds exactly as it did in 1.5. Pressing harder on an effect's key (or square) still
+takes it deeper, from its own DEPTH upward, and now only the effects under a finger: one that is locked on stays at
+its own DEPTH while you lean on another. SAVE keeps all of it; settings saved before load with every effect's DEPTH
+at the DEPTH you had.
+
+**A picture for each effect.** While an effect sounds, a little picture of it moves in the header with its name, in
+time with the music: a REPEAT's slice again and again with the one that plays lit (as many as its LENGTH makes), RISE
+climbing, REVERSE running the other way, TAPE STOP's reels winding down, HALF wide and slow, DOUBLE thin and quick,
+WOBBLE's line wavering, CRUSH's in steps, the filters' curves, GATE's chops as its own knobs have them, PUMP ducking
+on the beat, ECHO's copies going off, FREEZE standing still under frost.
 
 **Smart Chords and the arp, as in ROLI Studio.** Two more pages of the knobs, after FX (HOME or ALGORITHM turns to
 them; DICE is still a click of ALGORITHM to the left of PLAY), each for the selected part and kept with SAVE. Every way to play goes through them: a finger on the pad, a key,
@@ -324,7 +354,8 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
    selected part's sound (thirty-one of them: "The sounds").
 4. **REC** on a part that plays adds a **layer**. Hold REC a second to take the last layer off; **SEQ** brings it
    back.
-5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap latches it.
+5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap locks it on, and
+   while you hold it the four knobs are its own (1.6).
 6. **ARP** changes who plays what: see "Seven ways to play".
 7. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
    playing them by itself. That is the dice: see "The dice".
@@ -466,11 +497,11 @@ The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; no
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
 | PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again. |
 | SEQ | The layer taken off comes back. |
-| FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at the FX page's DEPTH, and pressing harder on its key takes it deeper. Tapped alone: the latched effects let go (and the FX PAD's latched zones). |
+| FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at its own DEPTH, and pressing harder on its key takes it deeper; while one is held, KNOB 1 to 3 are its settings and KNOB 4 its lock (1.6). Tapped alone: the locked effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
 | PRESETS | The selected part's sound. |
-| KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. |
+| KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. While an effect is held: its own three settings and its lock (1.6). |
 | HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
 | The pad's side button | The next part (a Lightpad set up by FINGERPAINT). Held: the pad's squares are the sixteen effects. Tapped twice: the next way to play, as ARP (1.6). |
 | GLO | PAD LINK, then SETUP, then back. **HOME** goes back at once. |
@@ -486,7 +517,8 @@ The knobs' pages:
 | SOUND (the selected part) | ATTACK | RELEASE | BEND (how far a finger's sideways glide bends) | PAN |
 | MOTION (the selected part) | GLIDE (notes slide into each other, OFF to 600 ms) | VIBRATO (a late one, up to a semitone) | DELAY (until the vibrato and tremolo come, 0 to 1.2 s) | TREMOLO (its depth) |
 | MIX | PART 1 (its level) | PART 2 | PART 3 | PART 4 |
-| FX | DEPTH (of the punch-in effects) | ECHO | REVERB | DRIVE |
+| FX | DEPTH (of the punch-in effects: all sixteen at once; each has its own while it is held, 1.6) | ECHO | REVERB | DRIVE |
+| an effect held (1.6) | its DEPTH | its second setting | its third | LOCK (right: it stays on; left: it lets go) |
 | CHORDS (the selected part, 1.6) | CHORD (OFF, SMART, a shape) | SIZE (FIFTH to ELEVENTH, DYNAMIC) | STRUM (up or down, to 120 ms) | VOICING (ROOT, SMOOTH, + BASS) |
 | ARP (the selected part, 1.6) | ARP (OFF, Studio's ten presets) | PATTERN (each layer's order) | DENSITY (50: as made) | OCTAVES (1 to 4) |
 | DICE (the selected part) | DENSITY (how much of it plays) | DRIFT (how far it wanders) | RATE (its field's step) | STAY BARS (how long paint lasts) |
@@ -502,7 +534,7 @@ or PULSE HERO with GLIDE 40 ms, VIBRATO 30, DELAY 300 ms.
 The keys as the loop pedal (PAINT, or while FX is held):
 
 - **The sixteen white keys**, left to right, are the effects: REPEAT 1, REPEAT 1/2, REPEAT 1/4, RISE, REVERSE,
-  TAPE STOP, HALF, DOUBLE, WOBBLE, CRUSH, LOWPASS, HIPASS, GATE, PUMP, ECHO, FREEZE. Held: on. A double tap: latched,
+  TAPE STOP, HALF, DOUBLE, WOBBLE, CRUSH, LOWPASS, HIPASS, GATE, PUMP, ECHO, FREEZE. Held: on. A double tap: locked on,
   and another double tap lets it go.
 - **The eleven black keys**, left to right: the loop buttons of parts 1 to 4 (each works as REC does), the mutes of
   parts 1 to 4, take a layer off, bring it back, play or stop.
@@ -521,7 +553,9 @@ is, how loud the part is. Under them the four knobs, then two lines: the effects
 keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
 time the firmware plays fewer voices at once (MAX 8, say) and gives them back when there is room. In FX PAD the pad's
 picture is its four zones, named, each in its effect's colour and brighter as the effect comes in, a white dot where the
-finger is (as big as it presses), a latched zone framed in white.
+finger is (as big as it presses), a latched zone framed in white. While an effect sounds (1.6), the header shows a
+moving picture of it and its name where FINGERPAINT stood, and while one is held the knobs' line is its own: its three
+settings and LOCK, in orange.
 
 A screen reader ([fm1-reader](https://github.com/charlesvestal/fm1-reader)) hears the pages, the knobs and the
 messages.

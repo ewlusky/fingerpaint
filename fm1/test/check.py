@@ -18,6 +18,8 @@ What it holds the build to:
   grid     FINGERPAINT GRID (our Lightpad program) loaded into a pretend pad byte for byte, over USB- and Bluetooth-sized
            packets and with packets lost; it answers; screens go into its heap; the side button (fm1/test/gridtest.c)
   fx       each of the sixteen effects clearly heard over a loop and live at the default DEPTH; pressing goes deeper
+  fxk      (1.6) every effect's own three settings (KNOB 1 to 3 while it is held): where they start nothing moves, each
+           is clearly heard, an effect's are its alone, a press deepens only what is under it, KNOB 4 locks
   sounds   the ten new sounds are in tune, as loud as the old ones, end when let go, and answer to PRESS and SLIDE the
            way the manual says
   density  DENSITY thins a loop from the soft notes up, the same notes every round, each lower setting out of the one
@@ -961,6 +963,84 @@ def check_fx():
     ok(d >= 3 and lp_level(a1, t + 0.2, t + 1.4) < lp_level(a0, t + 0.2, t + 1.4), "fx: pressing on an effect's key takes it deeper", "%.1f dB" % d)
 
 
+# ---- (1.6) every effect's own settings: KNOB 1 to 3 while it is held (its DEPTH and two more), KNOB 4 its lock
+FXK_NAMES = [("CHOP", "LENGTH")] * 3 + [("TOP", "LENGTH"), ("CHOP", "LENGTH"), ("START", "BRAKE"), ("CHOP", "LENGTH"), ("CHOP", "LENGTH"),
+             ("FLUTTER", "SPEED"), ("BIT CUT", "RATE CUT"), ("RESO", "SWEEP"), ("RESO", "SWEEP"), ("CHOPS", "LENGTH"),
+             ("EVERY", "SHIFT"), ("TIME", "REPEATS"), ("HOLD", "SMEAR")]
+FXK_DEF = [(50, 0, 0)] * 3 + [(50, 50, 0), (50, 0, 0), (50, 0, 50), (50, 0, 0), (50, 0, 0), (50, 15, 50), (50, 50, 50), (50, 25, 0),
+           (50, 25, 0), (50, 3, 50), (50, 1, 0), (50, 2, 50), (50, 100, 0)]      # where each starts, as its knob has it
+FXK_TOP = {(f, 3): 4 for f in (0, 1, 2, 3, 4, 6, 7)}                              # a knob with places: its last (the rest: 100)
+FXK_TOP.update({(12, 2): 5, (13, 2): 3, (14, 2): 3})
+FXK_HEARD = 3.0     # dB apart, one end of a setting against the other, while the effect is held or in the second after
+
+
+def fxk(fn, fx, sets=(), press=None):
+    s = fn(fx, press)
+    i = s.index("mark fx")
+    return s[:i] + ["fxk %d %d %d" % (f, k, v) for f, k, v in sets] + s[i:]
+
+
+def check_fxk():
+    for name, fn in (("over a loop", fx_loop), ("while the pad plays", fx_live)):
+        worst, same, sound = (99.0, ""), True, True
+        for fx in range(16):
+            a0, tr0 = run(fn(fx), "fk0")
+            t = marks(tr0)["fx"] / SR
+            a1, _ = run(fxk(fn, fx, [(fx, k + 1, v) for k, v in enumerate(FXK_DEF[fx])]), "fk1")
+            same = same and len(a0) == len(a1) and np.array_equal(a0, a1)
+            for k in (2, 3):
+                lo, _ = run(fxk(fn, fx, [(fx, k, 0)]), "fk2")
+                hi, _ = run(fxk(fn, fx, [(fx, k, FXK_TOP.get((fx, k), 100))]), "fk3")
+                sound = sound and all(np.isfinite(z).all() and np.abs(z).max() <= 1.0 for z in (lo, hi))
+                d = max(fx_apart(lo, hi, t + 0.1, t + 1.4), fx_apart(lo, hi, t + 1.5, t + 2.4))
+                if d < worst[0]:
+                    worst = (d, "%s's %s" % (FX_NAMES[fx], FXK_NAMES[fx][k - 2]))
+        ok(same, "fxk: with every effect's settings where they start, each effect is as it was %s, to the sample" % name)
+        ok(worst[0] >= FXK_HEARD, "fxk: each effect's second and third setting is clearly heard %s, one end against the other" % name, "%s %.1f dB" % (worst[1], worst[0]))
+        ok(sound, "fxk: at their ends the sound stays a sound %s (finite, within the ends)" % name)
+    # an effect's DEPTH is its alone: LOWPASS's turned up leaves HIPASS as it was, and takes LOWPASS's cutoff down
+    h0, tr0 = run(fx_live(11), "fk0")
+    h1, _ = run(fxk(fx_live, 11, [(10, 1, 95), (10, 2, 80), (10, 3, 60)]), "fk1")
+    ok(len(h0) == len(h1) and np.array_equal(h0, h1), "fxk: LOWPASS's settings turned, HIPASS is as it was, to the sample")
+    l0, tr0 = run(fx_live(10), "fk0")
+    l1, _ = run(fxk(fx_live, 10, [(10, 1, 95)]), "fk1")
+    t = marks(tr0)["fx"] / SR
+    ok(lp_level(l1, t + 0.2, t + 1.4) < lp_level(l0, t + 0.2, t + 1.4) - 3, "fxk: LOWPASS's own DEPTH at 95 takes its cutoff further down",
+       "%.1f dB under" % (lp_level(l0, t + 0.2, t + 1.4) - lp_level(l1, t + 0.2, t + 1.4)))
+    # the FX page's DEPTH is all sixteen at once (the bench's "set fx_depth", as the app has it)
+    d1, _ = run(["set fx_depth 0.95"] + fx_live(10), "fk2")
+    ok(len(d1) == len(l1) and np.array_equal(d1, l1), "fxk: the FX page's DEPTH at 95 is LOWPASS's own DEPTH at 95, to the sample")
+    # a press deepens what is under it and nothing else: LOWPASS locked, GATE's key pressed hard is GATE with its DEPTH
+    # at 100 and no press, LOWPASS where it was (before 1.6 the press took every effect that was on deeper)
+    lock = ["btn FX 1", "key %d 100" % FX_KEYS[10], "wait 30", "lock 10 1", "wait 30", "key %d 0" % FX_KEYS[10], "wait 400", "print fx"]
+    def locked(more, sets=()):
+        s = fx_live(None)
+        i = s.index("mark fx")
+        return s[:i] + ["fxk %d %d %d" % x for x in sets] + lock + ["mark fx"] + more + s[i + 1:]
+    gate = lambda p: ["key %d 100" % FX_KEYS[12]] + (["kpress %d %d" % (FX_KEYS[12], p)] if p else []) + ["wait 20", "print fx", "wait 1000", "key %d 0" % FX_KEYS[12], "wait 100", "print fx", "btn FX 0"]
+    p1, tr1 = run(locked(gate(127)), "fk0")
+    p0, _ = run(locked(gate(0), [(12, 1, 100)]), "fk1")
+    fxl = [l for l in lines(tr1, "fx")]
+    ok(len(fxl) == 3 and fxl[0][3] == "400" and fxl[0][5] == "400" and fxl[0][9] == "0", "fxk: KNOB 4 to the right locks the held effect on; its key let go, it stays (and no press is on it)", " ".join(fxl[0]) if fxl else "")
+    ok(len(fxl) == 3 and fxl[1][3] == "1400" and fxl[1][7] == "12" and fxl[1][9] == "1000" and fxl[2][3] == "400" and fxl[2][7] == "-1",
+       "fxk: the knobs are the effect held last, and nobody's when none is held", " | ".join(" ".join(l) for l in fxl[1:]))
+    ok(len(p0) == len(p1) and np.abs(p0 - p1).max() < 2.5 / 32768, "fxk: a hard press on GATE's key deepens GATE alone: the locked LOWPASS stays at its own DEPTH",
+       "%.6f apart" % (np.abs(p0 - p1).max() if len(p0) == len(p1) else -1))
+    # KNOB 4 to the left: the effect lets go with its key
+    u, tru = run(fx_base() + ["btn FX 1", "key %d 100" % FX_KEYS[10], "wait 30", "lock 10 1", "wait 30", "lock 10 0", "wait 30", "print fx",
+                              "key %d 0" % FX_KEYS[10], "wait 30", "print fx", "btn FX 0", "wait 100"], "fk2")
+    fxl = lines(tru, "fx")
+    ok(len(fxl) == 2 and fxl[0][3] == "400" and fxl[0][5] == "0" and fxl[1][3] == "0", "fxk: KNOB 4 to the left lets it go when its key does", " | ".join(" ".join(l) for l in fxl))
+    # TAPE STOP's START: let go, the tape runs up again (the sound is back low and slow, then as it plays); at 0 at once
+    s0, tr0 = run(fx_loop(5), "fk0")
+    s1, _ = run(fxk(fx_loop, 5, [(5, 2, 100)]), "fk1")
+    t = marks(tr0)["fx"] / SR
+    r0, r1 = rms(s0.mean(axis=1)[int((t + 1.52) * SR):int((t + 1.8) * SR)]), rms(s1.mean(axis=1)[int((t + 1.52) * SR):int((t + 1.8) * SR)])
+    e0, e1 = s0[int((t + 2.34) * SR):int((t + 2.48) * SR)], s1[int((t + 2.34) * SR):int((t + 2.48) * SR)]   # (it takes 0.8 s at 100)
+    ok(r1 < 0.5 * r0 and len(e0) and np.array_equal(e0, e1), "fxk: TAPE STOP's START brings the sound back up from standing still, and then it is as it plays",
+       "%.1f dB under at first" % (20 * np.log10(r0 / max(r1, 1e-9))))
+
+
 # ---- the FX PAD (1.5): four XY zones, each one of eight kinds; here the engine's own (the player's mode: check_fxpad)
 XY_NAMES = ["FILTER", "REPEAT", "DUB ECHO", "SPACE", "WOBBLE", "CRUSH", "DRIVE", "GATE"]
 XY_AT = [(0.25, 0.3, 0.2), (0.5, 0.5, 0.3), (0.5, 0.6, 0.6), (0.7, 0.5, 0.6), (0.5, 0.6, 0.5), (0.6, 0.7, 0.5),
@@ -1692,7 +1772,7 @@ def check_arcade():
     ok(len(b) == 6000 and np.abs(a - b).max() < 2.5 / 32768, "arcade: two hits of a drum are the same hit, to the sample", "%.6f apart" % (np.abs(a - b).max() if len(b) == 6000 else -1))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade)]
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
