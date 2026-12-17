@@ -21,7 +21,11 @@ plain MPE pad's notes). **The Hub's FM-1 card is 1.4**, installed on a real FM-1
 loop came back. Eight held notes on each of the seven heaviest sounds kept all eight voices there (10 December, before
 the speaker's voice). 1.3 installs from and back to the other firmwares and M-VAVE's own, and 1.2 was played there for
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's new
-voice has not yet been heard on the FM-1. Its sound engine and player are also tested on a bench (`fm1/test/check.py`:
+voice has not yet been heard on the FM-1. **The test builds of 1.6** ("Coming in 1.6") ran there on 13 and 16
+December with its sound at zero, the last one with everything that section lists: no crash, no block of sound late,
+eight keys and a loop at most 57 % (the same with an effect locked, while sections change and with the screen mirror
+on), keeping the loops while they play a stall of 2.1 ms, and the sections back after a restart. Its sound engine and
+player are also tested on a bench (`fm1/test/check.py`:
 373 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
@@ -62,7 +66,7 @@ move between them as you play.
 - **What you leave in a section is what you find there.** It is a copy only that first time. Empty a section (every
   part's loops taken off) and it stays empty: come back to it and the loops fall silent on the bar line, a break, with
   the tempo running on (the screen says **SECTION B EMPTY AT THE BAR**), and what you play into it then is all it
-  has.
+  has. (Found, fixed and tried again on a real FM-1 on 16 December.)
 - **One tempo.** The first loop's length is every section's: a loop recorded in any section is as long as the first,
   or 2, 4 or 8 times it. The sounds, the knobs and the mutes belong to the parts, not to a section.
 - **What a section change ends.** A layer being recorded is laid when its section goes, at the bar line, and a layer
@@ -231,8 +235,10 @@ mouse is held, scroll over a knob to turn it. fm1-base's `tools/fm1_mirror.py sc
 screen. The mirror is off until a page asks for it and takes nothing from the sound: the screen's pictures go after
 the notes on the USB cable, and when a busy screen has to drop some, FINGERPAINT sends the screen again a piece at a
 time, so the page ends with the picture the FM-1 shows. That is checked in the simulator (a script works the panel
-while the link drops hundreds of pieces, and the picture the page has at the end is the screen's, pixel for pixel). It
-has not yet been run on a real FM-1.
+while the link drops hundreds of pieces, and the picture the page has at the end is the screen's, pixel for pixel).
+On a real FM-1 (16 December 2026, a script in the page's place) three pages arrived whole, nothing was lost through
+13 s of a busy screen, the sound's load was the same with the mirror on, and a button pressed from the computer was
+taken; the page itself in a browser is still to try there.
 
 **FINGERPAINT without an FM-1: an `.rfm1` file.** [RemoteFM1](https://remotefm1.com) is a free app that runs FM-1
 firmwares on an iPad, an iPhone or a Mac, as an instrument of its own or as an AUv3 instrument inside a host such as
