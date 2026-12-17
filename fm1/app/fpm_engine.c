@@ -22,6 +22,9 @@ void *memcpy(void *, const void *, size_t);
 
 volatile uint32_t fp_fx_mask;
 volatile float    fp_fx_live = -1.0f;
+#ifndef FP_HOST
+volatile uint32_t fp_fx_touch;
+#endif
 volatile int32_t  fp_sel;
 volatile int32_t  fp_voice_limit = FP_VOICES;
 fp_state_t fp_st;
@@ -2242,6 +2245,78 @@ static float crush_mix, crush_hold[2], crush_cnt;
 static svf lpf[2], hpf[2]; static float lp_cut = 19000, hp_cut = 20, lp_mix, hp_mix, gate_g = 1, pump_g = 1;
 static uint32_t blk_beat0;                           /* the beat clock at the block's start */
 
+#ifndef FP_HOST
+/* ---- (1.6) each effect's own settings ---------------------------------------------------------------------------
+   While an effect is held its three are on KNOB 1 to 3: its DEPTH (what the one DEPTH was to it; the FX page's DEPTH
+   sets all sixteen at once), and two that are its alone. The effects that read the mix's memory share theirs: CHOP,
+   how much of each pass sounds, and LENGTH, the slice as a share of the beat. Where each starts (FP_FXSET's def) the
+   effect is what it was before it had them, to the sample: every one is worked out about that place (kmap). */
+const fp_fxset FP_FXSET[FP_FX] = {
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* REPEAT 1 */
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* REPEAT 1/2 */
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* REPEAT 1/4 */
+  { { "DEPTH", "TOP", "LENGTH" },      { 50, 50, 0 },  { 0, 0, 5 } },   /* RISE: how high it climbs (one octave to three) */
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* REVERSE */
+  { { "DEPTH", "START", "BRAKE" },     { 50, 0, 50 },  { 0, 0, 0 } },   /* TAPE STOP: let go, the tape runs up again (0: at
+                                                        once); how it slows: left it hangs on then drops, right it slams */
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* HALF */
+  { { "DEPTH", "CHOP", "LENGTH" },     { 50, 0, 0 },   { 0, 0, 5 } },   /* DOUBLE */
+  { { "DEPTH", "FLUTTER", "SPEED" },   { 50, 15, 50 }, { 0, 0, 0 } },   /* WOBBLE: the quick shake on top; a quarter to four times as fast */
+  { { "DEPTH", "BIT CUT", "RATE CUT" }, { 50, 50, 50 }, { 0, 0, 0 } },   /* CRUSH: fewer bits, a lower rate: each alone, from where DEPTH has both */
+  { { "DEPTH", "RESO", "SWEEP" },      { 50, 25, 0 },  { 0, 0, 0 } },   /* LOWPASS: its resonance; it opens and closes again every beat */
+  { { "DEPTH", "RESO", "SWEEP" },      { 50, 25, 0 },  { 0, 0, 0 } },   /* HIPASS */
+  { { "DEPTH", "CHOPS", "LENGTH" },    { 50, 3, 50 },  { 0, 6, 0 } },   /* GATE: chops a beat, how long each is */
+  { { "DEPTH", "EVERY", "SHIFT" },     { 50, 1, 0 },   { 0, 4, 0 } },   /* PUMP: how often it ducks, where in the beat */
+  { { "DEPTH", "TIME", "REPEATS" },    { 50, 2, 50 },  { 0, 4, 0 } },   /* ECHO: the echo's time and how long it goes on
+                                                        (the whole echo's, while ECHO is on and four seconds after) */
+  { { "DEPTH", "HOLD", "SMEAR" },      { 50, 100, 0 }, { 0, 0, 0 } },   /* FREEZE: 100 holds for ever, less and it dies away;
+                                                        what plays goes on into the frozen room */
+};
+const char *fp_fx_step(int fx, int k, int pos)
+{
+  static const char *const LEN[3][5] = { { "1 BEAT", "2/3", "1/2", "1/3", "1/4" }, { "1/2", "1/3", "1/4", "1/6", "1/8" },
+                                         { "1/4", "1/6", "1/8", "1/12", "1/16" } };
+  static const char *const CHOPS[6] = { "1", "2", "3", "4", "6", "8" };
+  static const char *const EVERY[4] = { "2 BEATS", "1 BEAT", "1/2", "1/4" };
+  static const char *const TIME[4] = { "1/4", "1/2", "3/4", "1 BEAT" };
+  static const uint8_t BASE[FP_FX] = { 0, 1, 2, 2, 1, 0, 0, 1 };   /* (the slice an effect starts with: 1, 1/2, 1/4 of the beat) */
+  int n;
+  if (fx < 0 || fx >= FP_FX || k < 0 || k >= FP_FXK || (n = FP_FXSET[fx].steps[k]) < 2) return "";
+  if (pos < 0) pos = 0; if (pos >= n) pos = n - 1;
+  if (n == 5) return LEN[BASE[fx]][pos];
+  return n == 6 ? CHOPS[pos] : fx == 13 ? EVERY[pos] : TIME[pos];
+}
+static float fx_d[FP_FX], fx_k[FP_FX][2], fx_m[FP_FX][2];   /* each effect's depth this block; its second and third setting
+                                                        and where those start */
+static float fx_dh = 0.5f, fx_bh = 0.5f, fx_prh;     /* the effect that leads the heads: its depth, its own DEPTH, the press on it */
+static float rise_top = 4.0f, stop_brake, start_T = 1.0f, ek_time = 0.375f, ek_fb, ek_hold, frz_wet = 1.0f, frz_push;
+static int start_done;
+#define RM_START 6                                   /* TAPE STOP let go with START up: the tape runs up to speed again */
+#define TM_START 32
+/* a setting about the place m it starts at: 1 there (to the bit), lo at 0, hi at 1, straight lines between */
+static inline float kmap(float x, float m, float lo, float hi)
+{
+  return x < m ? lo + (1.0f - lo) * (x / m) : x > m ? 1.0f + (hi - 1.0f) * ((x - m) / (1.0f - m)) : 1.0f;
+}
+static inline int fx_pos(int fx, int k) { return (int)(fx_k[fx][k - 1] * (float)(FP_FXSET[fx].steps[k] - 1) + 0.5f); }   /* a knob with places: which */
+static const float FX_LEN[5] = { 1.0f, 2.0f / 3.0f, 0.5f, 1.0f / 3.0f, 0.25f };
+#define FXD(i) fx_d[i]
+#define FX_BASE fx_bh
+#define RISE_TOP rise_top
+#define FRZ_WET frz_wet
+#define FRZ_PUSH frz_push
+#define ECHO_T ek_time
+#define CHOPG(r, g) if ((r)->duty < 1.0f) { float e2 = (r)->duty * (float)(r)->L - (float)(r)->j; g *= e2 <= 0.0f ? 0.0f : e2 < 64.0f ? e2 * (1.0f / 64.0f) : 1.0f; }
+#else
+#define FXD(i) depth
+#define FX_BASE fp_prm.fx_depth
+#define RISE_TOP 4
+#define FRZ_WET fx_wet
+#define FRZ_PUSH fx_push
+#define ECHO_T 0.375f
+#define CHOPG(r, g)
+#endif
+
 static inline void hread(uint32_t ip, float fr, float *l, float *r)
 {
   float a = (float)hist_m[ip & HMASK], b = (float)hist_m[(ip + 1) & HMASK];
@@ -2256,6 +2331,13 @@ static void reader_init(reader *r, int m)
 {
   int bl = (int)beat_len;
   r->mode = RM_LIVE; r->rate = 1; r->pos = 0; r->j = 0; r->p0 = hw - HEAD_BACK; r->L = 0; r->bent = 0; r->xy = 0; r->duty = 1;
+#ifndef FP_HOST
+  if (m == TM_START) {                               /* (from the speed the stop had come down to) */
+    float v = rd_old.mode == RM_STOP ? rd_old.rate : 0.0f;
+    r->mode = RM_START; r->rate = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+    return;
+  }
+#endif
   if (m >= TM_XY) { r->mode = RM_RPT; r->L = bl >> (m - TM_XY); r->xy = 1; m = -1; }
   switch (m) {
   case FX_RPT1: r->mode = RM_RPT; r->L = bl; break;
@@ -2268,6 +2350,9 @@ static void reader_init(reader *r, int m)
   case FX_HALF: r->mode = RM_HALF; r->L = bl; r->rate = 0.5f; break;    /* half speed, a beat at a time */
   default: break;
   }
+#ifndef FP_HOST
+  if (m >= 0 && m < FP_FX && r->L > 0 && FP_FXSET[m].steps[2] == 5) r->L = (int32_t)((float)r->L * FX_LEN[fx_pos(m, 2)]);   /* its LENGTH */
+#endif
   if (r->mode == RM_RPT || r->mode == RM_RISE) { if (r->L < 64) r->L = 64; if (r->L > FP_HIST_N - 64) r->L = FP_HIST_N - 64; r->p0 = hw - (uint32_t)r->L; }
   if (r->mode == RM_REV) { if (r->L < 256) r->L = 256; if (r->L > FP_HIST_N / 2 - 64) r->L = FP_HIST_N / 2 - 64; }
   if (r->mode == RM_HALF) { if (r->L < 256) r->L = 256; if (r->L > FP_HIST_N - 256) r->L = FP_HIST_N - 256; }
@@ -2295,7 +2380,7 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     }
     *l *= g; *rr *= g;
     r->pos += r->rate; if (r->pos >= (float)r->L) r->pos -= (float)r->L;
-    if (r->mode == RM_RISE) { r->rate *= 1.0f + (0.35f + depth) / (beat_len * 2.0f); if (r->rate > 4) r->rate = 4; }
+    if (r->mode == RM_RISE) { r->rate *= 1.0f + (0.35f + depth) / (beat_len * 2.0f); if (r->rate > RISE_TOP) r->rate = RISE_TOP; }
     return; }
   case RM_REV: {
     if (r->j >= r->L) { r->j = 0; r->pos = 0; r->p0 = hw - HEAD_BACK; }
@@ -2306,7 +2391,7 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
       int xi = (int)r->pos; float fr = r->pos - (float)xi;
       if (fr > 0.0f) hread(r->p0 - (uint32_t)xi - 1u, 1.0f - fr, l, rr); else hread(r->p0 - (uint32_t)xi, 0, l, rr);
     }
-    float g = seam(r->j, r->L); *l *= g; *rr *= g;
+    float g = seam(r->j, r->L); CHOPG(r, g) *l *= g; *rr *= g;
     r->j++; r->pos += fx_dn;
     fx_blend(l, rr, live_l, live_r);
     return; }
@@ -2315,13 +2400,31 @@ static inline void reader_read(reader *r, float *l, float *rr, float depth, floa
     r->pos += r->rate; if (r->pos >= 1) { r->pos -= 1; r->p0++; }
     float T = (0.25f + 1.2f * depth) * SR, Tmax = 2.0f * (float)(FP_HIST_N - 512);
     if (T > Tmax) T = Tmax;
+#ifndef FP_HOST
+    if (stop_brake != 0.0f) {                        /* BRAKE: the speed over the stop's time u (1 to 0, kept in duty) is
+                                                        u (1 - c (1 - u)): c 1 it slams (u squared), c -1 it hangs on */
+      float c = stop_brake;
+      if (c > 0.0f) { float tc = (float)(FP_HIST_N - 512) / (0.5f + c * (1.0f / 6.0f)); if (T > tc) T = tc; }   /* (it falls behind
+                                                        further: never past the memory's end) */
+      r->duty -= 1.0f / T; if (r->duty < 0) r->duty = 0;
+      r->rate = r->duty * (1.0f - c * (1.0f - r->duty));
+      return;
+    }
+#endif
     r->rate -= 1.0f / T; if (r->rate < 0) r->rate = 0;
     return; }
+#ifndef FP_HOST
+  case RM_START: {                                   /* the tape runs up again from now: slow and low, then as it plays */
+    hread(r->p0, r->pos, l, rr); *l *= r->rate; *rr *= r->rate;
+    r->pos += r->rate; if (r->pos >= 1) { r->pos -= 1; r->p0++; }
+    r->rate += 1.0f / start_T; if (r->rate >= 1.0f) { r->rate = 1.0f; start_done = 1; }
+    return; }
+#endif
   case RM_HALF: {
     if (r->j >= r->L) { r->j = 0; r->pos = 0; r->p0 = hw - HEAD_BACK; }
     { int xi = (int)r->pos; hread(r->p0 + (uint32_t)xi, r->pos - (float)xi, l, rr); }   /* (pos, as in REVERSE: half a
                                                         sample a sample in the middle, less when DEPTH pushes) */
-    float g = seam(r->j, r->L); *l *= g; *rr *= g;
+    float g = seam(r->j, r->L); CHOPG(r, g) *l *= g; *rr *= g;
     r->j++; r->pos += 0.5f * fx_dn;
     fx_blend(l, rr, live_l, live_r);
     return; }
@@ -2539,6 +2642,14 @@ void fp_engine_init(float sr)
     smooth_lvl[i] = p->level; smooth_pan[i] = p->pan;
   }
   fp_prm.fx_depth = 0.5f; fp_prm.drive = 0.15f; fp_prm.volume = 0.8f; fp_prm.echo = 0.5f; fp_prm.reverb = 0.5f; fp_prm.after = 0; fp_prm.latency = 0; fp_prm.tempo = 120;
+#ifndef FP_HOST
+  for (int i = 0; i < FP_FX; i++) {                  /* (1.6) every effect's own settings where they start */
+    for (int k = 0; k < FP_FXK; k++) fp_prm.fxp[i][k] = fp_fx_val(i, k, FP_FXSET[i].def[k]);
+    fx_m[i][0] = fp_prm.fxp[i][1]; fx_m[i][1] = fp_prm.fxp[i][2];
+  }
+  fp_fx_touch = 0; fx_dh = fx_bh = 0.5f; fx_prh = 0.0f; rise_top = 4.0f; stop_brake = 0.0f; start_done = 0;
+  ek_time = 0.375f; ek_fb = ek_hold = 0.0f; frz_wet = 1.0f; frz_push = 0.0f;
+#endif
   /* the FX PAD: a filter, a repeat, a dub echo and a room, none of them touched */
   fp_prm.xy_kind[0] = XY_FILTER; fp_prm.xy_kind[1] = XY_REPEAT; fp_prm.xy_kind[2] = XY_ECHO; fp_prm.xy_kind[3] = XY_SPACE;
   memset((void *)fp_xy, 0, sizeof fp_xy); memset(XK, 0, sizeof XK); for (int k = 0; k < XY_KINDS; k++) XK[k].zone = -1;
@@ -2856,12 +2967,61 @@ void fp_block_begin(int frames)
 #endif
 }
 
+#ifndef FP_HOST
+/* ---- (1.6) the effects' own settings, read once a block ---------------------------------------------------------- */
+static float beat_phase(int o)                       /* where in the beat the block's frame o is, 0..1 (as GATE and PUMP count it) */
+{
+  uint32_t c = blk_beat0 + (uint32_t)o, per = M > 0 ? (uint32_t)M : (uint32_t)(int32_t)beat_len;
+  uint32_t x = c % per;
+  if (M > 0) x = (x * (uint32_t)fp_st.beats) % per;
+  return (float)x / (float)per;
+}
+static void fxk_plan(void)
+{
+  static const int ORDER[8] = { FX_RISE, FX_RPT4, FX_RPT2, FX_RPT1, FX_DBL, FX_STOP, FX_REV, FX_HALF };   /* (fp_block_end's) */
+  uint32_t mask = fp_fx_mask, touch = fp_fx_touch;
+  float p = fp_fx_live;
+  int live = p >= 0.0f, h = -1;
+  p = f_clamp(p, 0, 1);
+  for (int i = 0; i < FP_FX; i++) {                  /* a press takes the effects under it from their own DEPTH upward */
+    float b = f_clamp(fp_prm.fxp[i][0], 0, 1);
+    fx_d[i] = live && (touch >> i & 1u) ? b + (1.0f - b) * p : b;
+    fx_k[i][0] = f_clamp(fp_prm.fxp[i][1], 0, 1); fx_k[i][1] = f_clamp(fp_prm.fxp[i][2], 0, 1);
+  }
+  for (int i = 0; i < 8; i++) if (mask & (1u << ORDER[i])) { h = ORDER[i]; break; }
+  if (h >= 0) { fx_bh = f_clamp(fp_prm.fxp[h][0], 0, 1); fx_dh = fx_d[h]; fx_prh = live && (touch >> h & 1u) ? p : 0.0f; }
+  else fx_prh = 0.0f;                                /* (no head: the last one's depth stays while it fades) */
+  rise_top = 4.0f * kmap(fx_k[FX_RISE][0], fx_m[FX_RISE][0], 0.5f, 2.0f);
+  {
+    float x = fx_k[FX_STOP][1], m = fx_m[FX_STOP][1];
+    stop_brake = x < m ? (x - m) / m : x > m ? (x - m) / (1.0f - m) : 0.0f;
+  }
+  if (mask >> FX_ECHO & 1u) {                        /* ECHO on: the echo's time and its REPEATS are ECHO's, and stay so
+                                                        four seconds after (what it threw in rings on as it was) */
+    static const float T[4] = { 0.125f, 0.25f, 0.375f, 0.5f };   /* (of the beat, in the echo's half-rate samples) */
+    ek_time = T[fx_pos(FX_ECHO, 1)]; ek_fb = (fx_k[FX_ECHO][1] - fx_m[FX_ECHO][1]) * 0.36f; ek_hold = 4.0f;
+  } else if (ek_hold > 0.0f) {
+    ek_hold -= (float)blk_frames * ISR;
+    if (ek_hold <= 0.0f) { ek_hold = 0.0f; ek_time = 0.375f; ek_fb = 0.0f; }
+  }
+  {
+    float d = fx_d[FX_FREEZE];
+    frz_push = d > 0.5f ? (d - 0.5f) * 2.0f : 0.0f; frz_wet = d < 0.5f ? 0.3f + 1.4f * d : 1.0f;
+  }
+}
+#endif
+
 /* ---- the last step: the mix ------------------------------------------------------------------------------------ */
 void fp_block_end(float *out_l, float *out_r)
 {
   const bus_t *b0 = &BUS[0], *b1 = &BUS[1];
   xy_plan();
+#ifndef FP_HOST
+  fxk_plan();
+  float depth = fx_dh;
+#else
   float depth = fp_fx_live >= 0 ? fp_fx_live : fp_prm.fx_depth;
+#endif
   depth = f_clamp(depth, 0, 1);
   fx_push = depth > 0.5f ? (depth - 0.5f) * 2.0f : 0.0f;
   /* How far the effects that move the pitch (REPEAT, REVERSE, HALF lower, DOUBLE higher) go: DEPTH's own push, as
@@ -2869,8 +3029,12 @@ void fp_block_end(float *out_l, float *out_r)
      tune, and only a firm press (past 0.72 for 60 ms, let go below 0.6) takes it the whole octave, with a quick
      glide. (The 60 ms: a hard strike on an effect's square may start high and settle; that is not a firm press.) */
   {
-    float d = f_clamp(fp_prm.fx_depth, 0, 1), want = d > 0.5f ? (d - 0.5f) * 2.0f : 0.0f;
+    float d = f_clamp(FX_BASE, 0, 1), want = d > 0.5f ? (d - 0.5f) * 2.0f : 0.0f;
+#ifndef FP_HOST
+    float pr = fx_prh;
+#else
     float pr = (fp_fx_live >= 0 && d < 0.999f) ? (fp_fx_live - d) / (1.0f - d) : 0.0f;
+#endif
     if (fx_firm) { if (pr < 0.6f) { fx_firm = 0; fx_firm_t = 0; } }
     else if (pr > 0.72f) { fx_firm_t += (float)blk_frames * ISR; if (fx_firm_t >= 0.06f) fx_firm = 1; }
     else fx_firm_t = 0;
@@ -2895,16 +3059,32 @@ void fp_block_end(float *out_l, float *out_r)
       tm = TM_XY + xr_s;
     } else xr_s = -1;
   }
+#ifndef FP_HOST
+  if (tm < 0) {                                      /* TAPE STOP let go with START up: the tape runs up before the sound is back */
+    if (cur_tm == FX_STOP && fx_k[FX_STOP][0] > 0.0f) { tm = TM_START; start_done = 0; start_T = (0.1f + 0.7f * fx_k[FX_STOP][0]) * SR; }
+    else if (cur_tm == TM_START && !start_done) tm = TM_START;
+  }
+  {                                                  /* an effect's LENGTH turned while it is held: its head starts again */
+    static int cur_lp;
+    int lp = tm >= 0 && tm < FP_FX && FP_FXSET[tm].steps[2] == 5 ? fx_pos(tm, 2) : 0;
+    if (tm == cur_tm && lp != cur_lp) cur_tm = -2;
+    cur_lp = lp;
+  }
+#endif
   if (tm != cur_tm) { rd_old = rd_cur; reader_init(&rd_cur, tm); cur_tm = tm; xf = 0; }
   if (rd_cur.xy) { rd_cur.rate = xy_rate; rd_cur.duty = 1.0f - 0.65f * XK[XY_REPEAT].z * XK[XY_REPEAT].z; }
+#ifndef FP_HOST
+  else if (cur_tm >= 0 && cur_tm < FP_FX && FP_FXSET[cur_tm].steps[2] == 5 && rd_cur.mode != RM_RISE)
+    rd_cur.duty = 1.0f - 0.7f * fx_k[cur_tm][0];     /* its CHOP: a pass sounds for that much of itself */
+#endif
   float vol = f_clamp(fp_prm.volume, 0, 1), drive = 1.0f + f_clamp(fp_prm.drive, 0, 1) * 4.0f;
   float echo_lvl = f_clamp(fp_prm.echo, 0, 1), rev_lvl = f_clamp(fp_prm.reverb, 0, 1);
   int wob_on = (mask >> FX_WOB) & 1, crush_on = (mask >> FX_CRUSH) & 1, lp_on = (mask >> FX_LP) & 1, hp_on = (mask >> FX_HP) & 1,
       gate_on = (mask >> FX_GATE) & 1, pump_on = (mask >> FX_PUMP) & 1, echo_on = (mask >> FX_ECHO) & 1, frz_on = (mask >> FX_FREEZE) & 1;
-  float lp_target = lp_on ? 180.0f + (1.0f - depth) * 1600.0f : 19000.0f, hp_target = hp_on ? 300.0f + depth * 3600.0f : 20.0f;
+  float lp_target = lp_on ? 180.0f + (1.0f - FXD(FX_LP)) * 1600.0f : 19000.0f, hp_target = hp_on ? 300.0f + FXD(FX_HP) * 3600.0f : 20.0f;
   float fcoef = 1.0f - f_coef(0.09f, SR / (float)FP_SUB);
   /* the echo's time: three sixteenths of the beat the first loop made (in half-rate samples) */
-  float dtg = beat_len * 0.375f; while (dtg > FP_ECHO_N - 8) dtg *= 0.5f; if (dtg < 128) dtg = 128;
+  float dtg = beat_len * ECHO_T; while (dtg > FP_ECHO_N - 8) dtg *= 0.5f; if (dtg < 128) dtg = 128;
   if (xe_hold > 0.0f) dtg = xe_dtg;                  /* (the FX PAD's DUB ECHO: its own time, while it rings) */
   const float xe_hpa = 1.0f - f_exp2(-9.0647202f * 150.0f * 2.0f * ISR);   /* (its feedback's high-pass: 150 Hz at half rate) */
   float outg = vol * (1.0f / (0.6f + 0.4f * drive)) * 1.25f;
@@ -2946,7 +3126,7 @@ void fp_block_end(float *out_l, float *out_r)
     }
 
     /* the echo: ping-pong, a little darker each time round; ECHO (punch-in) throws the whole mix into it */
-    echo_send += ((echo_on ? 0.5f + 0.5f * depth : 0.0f) - echo_send) * 0.062f; echo_send = snap0(echo_send);
+    echo_send += ((echo_on ? 0.5f + 0.5f * FXD(FX_ECHO) : 0.0f) - echo_send) * 0.062f; echo_send = snap0(echo_send);
     /* the FX PAD's DUB ECHO: Z throws the mix in; while it leads, Y is the feedback (and a high-pass keeps it from
        piling up lows), and its return is up; let go, the feedback eases back as it rings out */
     float xes = xy_amt(XY_ECHO, s + 1) * (0.35f + 0.65f * XK[XY_ECHO].z);
@@ -2954,6 +3134,9 @@ void fp_block_end(float *out_l, float *out_r)
     if (ec_quiet < FP_ECHO_N) {
       const float *e0 = b0->x[B_DLY] + o, *e1 = b1->x[B_DLY] + o;
       float fbk = 0.42f + 0.38f * echo_send, eg = echo_lvl * 1.2f + echo_send * 0.9f, rs = 0.15f * echo_lvl;
+#ifndef FP_HOST
+      if (ek_fb != 0.0f) { fbk += ek_fb; if (fbk > 0.95f) fbk = 0.95f; }   /* (ECHO's REPEATS) */
+#endif
       int xh = xe_hold > 0.0f;
       if (xh) {
         float fx = 0.30f + 0.62f * XK[XY_ECHO].y;
@@ -2998,7 +3181,16 @@ void fp_block_end(float *out_l, float *out_r)
          bigger one with a longer tail (SPACE is how much of a part goes in). In the middle, as before. */
       float gs = rev_lvl > 0.5f ? 0.86f + 0.14f * (rev_lvl - 0.5f) : 0.86f - 0.2f * (0.5f - rev_lvl);
       float g = gs + 0.14f * frz, dmf = 0.42f + 0.58f * frz, dmp = 1.0f - (1.0f - dmf) * (1.0f - dmf);
-      float rg = rev_lvl * 0.5f + (rev_lvl > 0.5f ? 0.25f * (rev_lvl - 0.5f) : 0.0f) + frz * 0.35f * fx_wet, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+      float rg = rev_lvl * 0.5f + (rev_lvl > 0.5f ? 0.25f * (rev_lvl - 0.5f) : 0.0f) + frz * 0.35f * FRZ_WET, z = rv_z, pl = rv_prev[0], pr = rv_prev[1];
+#ifndef FP_HOST
+      {                                              /* FREEZE's HOLD and SMEAR: under 100 the frozen room dies away (about
+                                                        10 dB a second at 50, 20 at 0); what plays goes on into it, and it is
+                                                        then a very long room, not one that holds for ever */
+        float hd = fx_k[FX_FREEZE][0], sm = fx_k[FX_FREEZE][1];
+        if (hd < fx_m[FX_FREEZE][0]) g -= (fx_m[FX_FREEZE][0] - hd) * 0.1f * frz;
+        if (sm > 0.0f) { live += 0.6f * sm * frz; g -= 0.02f * sm * frz; }
+      }
+#endif
       /* the FX PAD's SPACE: while it leads, X is the room's size (its tail up to about 20 s), Y its brightness, and Z
          throws the mix in; let go, the tail rings two seconds as it was, then the room goes back to REVERB's */
       float xsn = 0.0f;
@@ -3009,7 +3201,7 @@ void fp_block_end(float *out_l, float *out_r)
         xsn = xy_amt(XY_SPACE, s + 1) * (0.07f + 0.23f * q->z);
       }
       if (g > 1.0f) g = 1.0f;
-      float dk = 1.0f - 0.75f * fx_push * frz;       /* (FREEZE pushed: what plays sinks under the frozen room) */
+      float dk = 1.0f - 0.75f * FRZ_PUSH * frz;       /* (FREEZE pushed: what plays sinks under the frozen room) */
       int any = 0;
       for (int j = 0; j < half; j++) {
         int k = 2 * j;
@@ -3069,8 +3261,15 @@ void fp_block_end(float *out_l, float *out_r)
     float xwa = xy_amt(XY_WOBBLE, s + 1); int xw = !wob_on && (xwa > 0.0f || XK[XY_WOBBLE].zone >= 0);
     if (wob_on || wob_mix > 0 || xw) {
       float tgt = (wob_on || xw) && wob_fill >= WBN ? 1.0f : 0.0f;
-      float wr_ = 1.2f + 3.0f * depth, sw = 250.0f + 900.0f * depth;
+      float wr_ = 1.2f + 3.0f * FXD(FX_WOB), sw = 250.0f + 900.0f * FXD(FX_WOB);
       float fl = 12.0f;
+#ifndef FP_HOST
+      {                                              /* WOBBLE's FLUTTER (none to as much as the FX PAD's) and SPEED */
+        float f = fx_k[FX_WOB][0], m = fx_m[FX_WOB][0];
+        fl = f <= m ? 12.0f * (f / m) : 12.0f + 68.0f * ((f - m) / (1.0f - m));
+        wr_ *= kmap(fx_k[FX_WOB][1], fx_m[FX_WOB][1], 0.25f, 4.0f);
+      }
+#endif
       if (xw) { tgt *= xwa; wr_ = 0.4f * f_exp2(4.5f * XK[XY_WOBBLE].x); sw = 60.0f + 1340.0f * XK[XY_WOBBLE].y; fl = 12.0f + 70.0f * XK[XY_WOBBLE].z; }
       wob_ph += wr_ * ISR * FP_SUB; if (wob_ph >= 1) wob_ph -= 1;
       wob_ph2 += 9.0f * ISR * FP_SUB; if (wob_ph2 >= 1) wob_ph2 -= 1;
@@ -3097,7 +3296,14 @@ void fp_block_end(float *out_l, float *out_r)
     /* CRUSH */
     float xca = xy_amt(XY_CRUSH, s + 1); int xc = !crush_on && (xca > 0.0f || XK[XY_CRUSH].zone >= 0);
     if (crush_on || crush_mix > 0 || xc) {
-      float step = (0.03f + (1.0f - depth) * 0.25f) * (48000.0f * ISR), qn = 6.0f + (1.0f - depth) * 26.0f, iq, tgt = crush_on ? 1.0f : 0.0f;
+      float step = (0.03f + (1.0f - FXD(FX_CRUSH)) * 0.25f) * (48000.0f * ISR), qn = 6.0f + (1.0f - FXD(FX_CRUSH)) * 26.0f, iq, tgt = crush_on ? 1.0f : 0.0f;
+#ifndef FP_HOST
+      if (!xc) {                                     /* CRUSH's BIT CUT and RATE CUT: each alone, from where DEPTH has both
+                                                        (a quarter to four times the steps; a third to three times the rate) */
+        qn *= kmap(fx_k[FX_CRUSH][0], fx_m[FX_CRUSH][0], 4.0f, 0.25f); if (qn < 1.5f) qn = 1.5f;
+        step *= kmap(fx_k[FX_CRUSH][1], fx_m[FX_CRUSH][1], 3.0f, 0.3f); if (step > 1.0f) step = 1.0f;
+      }
+#endif
       if (xc) {                                      /* (the FX PAD's: X the rate, down to 750 Hz at the right; Y the bits,
                                                         eight at the bottom to about two at the top; Z how much) */
         step = 0.5f * f_exp2(-5.0f * XK[XY_CRUSH].x) * (48000.0f * ISR); qn = 128.0f * f_exp2(-6.0f * XK[XY_CRUSH].y);   /* (8 bits .. 2) */
@@ -3124,10 +3330,30 @@ void fp_block_end(float *out_l, float *out_r)
 
     /* LOWPASS, HIPASS */
     lp_cut += (lp_target - lp_cut) * fcoef; hp_cut += (hp_target - hp_cut) * fcoef;
+#ifndef FP_HOST
+    /* their RESO (the resonance: flat at the left, a whistle at the right) and SWEEP: the filter opens and closes again once a
+       beat, up to three octaves from where DEPTH has it, shut on the beat itself */
+    float lp_q = 1.3f * kmap(fx_k[FX_LP][0], fx_m[FX_LP][0], 0.7f / 1.3f, 8.5f / 1.3f), hp_q = 1.1f * kmap(fx_k[FX_HP][0], fx_m[FX_HP][0], 0.7f / 1.1f, 8.5f / 1.1f);
+    float lp_c = lp_cut, hp_c = hp_cut;
+    if ((lp_on && fx_k[FX_LP][1] > 0.0f) || (hp_on && fx_k[FX_HP][1] > 0.0f)) {
+      float w = 0.5f - 0.5f * fsin(beat_phase(o) + 0.25f);
+      if (lp_on && fx_k[FX_LP][1] > 0.0f) { lp_c *= f_exp2(3.0f * fx_k[FX_LP][1] * w); if (lp_c > 17000.0f) lp_c = 17000.0f; }
+      if (hp_on && fx_k[FX_HP][1] > 0.0f) { hp_c *= f_exp2(-3.0f * fx_k[FX_HP][1] * w); if (hp_c < 26.0f) hp_c = 26.0f; }
+    }
+#define LP_CUT lp_c
+#define HP_CUT hp_c
+#define LP_Q lp_q
+#define HP_Q hp_q
+#else
+#define LP_CUT lp_cut
+#define HP_CUT hp_cut
+#define LP_Q 1.3f
+#define HP_Q 1.1f
+#endif
     /* each filter fades in over a few milliseconds from a line at rest, and out again before it rests: no step where
        it comes and goes */
     if (lp_cut < 18000.0f || lp_mix > 0.0f) {
-      svfc c; svf_set(&c, lp_cut, 1.3f);
+      svfc c; svf_set(&c, LP_CUT, LP_Q);
       float a1 = lpf[0].ic1, a2 = lpf[0].ic2, b1_ = lpf[1].ic1, b2_ = lpf[1].ic2, v1, v2, m = lp_mix, dm = lp_cut < 18000.0f ? xfade : -xfade;
       for (int k = 0; k < FP_SUB; k++) {
         m = f_clamp(m + dm, 0.0f, 1.0f);
@@ -3138,7 +3364,7 @@ void fp_block_end(float *out_l, float *out_r)
       if (m <= 0.0f) lpf[0].ic1 = lpf[0].ic2 = lpf[1].ic1 = lpf[1].ic2 = 0;
     }
     if (hp_cut > 25.0f || hp_mix > 0.0f) {
-      svfc c; svf_set(&c, hp_cut, 1.1f);
+      svfc c; svf_set(&c, HP_CUT, HP_Q);
       float a1 = hpf[0].ic1, a2 = hpf[0].ic2, b1_ = hpf[1].ic1, b2_ = hpf[1].ic2, v1, v2, m = hp_mix, dm = hp_cut > 25.0f ? xfade : -xfade;
       for (int k = 0; k < FP_SUB; k++) {
         m = f_clamp(m + dm, 0.0f, 1.0f);
@@ -3165,19 +3391,35 @@ void fp_block_end(float *out_l, float *out_r)
       float iper = (M > 0 ? (float)fp_st.beats : 1.0f) / (float)per, ph = (float)x / (float)per;
       /* PUMP's DEPTH: left of the middle a light, quick dip (40 %, back within a quarter of the beat), right of it
          the full pump (all the way down on the beat, back only by the next). In the middle, as before. */
-      float gdep = 1.0f - (0.6f + 0.4f * depth), pdep = 0.7f + 0.3f * depth - (depth < 0.5f ? 0.6f * (0.5f - depth) : 0.0f);
+      float gdep = 1.0f - (0.6f + 0.4f * FXD(FX_GATE)), pdep = 0.7f + 0.3f * FXD(FX_PUMP) - (FXD(FX_PUMP) < 0.5f ? 0.6f * (0.5f - FXD(FX_PUMP)) : 0.0f);
       float gn = 4.0f, gd = 0.5f;
+#ifndef FP_HOST
+      /* GATE's CHOPS a beat and LENGTH of each; PUMP's EVERY (two beats, a beat, half, a quarter of one) and SHIFT
+         (where in that the duck falls: 0 on the beat, 100 half way to the next: the off-beat) */
+      static const float GN6[6] = { 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f }, PEV[4] = { 0.5f, 1.0f, 2.0f, 4.0f };
+      gn = GN6[fx_pos(FX_GATE, 1)]; gd = 0.5f + 0.7f * (fx_k[FX_GATE][1] - fx_m[FX_GATE][1]);
+      float pph = ph, pinc = iper, pev = PEV[fx_pos(FX_PUMP, 1)], psh = 0.5f * fx_k[FX_PUMP][1];
+      if (pump_on && (pev != 1.0f || psh > 0.0f)) {
+        float pb;                                    /* beats into the loop (no loop: into a pair of beats) */
+        if (M > 0) pb = (float)(c % per) * iper; else pb = (float)(c % (2u * per)) * iper;
+        pb = pb * pev + (1.0f - psh);
+        pph = pb - (float)(int)pb; pinc = iper * pev;
+      }
+#define PUMP_PH pph
+#else
+#define PUMP_PH ph
+#endif
       if (xg) {
         static const float GN[6] = { 1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f };
         gn = GN[(int)(f_clamp(XK[XY_GATE].x, 0, 1) * 5.999f)]; gd = 0.15f + 0.7f * XK[XY_GATE].y;
         gdep = 1.0f - xga * (0.55f + 0.45f * XK[XY_GATE].z);
       }
-      float pu = depth > 0.5f ? (depth - 0.5f) * 2.0f : 0.0f, pq = depth < 0.5f ? (0.5f - depth) * 2.0f : 0.0f, gg = gate_g, pg = pump_g;
+      float pu = FXD(FX_PUMP) > 0.5f ? (FXD(FX_PUMP) - 0.5f) * 2.0f : 0.0f, pq = FXD(FX_PUMP) < 0.5f ? (0.5f - FXD(FX_PUMP)) * 2.0f : 0.0f, gg = gate_g, pg = pump_g;
       for (int k = 0; k < FP_SUB; k++) {
         float gt = 1, pt = 1;
         if (gate_on || xg) { float p4 = ph * gn; p4 -= (float)(int)p4; gt = p4 < gd ? 1.0f : gdep; }
         if (pump_on) {                                  /* (ducked on the beat, back by the next) */
-          float e = 1.0f - ph, sh = e * e;
+          float e = 1.0f - PUMP_PH, sh = e * e;
           if (pu > 0.0f) { sh += (e - sh) * pu; pt = 1.0f - pdep * sh; }
           else if (pq > 0.0f) { float e8 = sh * sh; e8 *= e8; sh += (e8 - sh) * pq; pt = 1.0f - pdep * sh; }
           else pt = 1.0f - pdep * e * e;
@@ -3185,6 +3427,9 @@ void fp_block_end(float *out_l, float *out_r)
         gg += (gt - gg) * 0.01f; pg += (pt - pg) * 0.01f;
         ol[k] *= gg * pg; orr[k] *= gg * pg;
         ph += iper; if (ph >= 1) ph -= 1;
+#ifndef FP_HOST
+        pph += pinc; if (pph >= 1) pph -= 1;
+#endif
       }
       gate_g = gg; pump_g = pg;
     }

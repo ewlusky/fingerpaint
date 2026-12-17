@@ -20,6 +20,8 @@
  *   midi ST D1 D2           a MIDI message as the pad or a keyboard sends it (numbers, 0x.. for hex)
  *   pad ST D1 D2            the same from the pad FINGERPAINT linked to (the app's BLE or USB pad: every channel a finger)
  *   side                    the pad's side button was pressed (the app sees it in fpm_pad.c)
+ *   fxk FX K V              (1.6) effect FX's (0..15) own setting K (1..3), as its knob has it: 0..100, or a place
+ *   lock FX 0|1             (1.6) KNOB 4 turned while effect FX is held: it is locked on, or lets go
  *   sustain 0|1             ARP held down, let go
  *   wait X                  let time pass: 250 (milliseconds), 2.5s, 4b (beats at the tempo now), 10k (blocks)
  *   wav FILE | wavstop      what comes out from here on, 16 bits stereo
@@ -189,6 +191,9 @@ static void set(const char *n, double v)
 {
 #define F(nm, var) if (!strcmp(n, nm)) { var = (float)v; return; }
 #define I(nm, var) if (!strcmp(n, nm)) { var = (int32_t)v; return; }
+    if (!strcmp(n, "fx_depth"))                  /* (1.6: the FX page's DEPTH is every effect's own DEPTH at once, as the app has it) */
+        for (int i = 0; i < FP_FX; i++)
+            fp_prm.fxp[i][0] = (float)v;
     F("fx_depth", fp_prm.fx_depth) F("drive", fp_prm.drive) F("echo", fp_prm.echo) F("reverb", fp_prm.reverb)
     F("volume", fp_prm.volume) I("after", fp_prm.after) I("latency", fp_prm.latency) I("tempo", fp_prm.tempo) I("feel", fp_prm.feel)
     I("mode", fpp_set.mode) I("keys_part", fpp_set.keys_part) I("key_press", fpp_set.key_press)
@@ -235,7 +240,8 @@ static void print(const char *what, const char *arg)
                         (double)fp_st.v_amp[i]);
         fprintf(trace, "\n");
     } else if (!strcmp(what, "fx")) {
-        fprintf(trace, "fx %u mask %x latch %x\n", frames, (unsigned)fp_fx_mask, (unsigned)fpp_st.fx_latch);
+        fprintf(trace, "fx %u mask %x latch %x edit %d touch %x\n", frames, (unsigned)fp_fx_mask, (unsigned)fpp_st.fx_latch,
+                (int)fpp_st.fx_edit, (unsigned)fp_fx_touch);
     } else if (!strcmp(what, "xy")) {            /* the FX PAD's zones: on, x, y, z, how far in each effect is */
         fprintf(trace, "xy %u", frames);
         for (int i = 0; i < FP_XY; i++)
@@ -323,6 +329,9 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a[0], "sel") && n >= 2) fpp_post(PE_SELECT, atoi(a[1]), 0);
         else if (!strcmp(a[0], "side")) fpp_post(PE_SIDE, 0, 0);
+        else if (!strcmp(a[0], "fxk") && n >= 4)         /* fxk FX K V: effect FX's own setting K (1..3) as its knob has it */
+            fp_prm.fxp[atoi(a[1]) & 15][(atoi(a[2]) - 1) % FP_FXK] = fp_fx_val(atoi(a[1]) & 15, (atoi(a[2]) - 1) % FP_FXK, atoi(a[3]));
+        else if (!strcmp(a[0], "lock") && n >= 3) fpp_post(PE_FX_LOCK, atoi(a[1]), atoi(a[2]));   /* lock FX 0|1: KNOB 4 on a held effect */
         else if (!strcmp(a[0], "sustain") && n >= 2) fpp_post(PE_SUSTAIN, atoi(a[1]), 0);
         else if (!strcmp(a[0], "xy") && n >= 5) {        /* xy ZONE X Y Z: a finger on the FX PAD's zone (the engine's own) */
             fp_xy_t *z = &fp_xy[atoi(a[1]) & 3];

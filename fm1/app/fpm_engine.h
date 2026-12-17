@@ -22,6 +22,7 @@
 #endif
 #define FP_TOUCH   32                 /* touches held at once, from every source (a touch = one finger, one key) */
 #define FP_FX      16
+#define FP_FXK     3                  /* (1.6, the FM-1) settings an effect has of its own */
 #ifndef FP_HOST
 #define FP_SOUNDS  31                 /* (1.6: KIT ARCADE, the sampled kit, is the FM-1 edition's alone) */
 #else
@@ -126,10 +127,31 @@ typedef struct {
   int32_t host_pre;                   /* frames since its bar began, at this block's first frame */
   int64_t host_pos;                   /* frames since its song began, at this block's first frame */
   int32_t xy_kind[4];                 /* the FX PAD: what each of its four zones is (XY_FILTER..XY_GATE) */
+#ifndef FP_HOST
+  float fxp[FP_FX][FP_FXK];           /* (1.6) each punch-in effect's own three settings, 0..1 (fp_fx_val: what a knob's
+                                         number is here): [0] its DEPTH, [1] and [2] what FP_FXSET names. The engine goes
+                                         by these, not by fx_depth: the FX page's DEPTH sets every effect's own at once */
+#endif
 } fp_params;
 extern fp_params fp_prm;
 extern volatile uint32_t fp_fx_mask;  /* bit i = punch-in effect i held */
-extern volatile float    fp_fx_live;  /* the depth a finger gives (< 0: fx_depth) */
+extern volatile float    fp_fx_live;  /* the depth a finger gives (< 0: fx_depth). The FM-1, 1.6: the press itself, 0..1
+                                         (< 0: none), on the effects of fp_fx_touch: each goes from its own DEPTH upward */
+#ifndef FP_HOST
+extern volatile uint32_t fp_fx_touch; /* (1.6) bit i = effect i is under a key or a finger now (one that is only locked is
+                                         not: it sounds as it does held with no pressure) */
+/* (1.6) an effect's own settings, on KNOB 1 to 3 while it is held: their names, where they start (a number as the knob
+   has it: 0..100, or a place 0..steps-1) and how many places the knob has (0: it runs 0..100). Where they start an
+   effect sounds as it did before it had them, to the sample. */
+typedef struct { const char *name[FP_FXK]; uint8_t def[FP_FXK], steps[FP_FXK]; } fp_fxset;
+extern const fp_fxset FP_FXSET[FP_FX];
+const char *fp_fx_step(int fx, int k, int pos);              /* what a knob with places shows at one ("1/8") */
+static inline float fp_fx_val(int fx, int k, int v)          /* the knob's number as fp_prm.fxp takes it */
+{
+  int n = FP_FXSET[fx & (FP_FX - 1)].steps[k];
+  return n > 1 ? (float)v / (float)(n - 1) : (float)v * 0.01f;
+}
+#endif
 extern volatile int32_t  fp_sel;      /* the selected part 0..3 */
 extern volatile int32_t  fp_voice_limit;   /* voices that may sound at once (the app lowers it when the chip runs hot) */
 

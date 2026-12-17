@@ -43,10 +43,14 @@ typedef struct {
                                             were the record's padding, so its size is as it was) */
     fa_mods_t md[FP_PARTS];              /* 1.6: added at the end. A record saved before (132 bytes) loads with these as they
                                             come; an older FM-1 loads a newer record's first 132 bytes (plat_store_load) */
+    uint8_t fxp[FP_FX][FP_FXK];          /* 1.6: every punch-in effect's own three settings (KNOB 1 to 3 while it is held), as
+                                            the knob has them: 0..100, or a place (FP_FXSET). A record without them (180
+                                            bytes) loads with every effect's DEPTH at the one DEPTH it had, the rest as they come */
 } fa_set_t;
 #define FA_SET_OLD 132                   /* the record before 1.6 */
 #define FA_SET_16A (FA_SET_OLD + 8 * FP_PARTS)   /* 1.6's first (the chords and the arp, before the macros: 8 bytes a part) */
-typedef char fa_set_size_kept[sizeof(fa_set_t) == FA_SET_OLD + 12 * FP_PARTS ? 1 : -1];
+#define FA_SET_16B (FA_SET_OLD + 12 * FP_PARTS)  /* 1.6's second (the macros too, before the effects' own settings) */
+typedef char fa_set_size_kept[sizeof(fa_set_t) == FA_SET_16B + FP_FX * FP_FXK ? 1 : -1];
 static fa_set_t fa_set;
 static uint8_t fa_xyk[FP_XY];            /* the zones' kinds, unpacked (the FX PAD knob page turns these) */
 static uint8_t fa_dirty;                 /* changed since the last save: SAVE is lit */
@@ -316,6 +320,18 @@ static void fa_mods_default(fa_mods_t *m)
     m->voicing = FPC_AUTO;
     m->density = 50;
 }
+static void fa_fxp_default(fa_set_t *s)  /* every effect's own settings where they start: its DEPTH the FX page's DEPTH */
+{
+    uint32_t i, k;
+    for (i = 0; i < FP_FX; i++)
+        for (k = 0; k < FP_FXK; k++)
+            s->fxp[i][k] = k ? FP_FXSET[i].def[k] : s->fx_depth;
+}
+static uint32_t fa_fxp_max(uint32_t fx, uint32_t k)   /* the most an effect's setting goes to: 100, or its last place */
+{
+    uint32_t n = FP_FXSET[fx & (FP_FX - 1)].steps[k % FP_FXK];
+    return n > 1u ? n - 1u : 100u;
+}
 static void fa_defaults_to(fa_set_t *s)  /* the settings an FM-1 starts with when none were saved */
 {
     static const uint8_t SND[FP_PARTS] = {0, 7, 12, 27};     /* GLASS KEYS, SUB PRESS, SAW HERO, KIT 808: as the VIBE FM edition */
@@ -347,6 +363,7 @@ static void fa_defaults_to(fa_set_t *s)  /* the settings an FM-1 starts with whe
     for (i = 0; i < FP_PARTS; i++)                           /* no chords, no arp; when they come: triads, at once, each near
                                                                 the one before; the preset's hits, an octave */
         fa_mods_default(&s->md[i]);
+    fa_fxp_default(s);
 }                                                            /* (xy 0 0: the FX PAD's zones as they come, fa_set_t) */
 static void fa_defaults(void)
 {
@@ -363,8 +380,12 @@ static int8_t fa_lim8(int32_t v, int32_t lo, int32_t hi) { return (int8_t)(v < l
 static int fa_read(fa_set_t *s)
 {
     int n = plat_store_load(OBJ_SETTINGS, s, sizeof *s), i;
-    if ((n != (int)sizeof *s && n != FA_SET_OLD && n != FA_SET_16A) || s->magic != FA_MAGIC)
+    if ((n != (int)sizeof *s && n != FA_SET_OLD && n != FA_SET_16A && n != FA_SET_16B) || s->magic != FA_MAGIC)
         return 0;
+    if (n != (int)sizeof *s) {           /* (no effect had settings of its own yet: each as the one DEPTH had it) */
+        s->fx_depth = (uint8_t)(s->fx_depth > 100 ? 100 : s->fx_depth);
+        fa_fxp_default(s);
+    }
     if (n == FA_SET_OLD)
         for (i = 0; i < FP_PARTS; i++)
             fa_mods_default(&s->md[i]);
@@ -451,6 +472,9 @@ static void fa_load(void)                /* the saved settings, or the defaults 
             m->mac[k] = fa_lim(m->mac[k], 100);
         m->wander = fa_lim(m->wander, 100);
     }
+    for (i = 0; i < FP_FX; i++)
+        for (uint32_t k = 0; k < FP_FXK; k++)
+            fa_set.fxp[i][k] = fa_lim(fa_set.fxp[i][k], fa_fxp_max(i, k));
     fa_set.pad_name[20] = 0;
 }
 
@@ -521,6 +545,9 @@ static void fa_apply(void)
     fa_set.xy[0] = (uint8_t)((fa_xyk[0] ^ 0u) | (fa_xyk[1] ^ 1u) << 4);
     fa_set.xy[1] = (uint8_t)((fa_xyk[2] ^ 2u) | (fa_xyk[3] ^ 3u) << 4);
     fp_prm.fx_depth = (float)fa_set.fx_depth * 0.01f;
+    for (i = 0; i < FP_FX; i++)                      /* (1.6: the engine goes by each effect's own) */
+        for (uint32_t k = 0; k < FP_FXK; k++)
+            fp_prm.fxp[i][k] = fp_fx_val((int)i, (int)k, fa_set.fxp[i][k]);
     fp_prm.drive = (float)fa_set.drive * 0.01f;
     fp_prm.echo = (float)fa_set.echo * 0.01f;
     fp_prm.reverb = (float)fa_set.reverb * 0.01f;
@@ -1671,6 +1698,21 @@ static void fa_knob_text(fa_txt *o, int page, int i, uint32_t v)
     }
 }
 
+/* (1.6) the effect whose own settings the knobs are: the one held last by a key or a finger, on the main page (-1: none) */
+static int fa_fx_edit(void)
+{
+    int fe = fpp_st.fx_edit;
+    return fa_ui.page == FA_PG_MAIN && fe >= 0 && fe < FP_FX ? fe : -1;
+}
+static void fa_fxk_text(fa_txt *o, int fx, int k, uint32_t v)   /* what one of them shows: a number, or its place's name */
+{
+    fa_t0(o);
+    if (FP_FXSET[fx].steps[k] > 1)
+        fa_ts(o, fp_fx_step(fx, k, (int)v));
+    else
+        fa_ti(o, (int32_t)v);
+}
+
 /* the knobs' pages in turn: PLAY, MACROS, SOUND, MOTION, MIX, FX, CHORDS, ARP, DICE and round (FX PAD after DICE while
    the FX PAD is the way to play), so the sound's macros are a click of ALGORITHM to the right of PLAY and DICE (or the FX
    PAD) a click to its left. (1.6: MACROS, CHORDS and ARP came in; the numbers kept in the settings stay as they were) */
@@ -1754,6 +1796,31 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         fa_t0(&t);
         fa_part_text(&t, sel);
         app_say(t.t, fp_sound_name(v));
+    } else if (enc >= EN_K1 && enc <= EN_K4 && fa_fx_edit() >= 0) {   /* (1.6) an effect is held: KNOB 1 to 3 are its
+                                                        own settings, KNOB 4 locks it on (right) or lets it go (left) */
+        int fe = fa_fx_edit(), i = enc - EN_K1;
+        if (i == 3) {
+            fa_post(PE_FX_LOCK, fe, e > 0);
+        } else {
+            uint8_t *p = &fa_set.fxp[fe][i];
+            int32_t max = (int32_t)fa_fxp_max((uint32_t)fe, (uint32_t)i);
+            int32_t v = clamp((int32_t)*p + (max < 100 ? e : e * (e > 2 || e < -2 ? 4 : 2)), 0, max);
+            if (v != (int32_t)*p) {
+                *p = (uint8_t)v;
+                fa_dirty = 1;
+                fa_apply();
+            }
+            fa_ui.knob_t[i] = now | 1u;
+            if (ann_on()) {
+                fa_txt s;
+                fa_t0(&s);
+                fa_ts(&s, FP_FXSET[fe].name[i]);
+                fa_ts(&s, " ");
+                fa_fxk_text(&t, fe, i, (uint32_t)v);
+                fa_ts(&s, t.t);
+                ann_later(s.t, 0, 300u, now);
+            }
+        }
     } else if (enc >= EN_K1 && enc <= EN_K4) {
         const char *name;
         int i = enc - EN_K1;
@@ -1767,6 +1834,9 @@ static void fa_turn(int enc, int32_t e, uint32_t now)
         v = clamp((int32_t)*p + (max < 100 ? e : e * (e > 2 || e < -2 ? 4 : 2)), 0, max);
         if (v != (int32_t)*p) {
             *p = (uint8_t)v;
+            if (fa_set.kpage == FA_KP_FX && i == 0)  /* (1.6) the FX page's DEPTH: every effect's own DEPTH at once */
+                for (int k = 0; k < FP_FX; k++)
+                    fa_set.fxp[k][0] = (uint8_t)v;
             fa_dirty = 1;
             fa_apply();
         }
@@ -2346,8 +2416,39 @@ static void fa_draw_tile(int i, int all)
 /* the four knobs: what each one turns on this page, and its value (lit while it is turned) */
 static void fa_draw_knobs(uint32_t now, int all)
 {
-    int sel = fp_sel & 3, i;
+    int sel = fp_sel & 3, i, fe = fa_fx_edit();
     uint32_t h = 2166136261u, lit[4];
+    if (fe >= 0) {                       /* (1.6) an effect is held: its own three settings, and its lock */
+        int locked = (int)(fpp_st.fx_latch >> fe & 1u);
+        h = fa_h(h, 0x100u + (uint32_t)fe);
+        h = fa_h(h, (uint32_t)locked);
+        for (i = 0; i < FP_FXK; i++) {
+            lit[i] = fa_ui.knob_t[i] && now - fa_ui.knob_t[i] < 700u;
+            h = fa_h(h, fa_set.fxp[fe][i]);
+            h = fa_h(h, lit[i]);
+        }
+        if (!all && h == fa_ui.h_knob)
+            return;
+        fa_ui.h_knob = h;
+        cv_begin(240, 32, C_BLACK);
+        cv_rect(0, 0, 240, 1, C_AMB);
+        for (i = 0; i < 4; i++) {
+            fa_txt t;
+            const char *name = i < FP_FXK ? FP_FXSET[fe].name[i] : "LOCK";
+            const felucca_font_t *f;
+            if (i < FP_FXK)
+                fa_fxk_text(&t, fe, i, fa_set.fxp[fe][i]);
+            else {
+                fa_t0(&t);
+                fa_ts(&t, locked ? "ON" : "OFF");
+            }
+            cv_text(6 + i * 60, 3, &FONT_XS, name, C_AMB);
+            f = text_w(&FONT_B, t.t) > 54 ? &FONT_XS : &FONT_B;
+            cv_text(6 + i * 60, f == &FONT_B ? 15 : 16, f, t.t, i < FP_FXK ? (lit[i] ? C_WHITE : C_HI) : locked ? C_WHITE : C_GRAY);
+        }
+        cv_blit(0, 156);
+        return;
+    }
     h = fa_h(h, fa_set.kpage);
     h = fa_h(h, (uint32_t)sel);
     h = fa_h(h, fa_here);
@@ -2411,8 +2512,9 @@ static void fa_draw_status(uint32_t now, int all)
     if (first >= FP_FX) {
         nfx = 0;
     } else if (nfx) {
+        int fe = fa_fx_edit();
         fa_ts(&a, "FX ");
-        fa_ts(&a, FP_FX_NAME[first]);
+        fa_ts(&a, FP_FX_NAME[fe >= 0 && (mask >> fe & 1u) ? fe : first]);   /* (the one held: the knobs are its own) */
         if (nfx > 1) {
             fa_ts(&a, " +");
             fa_ti(&a, nfx - 1);
@@ -2505,13 +2607,172 @@ static void fa_draw_status(uint32_t now, int all)
     }
 }
 
+/* ---- (1.6) a picture for each effect ---------------------------------------------------------------------------------
+ * While an effect sounds, a little picture of it moves in the header in time with the music, with its name: a REPEAT's
+ * slice again and again (the one that plays lit, as many as its LENGTH makes, as much of each as its CHOP leaves), RISE
+ * climbing, REVERSE running the other way, TAPE STOP's reels winding down, HALF and DOUBLE the sound going by slow and
+ * wide or quick and thin, WOBBLE's line wavering, CRUSH's in steps, LOWPASS's and HIPASS's curves (moving with their
+ * SWEEP), GATE's chops (as many and as long as its own knobs say), PUMP ducking on the beat, ECHO's copies going off and
+ * FREEZE standing still. A box of 36 x 22 at (x0, y0). b: where the beat is, 0..255; k: the beats counted; f: the frame
+ * (25 a second); t: milliseconds since this effect came on. */
+static int fa_isin(int p)                            /* p 0..255 round the circle: -16..16 (a parabola's sine) */
+{
+    int q = p & 127, v = q * (128 - q) >> 8;
+    return p & 128 ? -v : v;
+}
+static void fa_fx_pic(int32_t x0, int32_t y0, int fx, int b, uint32_t k, uint32_t f, uint32_t t)
+{
+#define IC(x, y, w, h, c) cv_rect(x0 + (int32_t)(x), y0 + (int32_t)(y), (int32_t)(w), (int32_t)(h), c)
+    static const uint8_t WV[8] = {3, 8, 5, 10, 4, 7, 9, 2};      /* the sound: a few bars of it */
+    static const int8_t SP[8][2] = {{5, 0}, {4, -4}, {0, -5}, {-4, -4}, {-5, 0}, {-4, 4}, {0, 5}, {4, 4}};
+    static const uint8_t L2[5] = {2, 3, 4, 6, 8}, BASE[8] = {1, 2, 4, 4, 2, 0, 1, 2}, GN[6] = {1, 2, 3, 4, 6, 8};
+    const uint8_t *kn = fa_set.fxp[fx & (FP_FX - 1)];
+    const uint16_t dim = RGB(96, 62, 12), ice = RGB(140, 200, 255);
+    int i, j, x, y, h;
+    switch (fx) {
+    case 0: case 1: case 2: {                        /* REPEAT: the slice's copies over two beats, the one that plays lit */
+        int n2 = BASE[fx] * L2[kn[2] < 5 ? kn[2] : 0], cur = (int)(((k & 1u) * 256u + (uint32_t)b) * (uint32_t)n2 >> 9);
+        int keep = 100 - 70 * (int)kn[1] / 100;      /* (its CHOP: that much of each copy, in hundredths) */
+        for (j = 0; j < 12; j++) {
+            int s = 3 * j * n2 / 36, in = 3 * j - s * 36 / n2, w = 36 / n2 > 3 ? 36 / n2 : 3;
+            h = in * 100 < keep * w ? WV[(in / 3) & 7] : 0;
+            IC(3 * j, 11 - h, 2, 2 * h + 1, s == cur ? C_WHITE : dim);
+        }
+        break;
+    }
+    case 3:                                          /* RISE: it climbs, again and again */
+        for (j = 0; j < 12; j++) {
+            h = 1 + j * 10 / 11;
+            IC(3 * j, 21 - 2 * h, 2, 2 * h, j <= (int)(f % 14u) ? C_WHITE : dim);
+        }
+        break;
+    case 4:                                          /* REVERSE: the sound runs the other way, an arrow points back */
+        for (j = 0; j < 12; j++) {
+            h = WV[(j - (int)(f >> 1)) & 7];
+            IC(3 * j, 11 - h, 2, 2 * h + 1, dim);
+        }
+        for (i = 0; i < 6; i++)
+            IC(2 + i, 11 - i, 2, 2 * i + 1, C_WHITE);
+        break;
+    case 5: {                                        /* TAPE STOP: two reels wind down and stand */
+        uint32_t tt = t < 900u ? t : 900u, a = (tt - tt * tt / 1800u) / 40u;
+        for (i = 0; i < 2; i++) {
+            int cx = 9 + 18 * i;
+            fa_disc(x0 + cx, y0 + 12, 8, dim);
+            fa_disc(x0 + cx, y0 + 12, 2, C_BLACK);
+            IC(cx + SP[a & 7u][0] - 1, 12 + SP[a & 7u][1] - 1, 2, 2, C_WHITE);
+        }
+        IC(9, 2, 19, 1, C_AMB);
+        break;
+    }
+    case 6:                                          /* HALF: the sound goes by slow and wide */
+        for (j = 0; j < 6; j++) {
+            h = WV[(j + (int)(f >> 3)) & 7];
+            IC(6 * j, 11 - h, 5, 2 * h + 1, j == 2 ? C_WHITE : dim);
+        }
+        break;
+    case 7:                                          /* DOUBLE: quick and thin */
+        for (j = 0; j < 18; j++) {
+            h = WV[(j + (int)f) & 7];
+            IC(2 * j, 11 - h, 1, 2 * h + 1, (j & 3) == 1 ? C_WHITE : C_AMB);
+        }
+        break;
+    case 8:                                          /* WOBBLE: a line that wavers, faster and slower */
+        for (x = 0; x < 36; x++) {
+            y = 11 + fa_isin((x * 8 + (int)f * 8 + fa_isin((int)f * 6) * 4) & 255) * 7 / 16;
+            IC(x, y, 1, 2, x & 1 ? C_WHITE : C_AMB);
+        }
+        break;
+    case 9:                                          /* CRUSH: the same line in steps */
+        for (j = 0; j < 6; j++) {
+            y = 11 - (fa_isin((j * 44 + (int)f * 6) & 255) / 5) * 5 * 9 / 16;
+            IC(6 * j, y - 1, 6, 3, j & 1 ? C_WHITE : C_AMB);
+        }
+        break;
+    case 10: case 11: {                              /* LOWPASS, HIPASS: the curve, moving with its SWEEP (else it breathes) */
+        int open = kn[2] ? fa_isin(b / 2) * (int)kn[2] / 100 : 4 + fa_isin((int)f * 4) / 4, cx = 6 + 22 * (100 - (int)kn[0]) / 100 / 2 + open / 2;
+        for (x = 0; x < 36; x++) {
+            int u = fx == 10 ? x : 35 - x;
+            y = u < cx ? 6 - (kn[1] > 25 && cx - u < 4 ? (int)(kn[1] - 25) / 20 : 0) : 6 + (u - cx) * 3;
+            if (y > 20)
+                y = 20;
+            IC(x, y + 1, 1, 21 - y, dim);
+            IC(x, y, 1, 2, C_WHITE);
+        }
+        break;
+    }
+    case 12: {                                       /* GATE: its chops over the beat, each as long as LENGTH has it */
+        int n = GN[kn[1] < 6 ? kn[1] : 3], open = 15 + 70 * (int)kn[2] / 100, cur = b * n >> 8;
+        for (x = 0; x < 36; x++) {
+            int s = x * n / 36, in = (x * n * 100 / 36) - s * 100;
+            if (in < open)
+                IC(x, 4, 1, 15, s == cur ? C_WHITE : dim);
+            else
+                IC(x, 11, 1, 1, dim);
+        }
+        break;
+    }
+    case 13: {                                       /* PUMP: down on the beat and back up, a light where the beat is */
+        int at = b * 36 >> 8;
+        for (x = 0; x < 36; x++) {
+            int e = 36 - x;
+            h = 10 - 8 * e * e / (36 * 36);
+            IC(x, 11 - h, 1, 2 * h + 1, x == at || x == at + 1 ? C_WHITE : dim);
+        }
+        break;
+    }
+    case 14: {                                       /* ECHO: the copies go off, a light along them */
+        static const uint8_t EX[6] = {1, 9, 16, 22, 27, 31}, EH[6] = {9, 7, 5, 4, 2, 1};
+        for (i = 0; i < 6; i++)
+            IC(EX[i], 11 - EH[i], i ? 4 : 6, 2 * EH[i] + 1, (f / 3u) % 6u == (uint32_t)i ? C_WHITE : i ? dim : C_AMB);
+        break;
+    }
+    default:                                         /* FREEZE: the sound stands still, frost on it */
+        for (j = 0; j < 12; j++) {
+            h = WV[j & 7];
+            IC(3 * j, 11 - h, 2, 2 * h + 1, ice);
+        }
+        for (i = 0; i < 3; i++) {
+            uint32_t r = ((f / 5u) * 3u + (uint32_t)i) * 2654435761u;
+            IC((r >> 8) % 35u, (r >> 16) % 21u, 2, 2, C_WHITE);
+        }
+        break;
+    }
+#undef IC
+}
+/* the effect the header shows: the one held last, else the first that is on (a locked one); -1: none */
+static int fa_head_fx(void)
+{
+    uint32_t mask = fp_fx_mask;
+    int fe = fa_fx_edit(), i;
+    if (fa_ui.page != FA_PG_MAIN || !mask)
+        return -1;
+    if (fe >= 0 && (mask >> fe & 1u))
+        return fe;
+    for (i = 0; i < FP_FX; i++)
+        if (mask >> i & 1u)
+            return i;
+    return -1;
+}
+
 static void fa_draw_head(uint32_t now, int all)
 {
     int msg = fa_ui.msg_until && (int32_t)(now - fa_ui.msg_until) < 0;
     uint32_t h = 2166136261u;
     const char *m = FPP_MODE_NAME[fa_mode];
-    if (!msg)
+    static int fx_was = -1;                          /* the effect last shown, and when it came on */
+    static uint32_t fx_t0;
+    int fx = -1;
+    if (!msg) {
         fa_ui.msg_until = 0;
+        fx = fa_head_fx();
+    }
+    if (fx != fx_was) {
+        fx_was = fx;
+        fx_t0 = now;
+    }
+    if (fx >= 0)                                     /* (a picture that moves: a frame at a time) */
+        h = fa_h(fa_h(h, 0x200u + (uint32_t)fx), now / 40u);
     h = fa_h(h, (uint32_t)msg);
     if (msg)
         h = fa_hs(fa_hs(h, fa_ui.msg[0]), fa_ui.msg[1]);
@@ -2526,8 +2787,14 @@ static void fa_draw_head(uint32_t now, int all)
         int32_t x = cv_text(6, 5, &FONT_B, fa_ui.msg[0], C_WHITE);
         cv_text(x + 7, 5, &FONT_B, fa_ui.msg[1], C_HI);
     } else {
-        cv_text(6, 5, &FONT_B, fa_ui.page == FA_PG_LINK ? "PAD LINK" : fa_ui.page == FA_PG_SETUP ? "SETUP" : fa_ui.page == FA_PG_CHECK ? "PAD CHECK" : APP_NAME,
-                C_WHITE);
+        if (fx >= 0) {                               /* (1.6) the effect that sounds: its picture and its name */
+            float bl = fp_beat_len, bp = fp_beat_pos;
+            int b = bl > 1.0f ? (int)(bp * 256.0f / bl) & 255 : 0;
+            fa_fx_pic(4, 3, fx, b, fp_beat_n, now / 40u, now - fx_t0);
+            cv_text(46, 5, &FONT_B, FP_FX_NAME[fx], C_WHITE);
+        } else
+            cv_text(6, 5, &FONT_B, fa_ui.page == FA_PG_LINK ? "PAD LINK" : fa_ui.page == FA_PG_SETUP ? "SETUP" : fa_ui.page == FA_PG_CHECK ? "PAD CHECK" : APP_NAME,
+                    C_WHITE);
         if (fpp_st.fx_shift)
             m = "FX: KEYS = PEDAL";
         cv_text(234 - text_w(&FONT_B, m), 5, &FONT_B, m, C_HI);
@@ -2863,7 +3130,7 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
         fa_host_acks = 1;
         return 1;
     }
-    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings | old | 16a */
+    if (!strcmp(cmd, "file")) {          /* the computer's files: get | put [badcrc|junk|half] | settings | old | 16a | 16b */
         if (!strcmp(a, "get"))
             fa_hf_n = fa_host_file_read(fa_hf);
         else if (!strcmp(a, "put"))
@@ -2872,6 +3139,12 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             fa_set_t x = fa_set;
             x.tempo = a[0] == 'o' ? 98 : 99;
             fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, a[0] == 'o' ? FA_SET_OLD : sizeof x);
+            app_file_changed(OBJ_SETTINGS);
+        } else if (!strcmp(a, "16b")) {  /* (1.6's second record: before the effects had settings of their own, 180 bytes) */
+            fa_set_t x = fa_set;
+            x.tempo = 96;
+            x.fx_depth = 70;
+            fa_hf_rc = plat_store_save(OBJ_SETTINGS, &x, FA_SET_16B);
             app_file_changed(OBJ_SETTINGS);
         } else if (!strcmp(a, "16a")) {  /* (1.6's first record: the chords and the arp 8 bytes a part, no macros, 164 bytes) */
             fa_set_t x = fa_set;
@@ -3103,6 +3376,14 @@ int app_expect(const char *what, int *got)
         *got = (int)fp_fx_mask;
     else if (!strcmp(what, "latch"))
         *got = (int)fpp_st.fx_latch;
+    else if (!strcmp(what, "fxedit"))               /* the effect whose settings are on the knobs (-1: none) */
+        *got = fa_fx_edit();
+    else if (!strcmp(what, "headfx"))               /* the effect whose picture the header shows (-1: none) */
+        *got = fa_head_fx();
+    else if (!strncmp(what, "fxk", 3) && what[3] >= 'a' && what[3] < 'a' + FP_FXK)       /* fxkbNN: effect NN's second setting */
+        *got = fa_set.fxp[fa_num(what + 4) % FP_FX][what[3] - 'a'];
+    else if (!strncmp(what, "engfxk", 6) && what[6] >= 'a' && what[6] < 'a' + FP_FXK)    /* engfxkbNN: the engine's, x 100 */
+        *got = (int)(fp_prm.fxp[fa_num(what + 7) % FP_FX][what[6] - 'a'] * 100.0f + 0.5f);
     else if (!strcmp(what, "fingers"))
         *got = fpp_st.fingers;
     else if (!strcmp(what, "shaping"))

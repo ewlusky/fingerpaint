@@ -38,7 +38,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
   static const char *const T[SAY_COUNT][2] = {
     { "", "" }, { 0, "MUTED" }, { 0, "ON" }, { "LOOP MEMORY", "FULL" }, { "8 LAYERS", "TAKE ONE OFF" }, { "NO LAYER", "TO TAKE OFF" },
     { "TAKE", "CANCELLED" }, { "LAYER", "TAKEN OFF" }, { "LAYER", "BACK" }, { "NOTHING", "TO BRING BACK" }, { 0, "CLEARED" },
-    { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LATCHED" }, { 0, "OFF" },
+    { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LOCKED" }, { 0, "LET GO" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
     { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" },
     { "PHRASE", 0 }, { 0, "REC AT THE BAR" } };
@@ -73,10 +73,20 @@ int fpp_keys_part(void) { int k = fpp_set.keys_part; return k >= 1 && k <= FP_PA
 /* ================================================================ the punch-in effects ============================ */
 enum { FS_KEYS, FS_SURF, FS_COUNT };                 /* held by: the keys, the pad's squares */
 static uint32_t fx_src[FS_COUNT], fx_latch;
-/* how deep the effects go while a finger or a key presses on them: from FX DEPTH up, the harder the deeper (a light
-   touch is DEPTH itself: an effect is always heard) */
-static float fx_live_of(float p) { float d = f_clamp(fp_prm.fx_depth, 0.0f, 1.0f); return d + (1.0f - d) * f_clamp(p, 0.0f, 1.0f); }
-static void fx_publish(void) { fp_fx_mask = fx_latch | fx_src[FS_KEYS] | fx_src[FS_SURF]; fpp_st.fx_latch = fx_latch; }
+/* how deep the effects go while a finger or a key presses on them: each from its own DEPTH up, the harder the deeper
+   (a light touch is its DEPTH itself: an effect is always heard). 1.6: the engine is given the press, and which effects
+   are under a key or a finger (fp_fx_touch): one that is only locked stays at its own DEPTH */
+static float fx_live_of(float p) { return f_clamp(p, 0.0f, 1.0f); }
+static int fx_new = -1;                              /* 1.6: the effect held last (its settings are on the knobs), -1: none held */
+static void fx_publish(void)
+{
+  uint32_t held = fx_src[FS_KEYS] | fx_src[FS_SURF];
+  if (fx_new >= 0 && !(held >> fx_new & 1u)) {       /* (it was let go: the one still held, if any) */
+    fx_new = -1;
+    for (int i = 0; i < FP_FX; i++) if (held >> i & 1u) fx_new = i;
+  }
+  fp_fx_touch = held; fp_fx_mask = fx_latch | held; fpp_st.fx_latch = fx_latch; fpp_st.fx_edit = fx_new;
+}
 /* a double tap on an effect's key latches it, like a pocket operator's held punch; again: it lets go */
 static uint32_t fx_t_dn[FP_FX], fx_t_up[FP_FX];
 static uint8_t fx_was_up[FP_FX];
@@ -94,7 +104,7 @@ static void fx_tap(int i, int down)
 static void fx_hold(int src, int i, int down)
 {
   if (i < 0 || i >= FP_FX) return;
-  if (down) fx_src[src] |= 1u << i; else fx_src[src] &= ~(1u << i);
+  if (down) { fx_src[src] |= 1u << i; fx_new = i; } else fx_src[src] &= ~(1u << i);
   if (src == FS_KEYS) fx_tap(i, down);
   if (!fx_src[FS_KEYS] && !fx_src[FS_SURF]) fp_fx_live = -1.0f;
   fx_publish();
@@ -633,6 +643,7 @@ static void surface_reset(void)
   loops_reset();
   for (int c = 0; c < 16; c++) { MC[c].nheld = 0; MC[c].pn = 0; MC[c].fb = MC[c].fp = MC[c].fs = 0; for (int n = 0; n < 128; n++) sfx_note[c][n] = 0; for (int n = 0; n < 16; n++) fdown[c][n] = 0; }
   fingers = 0; fx_src[FS_SURF] = 0; fp_fx_live = -1.0f;
+  fx_publish();                                      /* (1.6: an effect a square held is off with the pad, not at the next effect) */
   if (xp_ch >= 0) { fp_send_audio(C_GLOBAL, xp_part, 3, 0, 0, 0); xp_ch = -1; }
   fpp_st.shaping = 0;
 }
@@ -882,7 +893,7 @@ static void button(int b, int down)
 void fpp_init(float sr)
 {
   SR = sr > 8000.0f ? sr : 44100.0f;
-  fp_fx_live = -1.0f; fp_fx_mask = 0; select_part(0);
+  fp_fx_live = -1.0f; fp_fx_mask = 0; fp_fx_touch = 0; fx_new = -1; fpp_st.fx_edit = -1; select_part(0);
   for (int c = 0; c < 16; c++) xz_of[c] = -1;
   for (int z = 0; z < FP_XY; z++) xz_own[z] = -1;
   fpp_st.layout = lay_now; fpp_st.bend_st = (int32_t)bend_learned;
@@ -916,6 +927,12 @@ void fpp_block(int frames)
     else if (ev == PE_SELECT) select_part(a);
     else if (ev == PE_LINK_LOST) { link_lost(); fpp_st.fingers = 0; }
     else if (ev == PE_FX_USED) fx_used = 1;
+    else if (ev == PE_FX_LOCK && a < FP_FX) {          /* 1.6, KNOB 4 while an effect is held: it stays on, or lets go */
+      uint32_t was = fx_latch;
+      if (b) fx_latch |= 1u << a; else fx_latch &= ~(1u << a);
+      fx_used = 1; fx_layer_used |= fx_layer; fx_was_up[a] = 0;
+      if (fx_latch != was) { fx_publish(); say(b ? SAY_LATCHED : SAY_LATCH_OFF, a); }
+    }
     else if (ev == PE_SIDE) {                          /* (ROLI's own program: a press, the next part; twice: app.c) */
       fpp_st.side_from = sel; select_part((sel + 1) & (FP_PARTS - 1)); say(SAY_SIDE, sel);
       fpp_st.side_taps = fpp_st.side_taps + 1u;
