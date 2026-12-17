@@ -53,6 +53,8 @@ void app_input_only(void);
 void app_say(const char *a, const char *b);
 #define APP_TICK                         /* the keys and the loop buttons, read every millisecond (app.c) */
 void app_tick(void);
+#define APP_REDRAW                       /* (1.6) the screen mirror lost a part on a busy link: everything drawn again */
+void app_redraw(void);
 
 /* the host simulator: the app's own checks (the "expect" of the scripts in tests/), and what its "reboot" forgets */
 #define APP_HOST_EXPECT

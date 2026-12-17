@@ -1435,7 +1435,12 @@ static void fa_link_text(fa_txt *o, uint32_t now)    /* the pad's link in a line
     } else if (fa_ui.usb_on) {
         fa_ts(o, "USB: LOOKING FOR A PAD");
     } else {
+#ifdef PLAT_WEB                          /* (1.6) inside a host app (an .rfm1): no radio and no USB port, the pad's MIDI
+                                          * comes in from the app, and is played as a pad's once it does */
+        fa_ts(o, fa_ui.page == FA_PG_MAIN ? "NO PAD: SEND ITS MIDI HERE" : "NO PAD'S MIDI YET");
+#else
         fa_ts(o, fa_ui.page == FA_PG_MAIN ? "NO PAD: PRESS GLO" : "NO PAD LINKED");
+#endif
     }
 }
 
@@ -2830,9 +2835,13 @@ static void fa_draw_head(uint32_t now, int all)
 }
 
 /* a row of a list page: what it is on the left, its value on the right; the picked row lit */
+static int8_t fa_only_row = -1;          /* (1.6) this row alone: a piece of the mirror's redraw (fa_redo_step) */
+
 static void fa_row(int i, const char *left, const char *right, int sel, int all)
 {
     uint32_t h = fa_hs(fa_hs(2166136261u, left), right);
+    if (fa_only_row >= 0 && i != fa_only_row)
+        return;
     h = fa_h(h, (uint32_t)sel);
     if (!all && h == fa_ui.h_row[i])
         return;
@@ -2867,6 +2876,17 @@ static void fa_draw_link(int all)
     char title[32], name[21];
     int i, r = 1, pk;
     fa_txt t;
+#ifdef PLAT_WEB                          /* (1.6) inside a host app (an .rfm1): no radio and no USB port to link a pad by */
+    fa_row(0, "INSIDE AN APP", "NO BLUETOOTH, NO USB PORT", 0, all);
+    fa_row(1, "SEND THE PAD'S MIDI HERE", "ALL 16 CHANNELS", 1, all);
+    fa_row(2, "A FINGER A CHANNEL (MPE)", "", 0, all);
+    fa_row(3, "A KEYBOARD: CHANNEL 1", "", 0, all);
+    for (r = 4; r <= 5; r++)
+        fa_row(r, "", "", 0, all);
+    fa_row(6, "", "HOME: BACK", 0, all);
+    (void)title; (void)name; (void)i; (void)pk; (void)t;
+    return;
+#endif
     if (!FM1B_BLE_CENTRAL || fa_set.ble_off) {
         fa_row(0, "BLUETOOTH IS OFF", "SETUP TURNS IT ON", 0, all);
     } else {
@@ -3008,12 +3028,71 @@ static void fa_draw_check(int all)
     }
 }
 
+/* (1.6) The screen mirror lost a part (a busy screen on a slow link) and asks for everything again: app_redraw. Not
+ * all at once: the whole screen codes to about 12 KB and the mirror's ring holds 4, so a piece every FA_REDO_MS, the
+ * link emptying between them. The mirror takes a row for sent only when the screen's whole width went, so a piece
+ * that is narrower (the pad's picture, a part's tile) has its rows filled first, and so have the rows nothing draws
+ * on. Only while a page on a computer watches; the FM-1's own screen blinks a band at a time, as at a page change */
+#define FA_REDO_MS 45u
+#define FA_REDO_ROWS 7                   /* the rows of LINK, PAD CHECK and SETUP */
+static uint8_t fa_redo;                  /* 0: none; else the piece that is next (1 ..) */
+static uint32_t fa_redo_t;
+
+void app_redraw(void)
+{
+    if (!fa_redo)
+        fa_redo = 1;
+}
+
+static void fa_redo_step(uint32_t now)
+{
+    int s = fa_redo++;
+    if (s == 1) {                        /* the header: the whole width, nothing to fill */
+        fa_draw_head(now, 1);
+    } else if (fa_ui.page == FA_PG_MAIN) {
+        if (s <= 5) {                    /* the pad's picture and the parts' tiles, a tile's rows at a time */
+            uint32_t q = (uint32_t)(s - 2), y0 = q ? FA_PY + 30u * q : 28u, y1 = q < 3u ? FA_PY + 30u * (q + 1u) : 156u;
+            lcd_fill(0, y0, 240, y1 - y0, C_BLACK);
+            cv_begin(FA_PAD, 30, C_BLACK);
+            cv_oy = -(int32_t)(30u * q);
+            fa_pad_scene();
+            cv_oy = 0;
+            cv_blit(FA_PX, FA_PY + 30u * q);
+            fa_draw_tile((int)q, 1);
+        } else if (s == 6) {
+            lcd_fill(0, 188, 240, 2, C_BLACK);
+            fa_draw_knobs(now, 1);
+        } else {
+            lcd_fill(0, 238, 240, 2, C_BLACK);
+            fa_draw_status(now, 1);
+            fa_redo = 0;
+        }
+    } else if (s == 2) {                 /* a page of rows: all of it black, then a row at a time */
+        lcd_fill(0, 28, 240, 162, C_BLACK);
+    } else if (s <= 2 + FA_REDO_ROWS) {
+        fa_only_row = (int8_t)(s - 3);
+        if (fa_ui.page == FA_PG_LINK)
+            fa_draw_link(1);
+        else if (fa_ui.page == FA_PG_CHECK)
+            fa_draw_check(1);
+        else
+            fa_draw_setup(1);
+        fa_only_row = -1;
+    } else {
+        lcd_fill(0, 238, 240, 2, C_BLACK);
+        fa_draw_status(now, 1);
+        fa_redo = 0;
+    }
+}
+
 static void fa_draw(uint32_t now)
 {
     int all = fa_ui.all, i;
     fa_ui.all = 0;
-    if (all)
+    if (all) {
+        fa_redo = 0;                     /* (everything is drawn now: a redraw under way has nothing left to do) */
         lcd_fill(0, 28, 240, 212, C_BLACK);
+    }
     fa_draw_head(now, all);
     if (fa_ui.page == FA_PG_MAIN) {
         if (all || now - fa_ui.pad_t >= 50u) {       /* the picture and the parts: twenty times a second */
@@ -3031,6 +3110,10 @@ static void fa_draw(uint32_t now)
         fa_draw_setup(all);
     }
     fa_draw_status(now, all);
+    if (fa_redo && now - fa_redo_t >= FA_REDO_MS) {
+        fa_redo_t = now;
+        fa_redo_step(now);
+    }
 }
 
 void app_ui_init(void)
