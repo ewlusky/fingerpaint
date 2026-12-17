@@ -172,7 +172,8 @@ the part: the phrase stops and the take begins. The part's tile says PHRASE and 
 flash erased for them held the whole FM-1 still for about 17 ms (measured on an FM-1 in 1.4), cutting whatever still
 rang: a held note, an echo's tail. Now each erase runs in windows of about 1 ms with the sound on between them
 (fm1-base's sliced erase, first used on a device here; a flash part that will not pause its erase gets the one silent
-window, as before). Not yet tried on an FM-1.
+window, as before). Measured on an FM-1 on 13 and 16 December 2026: the longest stall is 2.1 ms (1.4: 17.5 ms), and
+no block of sound is late.
 
 **The pad's colours, tuned for its LEDs.** A Lightpad's green LEDs outshine its red and blue ones, so a colour that mixes
 green with red or blue came out greener than on the screen: part 3's yellow as lime, part 2's cyan as mint, the
@@ -206,8 +207,8 @@ FM-1 plays, and they are 12 dB under the output's level: DRIVE rounds a loud cho
 for it instead (eight hard notes of the loudest sound reach 0.89 of its full scale). The FM-1 does no work for the
 stems while no computer records, and what it plays is the same bit for bit either way. The USB recording also keeps
 one block more in hand than before (5.8 ms later on the computer): FINGERPAINT's blocks take about half their time,
-and the first seconds of a recording could crackle. Not yet tried on an FM-1: what eight channels cost there while a
-computer records, and how Windows and macOS list them.
+and the first seconds of a recording could crackle. Tried on an FM-1 on 16 December 2026 with a Windows PC recording
+all eight: each part is alone on its channel and no block of sound is late. Not yet tried: a Mac.
 
 **One touch is as loud on every sound.** Under the same touch the thirty sounds were 9 LU apart: GLASS KEYS played
 7 LU over the middle of them, SHIMMER, CHOIR GLASS and MALLETS about 4 over, the kits 2, SWARM and DRONE 2 under. Now a
