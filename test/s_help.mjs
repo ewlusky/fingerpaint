@@ -3,14 +3,15 @@
 // only (the FX PAD's row, the first of a third page, could not be read), and a tap pressed the button, the tab or the
 // tile the page below has in that place, CLEAR and MUTE too, instead of turning the page.
 import fs from 'fs';
-export const seconds = 7;
+export const seconds = 11;
 const shots = {}, seen = {}, dir = process.argv[4] || '.';
 export default (S) => {
   const { VB } = S;
-  let t = 0.5;
+  let t = 4.5;
   const shot = (k) => { S.shot(t + 0.1, 'help_' + k); shots[k] = `${dir}/help_${k}.png`; t += 0.25; };
   const tap = (x, y) => { S.touchscreen(t, 0, x, y); S.touchscreen(t + 0.05, 2, x, y); };
-  S.shot(0.3, 'help_none'); shots.none = `${dir}/help_none.png`;
+  S.key(0.1, 12, 0.1, 0.5);                                 // (it has sounded: 1.8.3's first screen has a button that breathes)
+  S.shot(4.3, 'help_none'); shots.none = `${dir}/help_none.png`;
   S.button(t, VB.HOME); shot('first');
   S.enc(t, 6, 1); shot('data_1');
   S.enc(t, 6, 1); shot('data_2');

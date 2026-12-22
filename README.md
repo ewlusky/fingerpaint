@@ -56,12 +56,14 @@ modular's clock on CLK IN (below).
 
 ## The first minute
 
-**No pad, or just curious? Press PLAY first** (the transport's ▶, or the space bar in the web player). With nothing
-recorded yet, FINGERPAINT plays itself in, a part at a time, in about 24 seconds: a drum loop, a bass whose notes swell
-with pressure, five notes painted into a FIELD that plays on and drifts, a SYNC HERO lead that glides in and gets its
-vibrato late. Everything it plays is kept as real loops, so when it says YOUR TURN (or as soon as you play a note,
-press REC, STOP or CLEAR) they are yours: hold the VIBE's pads 1 to 16 to punch effects in, add layers, mute, clear
-with SHIFT + STOP twice. The demo sets the four parts' sounds and a few FIELD and MOTION values it needs.
+**No pad, or just curious? Press PLAY first** (the transport's ▶, the space bar in the web player, or the pink button on
+the display and on the stage). With nothing recorded yet, FINGERPAINT plays itself in, a part at a time, in about 24
+seconds: a drum loop, a bass whose notes swell with pressure, five notes painted into a FIELD that plays on and drifts,
+a SYNC HERO lead that glides in and gets its vibrato late. Everything it plays is kept as real loops, so when it says
+YOUR TURN (or as soon as you press REC, STOP or CLEAR, or play a note once the first loop is there; a note in the first
+four seconds goes along and is kept with the drums) they are yours: hold the VIBE's pads 1 to 16 to punch effects in,
+add layers, mute, clear with SHIFT + STOP twice. The demo sets the four parts' sounds and a few FIELD and MOTION values
+it needs.
 
 1. **Touch the pad.** Part 1 plays GLASS KEYS. Press harder, glide sideways, slide up and down. The **TOUCH** page
    (third key right of ENTER) shows the five things the pad tells: strike, press, glide, slide, lift.
@@ -389,7 +391,7 @@ beat. Everything on it is a control you also have on the device:
 
 - the grid: click and drag = one finger (near a square's edge = a harder strike, sideways glide, up and down slide,
   hold = lean in, wheel = press harder; let go while still = it rings on, flick off = it stops short)
-- with nothing recorded: **PLAY THE DEMO** (or SPACE)
+- with nothing recorded and nothing played yet, and again after six quiet seconds: **PLAY THE DEMO** (or SPACE)
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
 - `<` `>`: the selected part's sound · **LIVE** beside it: the LIVE tab's ENTER (a take from IN 1 into the selected
   part; it shows the level and turns into STOP while it listens or takes)
@@ -550,7 +552,10 @@ on a pretend Lightpad: one big pad, a glide of 48, the slide from the bottom, th
 GRID, a finger top left, a double tap latching SPACE with its mark, SHIFT + F5), `s_push` (encoders 1 to 4 pushed, as
 the hosts send it: the value back and again yours, a double click, a detent that slips with it, the second row, the
 grid that follows its part again, A and B nothing, no effect ever punched), `s_help` (the controls' three pages by DATA,
-◀ ▶ and a tap, and a tap that presses nothing of the page below). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+◀ ▶ and a tap, and a tap that presses nothing of the page below), `s_first` (the first visit: PLAY's light breathing before
+a browser runs any sound, `held()` in the scenario; PLAY, the display's button, the stage's, K1 and the PLAY tab each
+pressed twice in a hurry, and the demo plays; a key in its first loop, one in its second; the buttons gone once it has
+sounded). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -585,9 +590,21 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.8.3** (released 22 December 2026): the FM-1 edition 1.7 (see [fm1/README.md](fm1/README.md),
-"New in 1.7"): the kit plays a fill into the next section, and its room holds a chord pressed hard and the whole of a
-tail. The VIBE's files are 1.8.2's.
+**What is new in 1.8.3** (released 22 December 2026): the VIBE edition's first minute, and the FM-1 edition 1.7 (see
+[fm1/README.md](fm1/README.md), "New in 1.7"): the kit plays a fill into the next section, and its room holds a chord
+pressed hard and the whole of a tail. On the VIBE nothing sounds different, the demo included; what is new there is for
+whoever opens it for the first time:
+
+- **PLAY THE DEMO on the display too.** The Playground opens on the device, where a small line in the corner said that
+  PLAY plays a demo, and the brightest key, K1, says PLAY and only opened the page that was open. Now the stage's big
+  button is on the display as well until something has sounded, K1 and the lit PLAY tab start the demo too as long as
+  it is there, and PLAY's light breathes, also before the first click, when a browser still holds the sound back.
+- **A double click is one press.** The second click hit the pad under the stage's button, or PLAY again, and took the
+  demo over before its first beat: silence. For 0.6 s it is nothing now; STOP always stops.
+- **A note in the demo's first four seconds goes along with it**, and is kept with its drums. It took the demo over
+  before there was a loop to keep, and that was silence too. From the first loop on a note takes over, as ever.
+- **The stage's button stays out of a player's way.** With nothing recorded it came back in every pause, in the middle of
+  the grid, and the next note there was the demo, with its sounds in all four parts. Now it waits for six quiet seconds.
 
 **What is new in 1.8.2** (four fixes; nothing else sounds or plays differently):
 
