@@ -38,6 +38,9 @@ What it holds the build to:
   room     (1.7) the room's 16-bit lines cut nothing off, however loud what goes in (eight hard keys with SPACE and
            REVERB up, the FX PAD's SPACE thrown in), and a soft note's tail falls evenly to 110 dB under full level
            and then ends
+  fill     (1.7) a fill: asked for while a kit plays a loop, that kit plays one of seven figures from there to the next
+           bar line in place of its loop, on the loop's own beat and in its swing, louder as it goes, a crash on the
+           "one", the other parts playing on; a section asked for brings one; called off, the loop is back
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -2010,7 +2013,272 @@ def check_room():
     ok(np.abs(a[-SR:]).max() == 0.0, "room: and then the tail ends", "%.2g in the last second" % np.abs(a[-SR:]).max())
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room)]
+
+# ---- (1.7) the fill ---------------------------------------------------------------------------------------------------
+# While the loops play, FX + SEQ (the bench's "fill") has a kit play a fill from there to the next bar line, in place
+# of what its loop would have played; a section that is asked for brings one along. The scripts here are timed in
+# whole blocks, so a loop is to the frame what its script says: a beat of 104 blocks (26624 frames, 99.4 BPM), a bar
+# of 416, a sixteenth of 26, and the first loop's top on block 6.
+F_BEAT, F_TOP = 104, 6
+F_BAR, F_STEP = 4 * F_BEAT, F_BEAT // 4
+
+
+def fill_tl(ev):
+    """[(block, command)] -> the script; a tap takes two blocks"""
+    out, t = [], 0
+    for b, cmd in sorted(ev, key=lambda x: x[0]):
+        b = int(round(b))
+        if b > t:
+            out.append("wait %dk" % (b - t))
+            t = b
+        out.append(cmd)
+        if cmd.startswith("tap "):
+            t += 2
+    return out
+
+
+def fill_at(bar, step=0.0):
+    """the block of a place in the music: bars counted from the first loop's top, steps in sixteenths"""
+    return F_TOP + bar * F_BAR + int(round(step * F_STEP))
+
+
+def fill_band(swing=0.5, s16=None, vel=100, sound="KIT 808", keys=True, early=0, beats=8, pre=()):
+    """the first loop, on part 4, a kit: kick on 1 and 3, snare on 2 and 4, hats on the eighths (the off ones at `swing`
+    of the beat; with s16 a second hat on the off sixteenths, at s16 of the way between the eighths), each `early`
+    blocks before its place from the second beat on. Then, with keys, a loop on part 1: a note on 1 and 3 of each bar.
+    -> (the events, the first bar that is all loops)"""
+    ev = [(0, "set sound0 %d" % ix("GLASS KEYS")), (0, "set sound3 %d" % ix(sound)), (0, "set echo 0"), (0, "set reverb 0")]
+    ev += [(0, c) for c in pre] + [(1, "tap PART4"), (F_TOP, "tap REC")]
+
+    def hit(b, key, v=vel):
+        b = F_TOP + b - (early if b > 4 else 0)
+        ev.append((b, "key %d %d" % (key, v)))
+        ev.append((b + 6, "key %d 0" % key))
+    for b in range(beats):
+        hit(b * F_BEAT + 1, 0 if b % 2 == 0 else 2)
+        hit(b * F_BEAT + 1, 6, 70)
+        hit(b * F_BEAT + 1 + round(swing * F_BEAT), 6, 60)
+        if s16 is not None:
+            hit(b * F_BEAT + 1 + round(swing * s16 * F_BEAT), 8, 50)
+            hit(b * F_BEAT + 1 + round((swing + (1 - swing) * s16) * F_BEAT), 8, 50)
+    end = F_TOP + beats * F_BEAT
+    ev.append((end, "tap REC"))
+    bar = beats // 4 if beats >= 4 else 1
+    if not keys:
+        return ev, bar
+    ev += [(end + 3, "tap PART1"), (end + 8, "tap REC")]
+    for b in range(0, beats, 2):
+        ev += [(end + 12 + b * F_BEAT, "key 7 90"), (end + 30 + b * F_BEAT, "key 7 0")]
+    ev += [(end + 8 + beats * F_BEAT, "tap REC"), (end + 14 + beats * F_BEAT, "tap PART4"), (end + 20 + beats * F_BEAT, "print st")]
+    return ev, 2 * bar + 1
+
+
+def fill_figures():
+    """the seven figures as the engine has them: [[(drum, sixteen steps)]]"""
+    src = open(os.path.join(APP, "fpm_engine.c")).read()
+    body = src[src.index("static const fillrow FILLS"):src.index("#define FILL_CRASH")]
+    figs = [re.findall(r'\{ (\d+), "([Xxo.]{16})" \}', l) for l in body.splitlines()[1:] if '"' in l]
+    return [[(int(d), st) for d, st in f] for f in figs]
+
+
+def fill_run(ev, name):
+    a, st = run_stems(fill_tl(ev), name)
+    tr = open(os.path.join(OUT, name + ".trace")).read().splitlines()
+    return st, tr
+
+
+def fill_hits(tr, top=F_TOP * 256):
+    """the fill's hits: (bar, step of the bar as a number, drum, strike)"""
+    bar = F_BAR * 256
+    return [((f - top) // bar, ((f - top) % bar) / (F_STEP * 256.0), n - 36, v) for f, n, v in notes(tr, "I")]
+
+
+def fill_late(tr, part=3):
+    """how far the kit's hits on the beat sit after the first loop's beat, frames (as it was played into the loop)"""
+    beat = F_BEAT * 256
+    d = [(f - F_TOP * 256 + beat // 2) % beat - beat // 2 for f, n, _ in notes(tr, "T", part)]
+    return float(np.mean([x for x in d if abs(x) < beat / 8]))
+
+
+def fill_loop(tr, part, lo, hi, top=F_TOP * 256):
+    """a part's loop notes from bar lo to bar hi: (frames into its bar, note)"""
+    bar = F_BAR * 256
+    return [((f - top) % bar, n) for f, n, _ in notes(tr, "L", part) if top + lo * bar <= f < top + hi * bar]
+
+
+def check_fill():
+    """(1.7) the fill: the kit's, to the bar line, in the loop's own time, with the band playing on"""
+    figs = fill_figures()
+    ok(len(figs) == 7 and all(len(f) >= 2 for f in figs), "fill: seven figures", "%d" % len(figs))
+    beat, step, bar = F_BEAT * 256, F_STEP * 256, F_BAR * 256
+
+    # asked for a third of the way into a bar: the first figure (the snare's roll) from the next step to the bar line,
+    # on the loop's own beat (its hits sit a block or two after the first loop's), and a crash where the "one" is
+    ev, b0 = fill_band()
+    ask = fill_at(b0 + 1, 5) + 3
+    st, tr = fill_run(ev + [(ask, "fill"), (ask + 2, "print fill"), (fill_at(b0 + 2, 1), "print fill"), (fill_at(b0 + 4), "print st")], "fill0")
+    H = fill_hits(tr)
+    late = fill_late(tr)
+    want = sorted((s, d) for d, row in figs[0] for s in range(6, 16) if row[s] != ".")
+    got = sorted((int(s), d) for b, s, d, v in H if b == b0 + 1 and d != 13)
+    off = max([abs((s - int(s)) * step - late) for b, s, d, v in H if d != 13] + [0])
+    ok(got == want and len(want) == 9, "fill: asked for in a bar, the snare's roll plays from the next step to the bar line", "%s, wanted %s" % (got, want))
+    ok(off <= 48 and 200 < late < 600, "fill: on the loop's own beat, to the millisecond", "at most %.0f frames off; the loop's hits sit %.0f after the beat" % (off, late))
+    crash = [(b, s) for b, s, d, v in H if d == 13]
+    ok(len(crash) == 1 and crash[0][0] == b0 + 2 and abs(crash[0][1] * step - late) <= 48, "fill: and the crash lands where the loop's \"one\" is",
+       "%s" % crash)
+    f0, f1 = lines(tr, "fill")
+    ok((int(f0[2]), int(f1[2])) == (4, 0), "fill: it is on until the bar line, and then over", "%s %s" % (f0[2], f1[2]))
+    # meanwhile the kit's loop is silent, to an eighth of a beat before the line; the keys' loop plays on; and after
+    # the line the kit's loop is back, its "one" too
+    gone = [(f, n) for f, n in fill_loop(tr, 3, b0 + 1, b0 + 2) if (ask + 1) * 256 - F_TOP * 256 - (b0 + 1) * bar <= f < bar - beat // 8]
+    before = fill_loop(tr, 3, b0 + 1, b0 + 2)
+    ok(not gone and len(before) >= 3, "fill: the kit's loop is silent while it plays", "%d of its notes sounded; %d before it" % (len(gone), len(before)))
+    ok(fill_loop(tr, 0, b0 + 1, b0 + 2) == fill_loop(tr, 0, b0 - 1, b0) and len(fill_loop(tr, 0, b0 + 1, b0 + 2)) == 2,
+       "fill: the other part's loop plays on", "%s" % fill_loop(tr, 0, b0 + 1, b0 + 2))
+    ok(fill_loop(tr, 3, b0 + 2, b0 + 3) == fill_loop(tr, 3, b0, b0 + 1) and len(fill_loop(tr, 3, b0 + 2, b0 + 3)) == 12,
+       "fill: after the bar line the kit's loop is back, whole", "%d notes" % len(fill_loop(tr, 3, b0 + 2, b0 + 3)))
+    # it gets louder as it goes, and ends as hard as the loop's hardest hit (a little over it)
+    sn = [v for b, s, d, v in H if d == 2]
+    hard = max(v for f, n, v in notes(tr, "L", 3))
+    ok(all(sn[i] <= sn[i + 1] + 1e-6 for i in range(len(sn) - 1)) and sn[-1] > 1.8 * sn[0] and 1.0 <= sn[-1] / hard <= 1.12,
+       "fill: it gets louder as it goes, and ends a little over the loop's hardest hit", "%s, the loop's hardest %.3f" % (["%.2f" % v for v in sn], hard))
+    # heard: the kit's line is busier in the fill's bar than in a bar of the loop, and not out of all proportion
+    k = st[:, 3]
+    seg = lambda b: k[F_TOP * 256 + b * bar:F_TOP * 256 + (b + 1) * bar]
+    lift = db(rms(seg(b0 + 1)) / rms(seg(b0)))
+    ok(-1.0 < lift < 6.0 and np.abs(seg(b0 + 1)).max() < 2.0 * np.abs(seg(b0)).max(), "fill: its bar is about as loud as the loop's own (within 6 dB)",
+       "%+.1f dB" % lift)
+
+    # the seven figures in turn, each from the bar's second step (asked for just after the kit's "one"), and then the
+    # first again; every hit is the figure's
+    ev, b0 = fill_band(keys=False)
+    asks = [fill_at(b0 + 2 * i) + 4 for i in range(8)]
+    more = [(a, "fill") for a in asks] + [(a + 3, "print fill") for a in asks]
+    st, tr = fill_run(ev + more + [(fill_at(b0 + 17), "print st")], "fill1")
+    which = [int(l[2]) for l in lines(tr, "fill")]
+    ok(which == [4 + 4 * (i % 7) for i in range(8)], "fill: the seven figures in turn, and then the first again", "%s" % which)
+    H = fill_hits(tr)
+    bad = []
+    for i in range(8):
+        want = sorted((s, d) for d, row in figs[i % 7] for s in range(1, 16) if row[s] != ".")
+        got = sorted((int(s), d) for b, s, d, v in H if b == b0 + 2 * i)
+        if got != want:
+            bad.append((i, got, want))
+    land = [(b - b0, int(s)) for b, s, d, v in H if d == 13 and (b - b0) % 2 == 1]
+    ok(not bad and land == [(2 * i + 1, 0) for i in range(8)], "fill: each plays its own hits, and each ends in the crash", "%s %s" % (bad[:1], land))
+
+    # the loop's own swing. A shuffle (the off eighths at two thirds of the beat): the fill's are there too, and its
+    # off sixteenths halfway between; swung sixteenths under straight eighths: the fill's sixteenths swing as far
+    for name, kw, e8, s16 in (("a shuffle", {"swing": 69.0 / 104}, 69.0 / 104, 0.5), ("swung sixteenths", {"s16": 0.615}, 0.5, 0.615),
+                              ("a straight loop", {}, 0.5, 0.5)):
+        ev, b0 = fill_band(keys=False, **kw)
+        st, tr = fill_run(ev + [(fill_at(b0) + 4, "fill"), (fill_at(b0 + 1) + 4, "fill"), (fill_at(b0 + 2) + 4, "fill"), (fill_at(b0 + 4), "print st")], "fill2")
+        H = [(s, d) for b, s, d, v in fill_hits(tr) if d != 13 and b >= b0 + 2]         # (the third figure, stops: hits on every kind of step)
+        late = fill_late(tr)
+        ph = (0.0, e8 * s16, e8, e8 + (1 - e8) * s16)                                   # where the loop's swing puts a beat's four steps
+        err, subs = [], set()
+        for s, d in H:
+            t = s * step - late                                                          # frames into the bar, against the loop's own beat
+            e, j = min((abs(t - (q + ph[j]) * beat), j) for q in range(5) for j in range(4))
+            err.append(e)
+            subs.add(j)
+        ok(len(H) >= 8 and max(err) <= 200 and subs == {0, 1, 2, 3}, "fill: over %s the fill is in the loop's own swing" % name,
+           "at most %.0f frames from where the loop's swing puts a step" % max(err + [0]))
+
+    # a section asked for brings its fill: the hits, the crash on the new section's first beat, and the section is on
+    ev, b0 = fill_band()
+    ask = fill_at(b0 + 1, 8) + 2
+    st, tr = fill_run(ev + [(ask, "section 1"), (ask + 3, "print fill"), (ask + 3, "print sec"), (fill_at(b0 + 2, 2), "print fill"),
+                            (fill_at(b0 + 2, 2), "print sec"), (fill_at(b0 + 4), "print st")], "fill3")
+    H = fill_hits(tr)
+    s0, s1 = sec_line(tr, 0), sec_line(tr, 1)
+    f0, f1 = [int(l[2]) for l in lines(tr, "fill")]
+    ok((s0["on"], s0["next"], s1["on"], s1["next"]) == (0, 1, 1, -1) and (f0, f1) == (4, 0) and len([1 for b, s, d, v in H if b == b0 + 1]) >= 6
+       and [(b, d) for b, s, d, v in H if d == 13] == [(b0 + 2, 13)], "sections: one asked for while a kit plays brings a fill, and its crash is the new section's first beat",
+       "%s %s, fill %d %d, %d hits" % (s0, s1, f0, f1, len(H)))
+    after = fill_loop(tr, 3, b0 + 2, b0 + 3)
+    ok(len(after) == 12 and after == fill_loop(tr, 3, b0 - 1, b0), "fill: and the section plays from its top, the kit's loop with it", "%d notes" % len(after))
+    # the section called off: its fill is called off too, the kit's loop is back before the line, and no crash
+    ev, b0 = fill_band()
+    ask = fill_at(b0 + 1, 2)
+    st, tr = fill_run(ev + [(ask, "section 1"), (ask + 3, "print fill"), (fill_at(b0 + 1, 8), "section 0"), (fill_at(b0 + 1, 8) + 3, "print fill"),
+                            (fill_at(b0 + 3), "print sec")], "fill4")
+    H = fill_hits(tr)
+    f0, f1 = [int(l[2]) for l in lines(tr, "fill")]
+    back = [f for f, n in fill_loop(tr, 3, b0 + 1, b0 + 2) if f > 9 * step]
+    ok((f0, f1) == (4, 0) and not [1 for b, s, d, v in H if d == 13 or (b == b0 + 1 and s > 8.5)] and len(back) == 4 and sec_line(tr, 0)["on"] == 0,
+       "fill: a section called off takes its fill with it: the kit's loop is back, and no crash", "fill %d %d, %d loop notes after" % (f0, f1, len(back)))
+    # the fill alone called off (FX + SEQ again): the section still comes, without one
+    ev, b0 = fill_band()
+    st, tr = fill_run(ev + [(ask, "section 1"), (fill_at(b0 + 1, 8), "fill"), (fill_at(b0 + 1, 8) + 3, "print fill"), (fill_at(b0 + 2, 2), "print sec")], "fill5")
+    H = fill_hits(tr)
+    ok(int(lines(tr, "fill")[0][2]) == 0 and sec_line(tr, 0)["on"] == 1 and not [1 for b, s, d, v in H if d == 13 or (b == b0 + 1 and s > 8.5)],
+       "fill: called off by itself, the section still comes, with no fill and no crash", "%s" % sec_line(tr, 0))
+
+    # no kit that plays, no fill: another sound on the part, the kit muted, the loops stopped
+    for what, pre, more in (("a part that is no kit", ["set sound3 %d" % ix("MALLETS")], []), ("the kit muted", [], ["set mute3 1"]),
+                            ("the loops stopped", [], ["tap PLAY"])):
+        ev, b0 = fill_band(keys=False)
+        ev = [(b, c) for b, c in ev if not c.startswith("set sound3")] + [(0, "set sound3 %d" % ix("KIT 808"))] if not pre else \
+             [(b, pre[0] if c.startswith("set sound3") else c) for b, c in ev]
+        ask = fill_at(b0 + 1, 2)
+        st, tr = fill_run(ev + [(ask - 6, c) for c in more] + [(ask, "fill"), (ask + 3, "print fill"), (fill_at(b0 + 3), "print st")], "fill6")
+        ok(int(lines(tr, "fill")[0][2]) == 0 and not notes(tr, "I"), "fill: %s, no fill" % what, "%d hits" % len(notes(tr, "I")))
+
+    # a kit that plays a field and no loop: the fill takes the field's place too, straight, and the field plays on after
+    ev = [(0, "set sound0 %d" % ix("GLASS KEYS")), (0, "set sound3 %d" % ix("KIT 808")), (0, "set echo 0"), (0, "set reverb 0"), (0, "set stay3 5"),
+          (0, "set rate3 3"), (1, "tap PART1"), (F_TOP, "tap REC")]
+    for b in range(0, 8, 2):
+        ev += [(F_TOP + 2 + b * F_BEAT, "key 7 90"), (F_TOP + 20 + b * F_BEAT, "key 7 0")]
+    end = F_TOP + 8 * F_BEAT
+    ev += [(end, "tap REC"), (end + 3, "set mode 4"), (end + 4, "tap PART4"), (end + 10, "key 0 110"), (end + 10, "key 2 90"), (end + 10, "key 6 70"),
+           (end + 60, "key 0 0"), (end + 60, "key 2 0"), (end + 60, "key 6 0")]
+    ask = fill_at(5, 2) + 3
+    st, tr = fill_run(ev + [(ask, "fill"), (ask + 3, "print fill"), (fill_at(8), "print st")], "fill9")
+    H = fill_hits(tr)
+    F = [((f - F_TOP * 256) // bar, ((f - F_TOP * 256) % bar) / float(step)) for f, n, _ in notes(tr, "F", 3)]
+    during = [x for x in F if x[0] == 5 and 2.5 < x[1] < 15.4]
+    ok(int(lines(tr, "fill")[0][2]) == 4 and len([1 for b, s, d, v in H if b == 5]) >= 8 and not during and len([1 for x in F if x[0] == 4]) >= 6
+       and len([1 for x in F if x[0] == 6]) >= 6 and max(abs(s - round(s)) for b, s, d, v in H) * step <= 48,
+       "fill: a kit that plays a field and no loop: the fill has the kit, on the beat, and the field plays on after it",
+       "%d of the field's notes in the fill, %d the bar before, %d after" % (len(during), len([1 for x in F if x[0] == 4]), len([1 for x in F if x[0] == 6])))
+
+    # a first loop of two beats is its own bar: the fill is the figure's last two beats
+    ev, b0 = fill_band(keys=False, beats=2)
+    half = 2 * F_BEAT
+    ask = F_TOP + 4 * half + 4
+    st, tr = fill_run(ev + [(ask - 30, "print st"), (ask, "fill"), (ask + 3, "print fill"), (F_TOP + 7 * half, "print st")], "fill7")
+    H = [((f - F_TOP * 256) // (half * 256), ((f - F_TOP * 256) % (half * 256)) / float(step), n - 36) for f, n, v in notes(tr, "I")]
+    want = sorted((s - 8, d) for d, row in figs[0] for s in range(9, 16) if row[s] != ".")
+    got = sorted((int(s), d) for b, s, d in H if d != 13)
+    ok(int(lines(tr, "st")[0][7]) == 2 and got == want and [(b, d) for b, s, d in H if d == 13] == [(5, 13)],
+       "fill: a first loop of two beats is the bar: the figure's last two beats, and the crash on its top", "%s, wanted %s" % (got, want))
+
+    # a kit loop laid over another part's first loop sits where it was played, here well before the beat: the crash
+    # comes before the bar line, with the loop's "one", and that "one" is heard after the fill
+    ev = [(0, "set sound0 %d" % ix("GLASS KEYS")), (0, "set sound3 %d" % ix("KIT 808")), (0, "set echo 0"), (0, "set reverb 0"), (1, "tap PART1"),
+          (F_TOP, "tap REC")]
+    for b in range(0, 8, 2):
+        ev += [(F_TOP + 2 + b * F_BEAT, "key 7 90"), (F_TOP + 20 + b * F_BEAT, "key 7 0")]
+    end = F_TOP + 8 * F_BEAT
+    ev += [(end, "tap REC"), (end + 3, "tap PART4"), (end + 30, "tap REC")]
+    for b in range(1, 9):                                # (a hit eight blocks, 46 ms, before each beat: the last is the "one")
+        ev += [(end + b * F_BEAT - 8, "key %d 100" % (0 if b % 2 == 0 else 2)), (end + b * F_BEAT - 2, "key %d 0" % (0 if b % 2 == 0 else 2))]
+    ev += [(end + 30 + 8 * F_BEAT, "tap REC"), (end + 40 + 8 * F_BEAT, "print st")]
+    ask = fill_at(5, 2)
+    st, tr = fill_run(ev + [(ask, "fill"), (fill_at(8), "print st")], "fill8")
+    H = fill_hits(tr)
+    kit = [f for f, n, _ in notes(tr, "L", 3)]
+    early = float(np.mean([beat - (f - F_TOP * 256) % beat for f in kit]))
+    crash = [bar - (s * step) if b == 5 else -1 for b, s, d, v in H if d == 13]
+    one = [f for f in kit if abs(f - (F_TOP * 256 + 6 * bar)) < beat // 4]
+    ok(len(crash) == 1 and 1500 < early < 4000 and abs(crash[0] - early) <= 64, "fill: over a kit loop played ahead of the beat, the crash comes ahead with it",
+       "the loop %.0f frames ahead, the crash %s" % (early, crash))
+    ok(len(one) == 1 and one[0] < F_TOP * 256 + 6 * bar, "fill: and the loop's early \"one\" is heard after it", "%s" % one)
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room), ("fill", check_fill)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

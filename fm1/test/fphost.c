@@ -60,7 +60,7 @@ void fp_test_note(int part, int note, float vel, uint32_t own, int sub)
 {
     if (trace)
         fprintf(trace, "on %u %d %d %.3f %s\n", blk0 + (uint32_t)sub * FP_SUB, part, note, (double)vel,
-                own & 0x80000000u ? "L" : own & 0x40000000u ? "F" : "T");
+                own & 0x80000000u ? "L" : own & 0x40000000u ? "F" : own & 0x20000000u ? "I" : "T");   /* (I: a fill's hit) */
 }
 
 static void die(const char *a, const char *b)
@@ -317,6 +317,8 @@ static void print(const char *what, const char *arg)
     } else if (!strcmp(what, "sec")) {
         fprintf(trace, "sec %u on %d next %d has %d free %d pool %d own %d\n", frames, (int)fp_st.sec, (int)fp_st.sec_next,
                 (int)fp_st.sec_has, (int)fp_st.ev_free, fp_test_pool(), (int)fp_st.sec_own);
+    } else if (!strcmp(what, "fill")) {              /* (1.7) 0, or 1 + the kit's part + 4 * the figure */
+        fprintf(trace, "fill %u %d at %d\n", frames, (int)fp_st.fill, (int)fp_st.m_pos);   /* (at: where the first loop's clock is) */
     } else if (!strcmp(what, "voices")) {
         fprintf(trace, "voices %u %d", frames, fp_st.voices);
         for (int i = 0; i < FP_VOICES; i++)
@@ -455,6 +457,7 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(a[0], "stemsstop")) stw_stop();
         else if (!strcmp(a[0], "section") && n >= 2) fpp_post(PE_SECTION, atoi(a[1]), 0);
+        else if (!strcmp(a[0], "fill")) fpp_post(PE_FILL, 0, 0);          /* (1.7) as FX + SEQ */
         else if (!strcmp(a[0], "keep")) keep_trip();
         else if (!strcmp(a[0], "keepfuzz") && n >= 3) keep_fuzz(atoi(a[1]), (uint32_t)strtoul(a[2], 0, 0));
         else if (!strcmp(a[0], "mark")) { if (trace) fprintf(trace, "mark %u %s\n", frames, a[1] ? a[1] : ""); }

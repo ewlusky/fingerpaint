@@ -32,7 +32,7 @@ the speaker's voice). 1.3 installs from and back to the other firmwares and M-VA
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's
 voice has not yet been heard on the FM-1. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
-377 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
+403 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-seven scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -42,6 +42,34 @@ It was written around the **ROLI Lightpad Block M**: the picture on the screen f
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
 ## Coming in 1.7
+
+**A fill.** While the loops play, **FX + SEQ** has the kit play a fill from where you press to the next bar line, and
+the bar line gets a crash. **A section you ask for brings its fill along** (FX + PRESETS, or the pad's section
+squares in LOOPS): one turn, and the drums build into B. On the pad in LOOPS the square of the section that is on
+asks for a fill by itself.
+
+- **The kit plays it, and the band plays on.** The fill takes the place of what the kit's loop (or its field) would
+  have played to the end of the bar. Every other part plays its loop as before. The kit is the selected part's when
+  that is a kit that plays (a loop or a field, not muted), else the first part's that is. With no kit that plays there
+  is no fill, only the section change, and FX + SEQ says **FILL NEEDS A KIT LOOP**.
+- **Seven of them, in turn:** the snare's roll, down the toms, stops, the hats open up, the drums drop out and a kick
+  brings them back, claps, and hits with the crash. Each is a bar that gets busier and louder as it goes, played from
+  where you ask, so one asked for late in the bar is short. (A first loop of one or two beats is its own bar and gets
+  the fill's last beats.)
+- **In your loop's own time.** A loop played by hand does not sit on a grid, so the fill reads the kit's loop when it
+  is asked for: how far its hits sit from the first loop's beat (you press REC, and the first hit comes a moment
+  after), where its off eighths fall (straight, or up to a shuffle's two thirds of the beat; a loop in three sits on
+  the same places), where its off sixteenths fall between straight eighths, and how hard its hardest hit is. The
+  fill plays on those places and ends a little harder than that hit. The crash lands where the loop's "one" is.
+- **Called off.** FX + SEQ again while a fill plays calls it off, and the kit's loop is back for the rest of the bar;
+  a section that waits still comes, without one. A section called off (ask for the one that is on) takes its fill
+  with it. STOP ends a fill.
+- The screen says **FILL TO THE BAR** and shows FILL in the tempo's place until the bar line. The fill is not written
+  into a layer that is being recorded, and it goes to the kit's own line of the stems.
+
+On the bench the seven fills' bars come out 0 to 5 dB louder than a plain bar of the same kit at the same strike
+(the hits with the crash the most), on all four kits. **Nobody has heard a fill yet:** how they sit over real playing
+is the thing to listen for.
 
 **The room holds what it is given.** The room keeps its eight lines in 16 bits, to fit the FM-1's memory, and until 1.6
 at one scale: a line held four times full level and no more, and nothing under an 8192nd of it. Eight hard keys with
@@ -81,6 +109,8 @@ move between them as you play.
   loop (a first loop of fewer than four beats: its top), and plays from its top there. Beside the tempo the screen
   says **A>B** until then, and the pad's square blinks. Ask for the section that is on and the one that waited is called
   off. With the loops stopped a section is the loops at once, and PLAY plays it.
+- **With a fill (1.7).** While a kit plays a loop, it plays a fill up to that bar line and a crash on it ("Coming in
+  1.7"). FX + SEQ before the line calls the fill off, and the section still comes.
 - **A new section starts as a copy.** A section that never had a loop starts as a copy of the one you leave, so the
   music goes on: take a part out (FX + REC), play another into it, add a layer. What you change in one section does
   not change the other. A copy takes no loop memory until one of the two is played into, and then only the piece the
@@ -442,7 +472,8 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 5. **Hold FX and press a white key** to punch an effect in. Let go and it snaps back. A double tap locks it on, and
    while you hold it the four knobs are its own (1.6).
 6. **Hold FX and turn PRESETS** for section B (1.6): at the next bar line the loops play on as a copy, yours to change,
-   and FX + PRESETS back is section A as you left it.
+   and FX + PRESETS back is section A as you left it. When part 4's kit has a loop it plays a fill up to that bar line
+   (1.7), and **FX + SEQ** is a fill by itself.
 7. **ARP** changes who plays what: see "Seven ways to play".
 8. **ARP until the screen says FIELD**, then play three or four notes and take your hands away: the part goes on
    playing them by itself. That is the dice: see "The dice".
@@ -457,7 +488,7 @@ CHANNEL, OFF; BEND RANGE), and with a Lightpad linked those settings go to the p
 | **SHAPE FX** | its squares punch the sixteen effects in, pressure being how deep | play the notes |
 | **FIELD** | plays the selected part, and paints what it plays into the part's field | play and paint too |
 | **FX PAD** | four XY effects, a zone a quarter: a finger brings its effect in, moving and pressing play it ("New in 1.5") | play the notes |
-| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right and the sections A to D under it ("New in 1.6") | play the selected part |
+| **LOOPS** | the loop pedal: a column a part (LOOP, MUTE, LAYER OFF, LAYER BACK, the part), PLAY / STOP top right and the sections A to D under it ("New in 1.6"); the square of the section that is on: a fill (1.7) | play the selected part |
 
 ## The dice
 
@@ -583,11 +614,11 @@ The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; no
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
 | PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
-| SEQ | The layer taken off comes back. |
+| SEQ | The layer taken off comes back. **FX + SEQ**: a fill, from here to the next bar line, on the kit that plays (1.7); again while it plays: called off. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at its own DEPTH, and pressing harder on its key takes it deeper; while one is held, KNOB 1 to 3 are its settings and KNOB 4 its lock (1.6). Tapped alone: the locked effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |
 | SELECT | The part. With **FX** held: the selected part's dice number. On a list page: the row. |
-| PRESETS | The selected part's sound. With **FX** held: the loops' section, A to D (1.6). |
+| PRESETS | The selected part's sound. With **FX** held: the loops' section, A to D (1.6), with a fill up to its bar line when a kit plays (1.7). |
 | KNOB 1 to 4 | The four values at the foot of the screen. **HOME** or **ALGORITHM** turns to the next page of them. While an effect is held: its own three settings and its lock (1.6). |
 | HOME held | PAD CHECK: what the pad is, how it is set up, and the last touch's five values. HOME again: back. |
 | The pad's side button | The next part (a Lightpad set up by FINGERPAINT). Held: the pad's squares are the sixteen effects. Tapped twice: the next way to play, as ARP (1.6). |
@@ -637,7 +668,7 @@ dot for every note that sounds, as big as it is pressed, moved by its glide, in 
 leaves; a frame round every note of a field, as bright as the note is heavy. The four parts are beside it: sound,
 what the part does (EMPTY, REC, LOOP x3, LAYER 4, FIELD, LOOP + FIELD, MUTED), where the loop or the field's phrase
 is, how loud the part is. Under them the four knobs, then two lines: the effects that are on, the loops' section
-(1.6: A to D, A>B while B waits for the bar line), the tempo and the keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
+(1.6: A to D, A>B while B waits for the bar line), the tempo (1.7: FILL while a fill plays) and the keys' octave; the pad's link (on SETUP also how much of the chip's time the sound takes). When the chip runs out of
 time the firmware plays fewer voices at once (MAX 8, say) and gives them back when there is room. In FX PAD the pad's
 picture is its four zones, named, each in its effect's colour and brighter as the effect comes in, a white dot where the
 finger is (as big as it presses), a latched zone framed in white. While an effect sounds (1.6), the header shows a

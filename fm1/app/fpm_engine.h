@@ -69,7 +69,10 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w);   /* the aud
    the next one, fp_beat_len frames a beat. fp_lock (the player): an arp plays in time, so a first loop begins on the
    bar REC came in (as with a host) and is 1, 2, 4 or 8 whole bars long (as with a field). */
 enum { C_PHASE = C_PANIC + 1,
-       C_SECTION };                   /* (1.6) a = the section the loops are to be, 0..FP_SECS-1 (below) */
+       C_SECTION,                     /* (1.6) a = the section the loops are to be, 0..FP_SECS-1 (below); (1.7) b: with a
+                                         fill up to its bar line, c = the part whose kit plays it, if it can be */
+       C_FILL };                      /* (1.7) a fill from here to the next bar line (below): a = the part whose kit
+                                         plays it, if it can be. b 1: the fill that is on is called off */
 #define FP_SECS 4                     /* sections: four sets of the four parts' loops, A to D */
 #define FP_AT(step) ((step) << 2)
 #define ON_CLOCK 4                    /* C_ON flag: a note the arp put on the beat. A layer lays it where it fell (a
@@ -209,6 +212,10 @@ typedef struct {
      while it is empty, such a one stays empty, and only one that never had any starts as a copy of the one left. The
      first loop's length (master_len) is all the sections'. */
   volatile int32_t sec, sec_next, sec_has, sec_own;
+  /* (1.7) the fill. While the loops play, C_FILL has a kit play a fill from where it is asked for to the next bar line
+     of the first loop, in place of what that part's loop and field would play; the other parts play on, and the bar
+     line gets a crash. fill: 0 none, else 1 + the kit's part + 4 * which of the seven figures it is. */
+  volatile int32_t fill;
 #endif
 } fp_state_t;
 extern fp_state_t fp_st;
