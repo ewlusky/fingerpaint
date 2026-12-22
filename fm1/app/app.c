@@ -2595,7 +2595,9 @@ static void fa_draw_status(uint32_t now, int all)
             if (bpm)
                 fa_ts(&b, "  ");
         }
-        if (bpm) {
+        if (fp_st.fill) {                /* (1.7) a fill plays to the bar line: in the tempo's place */
+            fa_ts(&b, "FILL");
+        } else if (bpm) {
             fa_ti(&b, bpm);
             fa_ts(&b, " BPM");
         }
@@ -3346,6 +3348,8 @@ int app_expect(const char *what, int *got)
         *got = fp_st.sec_has;
     else if (!strcmp(what, "secown"))               /*   a bit a section that has had loops of its own (emptied, it stays empty) */
         *got = fp_st.sec_own;
+    else if (!strcmp(what, "fill"))                 /* (1.7) a fill plays: 1 + the kit's part + 4 * which figure (0: none) */
+        *got = fp_st.fill;
     else if (!strcmp(what, "loopsheld"))            /* LOOPS: the squares a finger holds (a bit each) */
         *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */

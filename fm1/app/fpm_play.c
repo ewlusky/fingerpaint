@@ -41,7 +41,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LOCKED" }, { 0, "LET GO" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
     { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" },
-    { "PHRASE", 0 }, { 0, "REC AT THE BAR" }, { "", "" } };
+    { "PHRASE", 0 }, { 0, "REC AT THE BAR" }, { "", "" }, { "FILL", 0 } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (code == SAY_SECTION) {                         /* (1.6) arg: the section, and above its two bits how it comes */
@@ -50,6 +50,10 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
                                          "EMPTY AT THE BAR", "EMPTY" };
     int h = arg >> 2 & 15;
     *a = SEC[arg & 3]; *b = HOW[h < 10 ? h : 0]; return;
+  }
+  if (code == SAY_FILL) {                            /* (1.7) arg: how it went */
+    static const char *const HOW[4] = { "TO THE BAR", "CALLED OFF", "PRESS PLAY FIRST", "NEEDS A KIT LOOP" };
+    *b = HOW[arg & 3]; return;
   }
   if (code == SAY_XY_LATCHED || code == SAY_XY_OFF) { int k = fp_prm.xy_kind[arg & 3]; *a = FP_XY_NAME[k < 0 || k >= XY_KINDS ? 0 : k]; return; }
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
@@ -173,10 +177,27 @@ static void section_go(int s)
 {
   int cur = fp_st.sec & 3, wait = fp_st.running && fp_st.master_len > 0;
   if (s < 0 || s >= FP_SECS) return;
-  fp_send_audio(C_SECTION, s, 0, 0, 0, 0);
+  fp_send_audio(C_SECTION, s, 1, sel, 0, 0);         /* (1.7: with a fill up to its bar line, when a kit plays) */
   if (s == cur) { say(SAY_SECTION, s | (fp_st.sec_next >= 0 ? 2 << 2 : 0)); return; }
   int bare = !(fp_st.sec_has >> s & 1) && (fp_st.sec_has >> cur & 1), copy = bare && !(fp_st.sec_own >> s & 1);
   say(SAY_SECTION, s | (wait ? (copy ? 3 : bare ? 8 : 1) : copy ? 4 + cur : bare ? 9 : 0) << 2);
+}
+/* (1.7) FX + SEQ, or in LOOPS the square of the section that is on: a fill. While the loops play, a kit (the selected
+   part's, when it is one that plays a loop or a field and is not muted; else the first part's that does) plays a fill
+   from here to the next bar line, in place of what it would have played, and the bar line gets a crash. A section
+   that is asked for brings one along; asked for while a fill is on, the fill is called off (the section still comes) */
+static int kit_plays(void)
+{
+  for (int i = 0; i < FP_PARTS; i++)
+    if (fp_sound_is_drums(fp_prm.part[i].sound) && !fp_prm.part[i].mute && (fp_st.len[i] > 0 || fp_st.f_n[i] > 0)) return 1;
+  return 0;
+}
+static void fill_go(void)
+{
+  if (!(fp_st.running && fp_st.master_len > 0)) { say(SAY_FILL, 2); return; }
+  if (fp_st.fill) { fp_send_audio(C_FILL, sel, 1, 0, 0, 0); say(SAY_FILL, 1); return; }
+  if (!kit_plays()) { say(SAY_FILL, 3); return; }
+  fp_send_audio(C_FILL, sel, 0, 0, 0, 0); say(SAY_FILL, 0);
 }
 /* tap = record / play / a new layer; held a second = take the last layer off. A playing part waits for the button to
    come up before it starts a layer, so a hold never records one. */
@@ -232,7 +253,15 @@ static void loops_touch(int ch, int note, int down)
   }
   int row = sq >= 20 ? 4 : sq >= 15 ? 3 : sq >= 10 ? 2 : sq >= 5 ? 1 : 0, col = sq - 5 * row;   /* (no divide here) */
   if (down) fpp_st.loops_held |= 1u << sq; else fpp_st.loops_held &= ~(1u << sq);
-  if (col == 4) { if (down) { if (row == FPP_LQ_LOOP) play_stop(); else section_go(FPP_LQ_MUTE - row); } return; }   /* (1.6: below it, the sections A to D) */
+  if (col == 4) {                                    /* (1.6: below PLAY / STOP, the sections A to D; 1.7: the one that is on, a fill) */
+    if (down) {
+      int sc = FPP_LQ_MUTE - row;
+      if (row == FPP_LQ_LOOP) play_stop();
+      else if (sc == (fp_st.sec & 3) && fp_st.sec_next < 0) fill_go();
+      else section_go(sc);
+    }
+    return;
+  }
   if (row == FPP_LQ_LOOP) {                           /* (two fingers on it: one press, let go with the last) */
     if (down && !loop_pad[col]++) part_button(col, 1);
     else if (!down && loop_pad[col] && !--loop_pad[col]) part_button(col, 0);
@@ -904,7 +933,10 @@ static void button(int b, int down)
     }
     play_stop();
     break;
-  case PB_REDO: if (down) part_redo(sel); break;
+  case PB_REDO:
+    if (!down) break;
+    if (fxbtn) { fx_used = 1; fill_go(); } else part_redo(sel);   /* (1.7: FX + SEQ, a fill) */
+    break;
   default: break;
   }
 }
@@ -947,6 +979,7 @@ void fpp_block(int frames)
     else if (ev == PE_LINK_LOST) { link_lost(); fpp_st.fingers = 0; }
     else if (ev == PE_FX_USED) fx_used = 1;
     else if (ev == PE_SECTION) { fx_used = 1; section_go(a); }   /* 1.6: FX + PRESETS */
+    else if (ev == PE_FILL) fill_go();                 /* 1.7 (the bench) */
     else if (ev == PE_FX_LOCK && a < FP_FX) {          /* 1.6, KNOB 4 while an effect is held: it stays on, or lets go */
       uint32_t was = fx_latch;
       if (b) fx_latch |= 1u << a; else fx_latch &= ~(1u << a);

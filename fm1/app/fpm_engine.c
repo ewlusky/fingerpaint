@@ -356,6 +356,9 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w)
 /* ================================================================ the voices ==================================== */
 #define OWN_LOOP 0x80000000u
 #define OWN_FIELD 0x40000000u                        /* a field's note: | part << 8 | which of its two */
+#ifndef FP_HOST
+#define OWN_FILL 0x20000000u                         /* (1.7) a fill's hit: | which it is, counted */
+#endif
 #define SWN 5                                        /* a swarm's sawtooths */
 #define GENN 12                                      /* the points of a wave that wanders */
 #define G_LIVE FP_TAKES                              /* the group of what is played now (a part's layers: 0..FP_TAKES-1) */
@@ -1342,6 +1345,10 @@ static ltouch LT[FP_TOUCH];
 
 static void field_take(int pi), field_release(int pi), field_printed(int pi), field_clear(int pi);
 static int fields_alive(void);
+#ifndef FP_HOST
+static void fill_stop(void);                         /* (1.7) */
+static int field_has(int pi);
+#endif
 
 static inline fp_ev *eva(int pi, int i) { return &EVP[PP[pi].chunk[(uint32_t)i / FP_EV_CHUNK]][(uint32_t)i % FP_EV_CHUNK]; }
 static int rec_open(const part_t *p) { return p->state == PS_REC || p->state == PS_DUB; }
@@ -1749,6 +1756,7 @@ static void stop_all(void)
 #ifndef FP_HOST
   if (running && M > 0) free_org = freeclk - (clk - origin);   /* (1.6) the free clock goes on in the loops' beat (an arp
                                                                  playing on does not stumble) */
+  fill_stop();                                       /* (1.7) */
 #endif
   running = 0;
   voices_off_where(-1, -1, 1);
@@ -1784,6 +1792,137 @@ static void play_from(uint32_t off)
 }
 
 #ifndef FP_HOST                                      /* (the FM-1's: the VIBE's host keeps its own state) */
+/* ---- (1.7) the fill (fpm_engine.h) --------------------------------------------------------------------------------
+   C_FILL asks for one, and C_SECTION may bring one along: from there to the next bar line of the first loop the kit
+   plays a fill in place of what its loop and its field would have played, and every other part plays on. It is one of
+   seven figures, a bar of sixteen steps each that gets busier and louder as it goes, played from where it was asked
+   for, so one asked for late in the bar is short (a first loop of one or two beats is the bar, and plays the figure's
+   last steps). The bar line gets a crash. The kit is the part asked for when its sound is a kit that plays (a loop or
+   a field, and not muted), else the first part of that kind; with none there is no fill.
+   The fill goes by the kit loop's own feel (fill_feel): how far its hits on the beat sit from the first loop's beat
+   (a first loop begins where REC was pressed, and the first hit comes a moment after: up to an eighth of a beat
+   either way), where its off eighths fall in the beat (0.5: straight; up to two thirds: a shuffle, and a loop in
+   three sits on the same places) and, when the eighths are straight, where its off sixteenths fall between them; and
+   it is as loud at its end as the loop's hardest hit. So the crash lands where the loop's "one" does, which may be a
+   little after the bar line, and an eighth of a beat before it the kit is the loop's again: a "one" played early is
+   heard. */
+typedef struct { int8_t drum; const char *steps; } fillrow;      /* X loud, x, o soft, . nothing */
+#define FILL_ROWS 5
+#define FILL_N 7
+static const fillrow FILLS[FILL_N][FILL_ROWS] = {    /* drums: 0 kick, 2 snare, 3 clap, 5 7 9 the toms, 6 hat, 10 open hat, 13 crash */
+  { { 0, "X.......X......." }, { 2, "....o.o.o.ooxxxX" }, { -1, 0 } },                                                             /* the snare's roll */
+  { { 0, "X.....x........." }, { 2, "....X..x........" }, { 9, "........xx......" }, { 7, "...........xx..." }, { 5, "..............xX" } },   /* down the toms */
+  { { 0, "X.....X...X....." }, { 2, "...X.....X..X.xX" }, { 10, "......x........." }, { -1, 0 } },                                 /* stops */
+  { { 0, "X...X...X...X..." }, { 10, "..x...x...x...x." }, { 2, "........o.x.xxxX" }, { -1, 0 } },                                 /* the hats open up */
+  { { 6, "x.x.x.x.x......." }, { 0, "X.............xX" }, { -1, 0 } },                                                             /* the drums drop out, and a kick brings them in */
+  { { 0, "X.......X......." }, { 3, "....x...x.x.xxxX" }, { 6, "x.x.x.x.x.x....." }, { -1, 0 } },                                  /* claps */
+  { { 0, "X..X..X...X.X..X" }, { 13, "X..X..X........." }, { 2, "..........x.x.xX" }, { -1, 0 } },                                 /* hits with the crash */
+};
+#define FILL_CRASH 13
+static uint8_t fill_on, fill_mute, fill_part, fill_fig = FILL_N - 1, fill_with;   /* fill_mute: the kit's loop is silent now;
+                                                        fill_with: it came with a section */
+static int8_t fill_k;                                /* the bar's step that was played last (-1: none) */
+static uint8_t fill_scan;                            /* the loop's swing is still to be read (the block after the fill was asked for) */
+static int32_t fill_land; static uint8_t fill_lpart; static float fill_lvel;   /* a crash still to come, the bar line past: frames to it, its part, how hard */
+static float fill_late, fill_e8 = 0.5f, fill_s16 = 0.5f, fill_g = 0.85f;
+static uint32_t fill_n;
+static int fill_kit(int pref)                        /* the part whose kit plays: the one asked for, else the first (-1: none) */
+{
+  for (int k = -1; k < FP_PARTS; k++) {
+    int i = k < 0 ? pref : k;
+    if (i < 0 || i >= FP_PARTS) continue;
+    if (is_kit(SND(snd(PR[i].sound))) && !PR[i].mute && (PP[i].L > 0 || field_has(i))) return i;
+  }
+  return -1;
+}
+static void fill_feel(int pi, int pass)             /* the kit loop's own beat and how hard it is played (pass 0, when the fill is
+                                                        asked for), and its swing against that beat (pass 1, a block later: a
+                                                        long loop is read twice, and each reading is its own block's work) */
+{
+  const part_t *p = &PP[pi];
+  if (!pass) { fill_late = 0; fill_e8 = 0.5f; fill_s16 = 0.5f; fill_g = 0.85f; }
+  if (p->L <= 0 || M <= 0 || beat_len < 1.0f) return;
+  float a0 = 0, a8 = 0, a16a = 0, a16b = 0, vmax = 0; int n0 = 0, n8 = 0, n16a = 0, n16b = 0, seen = 0, hits = 0;
+  for (int j = 0; j < p->nlaps; j++) {
+    const lap_t *lp = &p->laps[j];
+    for (int i = 0; i < lp->count && seen < 1536 && hits < 384; i++) {
+      const fp_ev *e = eva(pi, lp->start + i);
+      seen++;
+      if (EV_KIND(*e) != E_ON) continue;
+      hits++;
+      int32_t t = (int32_t)(lp->cs + EV_T(*e) - origin) % M;
+      if (t < 0) t += M;
+      float ph = (float)t / beat_len - fill_late; ph -= (float)(int)ph; if (ph < 0) ph += 1.0f;
+      if (!pass) {
+        float v = (float)(EV_VAL(*e) >> 8) * (1.0f / 255.0f);
+        if (v > vmax) vmax = v;
+        if (ph < 0.125f) { a0 += ph; n0++; } else if (ph > 0.875f) { a0 += ph - 1.0f; n0++; }
+      }
+      else if (ph > 0.42f && ph < 0.70f) { a8 += ph; n8++; }
+      else if (ph > 0.17f && ph < 0.38f) { a16a += ph; n16a++; }
+      else if (ph > 0.72f && ph < 0.92f) { a16b += ph; n16b++; }
+    }
+  }
+  if (!pass) { if (hits) fill_g = f_clamp(vmax * 1.08f, 0.45f, 1.0f); if (n0) fill_late = a0 / (float)n0; return; }
+  if (n8 >= 2) { float e = a8 / (float)n8; fill_e8 = e < 0.535f ? 0.5f : e > 0.6667f ? 0.6667f : e; }
+  if (fill_e8 < 0.56f && n16a + n16b >= 2) {
+    float e = fill_e8, w = 0;
+    if (n16a) w += a16a / e;
+    if (n16b) w += (a16b - (float)n16b * e) / (1.0f - e);
+    w /= (float)(n16a + n16b);
+    fill_s16 = w < 0.54f ? 0.5f : w > 0.68f ? 0.68f : w;
+  }
+}
+static void fill_end(void) { fill_on = 0; fill_mute = 0; fill_with = 0; }   /* (a crash that is still to come comes) */
+static void fill_stop(void) { fill_end(); fill_land = 0; }
+static void fill_ask(int pref, int with)             /* with: a section that waits brought it */
+{
+  if (!running || M <= 0 || fill_on) return;
+  int pi = fill_kit(pref);
+  if (pi < 0) return;
+  fill_part = (uint8_t)pi; fill_on = 1; fill_with = (uint8_t)with; fill_k = -1; fill_mute = 1;
+  fill_fig = (uint8_t)(fill_fig + 1 >= FILL_N ? 0 : fill_fig + 1);
+  fill_feel(pi, 0); fill_scan = 1;
+}
+static void fill_hit(int pi, int d, float vel)
+{
+  uint32_t own = OWN_FILL | (++fill_n & 0xFFFFFu);
+  if (!is_kit(SND(snd(PR[pi].sound)))) return;       /* (the part's sound was changed meanwhile) */
+  voice_on(own, G_LIVE, pi, 36 + d, vel, 1);
+  voice_off(own, 0.5f);                              /* (a drum rings out: the voice answers to no one) */
+}
+static void fill_tick(void)                          /* a step of the block while a fill is on or its crash is to come, before the loops play it */
+{
+  if (fill_land > 0 && (fill_land -= FP_SUB) < FP_SUB) { fill_hit(fill_lpart, FILL_CRASH, fill_lvel); fill_land = 0; }   /* past the bar line, where the loop's "one" is */
+  if (!fill_on) return;
+  if (!running || M <= 0 || !is_kit(SND(snd(PR[fill_part].sound)))) { fill_end(); return; }
+  int32_t c = (int32_t)(clk - origin);
+  uint32_t r = (uint32_t)(c < 0 ? 0 : c) % (uint32_t)M, nb = fp_st.beats >= 4 ? (uint32_t)fp_st.beats / 4u : 1u;
+  uint32_t k = (r * nb + (uint32_t)M - 1u) / (uint32_t)M, T = k * (uint32_t)M / nb;   /* the bar line here or next (as sec_tick) */
+  if (T < r) T = r;
+  int bb = fp_st.beats >= 4 ? 4 : fp_st.beats < 1 ? 1 : (int)fp_st.beats, S = 4 * bb;
+  float len = (float)M / (float)nb, beat = len / (float)bb, pos = len - (float)(T - r), off = fill_late * beat;
+  while (fill_k < S) {                               /* the bar's steps, and after them (S) the crash */
+    int s = fill_k + 1, sub = s & 3;
+    float ph = sub == 0 ? 0.0f : sub == 1 ? fill_e8 * fill_s16 : sub == 2 ? fill_e8 : fill_e8 + (1.0f - fill_e8) * fill_s16;
+    float ts = ((float)(s >> 2) + ph) * beat + off;
+    if (ts >= pos + (float)FP_SUB) break;
+    fill_k = (int8_t)s;
+    if (ts < pos) continue;                          /* (its time had passed when the fill was asked for) */
+    if (s == S) { fill_hit(fill_part, FILL_CRASH, 0.9f * fill_g); fill_end(); return; }
+    int fi = s + 16 - S;
+    for (int q = 0; q < FILL_ROWS && FILLS[fill_fig][q].drum >= 0; q++) {
+      char ch = FILLS[fill_fig][q].steps[fi];
+      if (ch != '.') fill_hit(fill_part, FILLS[fill_fig][q].drum, (ch == 'X' ? 1.0f : ch == 'x' ? 0.8f : 0.55f) * (0.76f + 0.016f * (float)fi) * fill_g);
+    }
+  }
+  fill_mute = len + off - pos > beat * 0.125f;
+  if (T - r < FP_SUB) {                              /* the bar line is in this step: what is left is the crash */
+    if (fill_k < S) { fill_land = (int32_t)(len + off - pos); fill_lpart = fill_part; fill_lvel = 0.9f * fill_g; }
+    fill_end();
+  }
+}
+
 /* ---- (1.6) sections (fpm_engine.h) -------------------------------------------------------------------------------
    C_SECTION asks for one. With the loops stopped, or none anywhere, it is the loops at once; while they play, at the
    next bar line of the first loop (its top, when it has fewer than four beats), and it plays from its top there, as
@@ -1870,6 +2009,7 @@ static void sec_clear_all(void)                      /* every section's parts em
 {
   for (int s = 0; s < FP_SECS; s++) { sec_cur = s; for (int i = 0; i < FP_PARTS; i++) part_clear(i); }
   sec_cur = 0; sec_pend = -1; sec_own = 0; running = 0; M = 0;
+  fill_stop();
 }
 
 /* ---- keeping the loops (fpm_engine.h) ---------------------------------------------------------------------------
@@ -2115,7 +2255,11 @@ static void loops_play(int n)
   for (int pi = 0; pi < FP_PARTS; pi++) {
     part_t *p = &PP[pi];
     if (!p->L) continue;
+#ifndef FP_HOST
+    int muted = PR[pi].mute || (fill_mute && pi == fill_part);   /* (1.7: a fill has the kit) */
+#else
     int muted = PR[pi].mute;
+#endif
     for (int j = 0; j < p->nlaps; j++) {
       lap_t *lp = &p->laps[j];
       if (!lp->count) continue;
@@ -2163,6 +2307,9 @@ static const uint8_t F_BARS[FP_STAYS] = { 1, 2, 4, 8, 16, 0 };
 static uint32_t ph_len, ph_pos, ph_cyc; static int ph_beats;      /* the phrase the dice count in, and where the block is in it */
 
 static int fields_alive(void) { for (int i = 0; i < FP_PARTS; i++) if (FD[i].n) return 1; return 0; }
+#ifndef FP_HOST
+static int field_has(int pi) { return FD[pi].n > 0; }   /* (1.7, the fill: a kit's field plays) */
+#endif
 static void field_cut(field_t *f, int i)
 {
   for (; i < f->n - 1; i++) { f->note[i] = f->note[i + 1]; f->w[i] = f->w[i + 1]; f->held[i] = f->held[i + 1]; }
@@ -2248,6 +2395,9 @@ static void field_step(int pi, int k, uint32_t cyc, float step_len)
 {
   field_t *f = &FD[pi]; const partprm *p = &PR[pi]; part_t *pp = &PP[pi];
   if (!f->n || p->mute) return;
+#ifndef FP_HOST
+  if (fill_mute && pi == fill_part) return;         /* (1.7: a fill has the kit) */
+#endif
   if (f->ecyc != cyc) {                              /* a phrase begins: the line starts from what the player played last */
     ear_corpus ec = { f->seq, 1, f->sn, 1 };
     ear_prime(&f->eh, &ec, 0); f->ecyc = cyc;
@@ -2925,7 +3075,12 @@ static void command(const fp_cmd *c)
 #ifndef FP_HOST
   case C_CLEAR_ALL: sec_clear_all(); break;          /* (1.6: every section's) */
   case C_PHASE: free_org = freeclk; break;           /* (1.6) the free clock's bar begins here */
-  case C_SECTION: sec_pend = c->a < FP_SECS && c->a != sec_cur ? c->a : -1; break;   /* (1.6; the one that is on: what was asked for is not) */
+  case C_SECTION:                                    /* (1.6; the one that is on: what was asked for is not) */
+    sec_pend = c->a < FP_SECS && c->a != sec_cur ? c->a : -1;
+    if (sec_pend >= 0 && c->b) fill_ask(c->c, 1);    /* (1.7) b: with a fill up to its bar line, c: the kit's part, if it can be */
+    else if (sec_pend < 0 && fill_with) fill_end();  /* (called off: the fill that came with it too) */
+    break;
+  case C_FILL: if (c->b) fill_end(); else fill_ask(c->a, 0); break;   /* (1.7) a fill to the bar line; b: the one that is on is called off */
 #else
   case C_CLEAR_ALL: for (int i = 0; i < FP_PARTS; i++) part_clear(i); running = 0; M = 0; break;
 #endif
@@ -3116,6 +3271,7 @@ void fp_block_begin(int frames)
   cur_sub = 0;
   rec_tick();
 #ifndef FP_HOST
+  if (fill_scan) { fill_scan = 0; if (fill_on) fill_feel(fill_part, 1); }   /* (1.7) */
   aq_take();
 #else
   for (int k = 0; k < aqn; k++) command(&aq[k]);
@@ -3153,6 +3309,7 @@ void fp_block_begin(int frames)
       cur_sub = s;
 #ifndef FP_HOST
       dq_run(s);
+      if (fill_on || fill_land > 0) fill_tick();     /* (1.7: before the section goes) */
       if (sec_pend >= 0) sec_tick();                 /* (1.6) */
 #endif
       loops_play(FP_SUB);
@@ -3690,7 +3847,8 @@ void fp_block_end(float *out_l, float *out_r)
   fp_st.master_len = M; fp_st.running = running; fp_st.fx_active = (int32_t)mask; fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
 #ifndef FP_HOST
   { int has = 0; for (int k = 0; k < FP_SECS * FP_PARTS; k++) if (PPS[k >> 2][k & 3].L) has |= 1 << (k >> 2);
-    fp_st.sec = sec_cur; fp_st.sec_next = sec_pend; fp_st.sec_has = has; fp_st.sec_own = has | sec_own; }
+    fp_st.sec = sec_cur; fp_st.sec_next = sec_pend; fp_st.sec_has = has; fp_st.sec_own = has | sec_own;
+    fp_st.fill = fill_on ? 1 + fill_part + 4 * fill_fig : 0; }
 #endif
   fp_st.out_peak = opk > fp_st.out_peak ? opk : fp_st.out_peak * 0.85f;
   fp_st.blocks++;

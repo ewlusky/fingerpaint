@@ -328,6 +328,15 @@ expect padlook19 0
 expect state0 2
 expect takes0 1
 shot loops_sections.png
+# (1.7) the square of the section that is on asks for a fill (27_fill): here no kit plays a loop, and the screen says so
+listen
+usbh midi 96 3E 64
+wait 40
+usbh midi 86 3E 40
+wait 20
+said FILL NEEDS A KIT LOOP
+expect sec 1
+expect secnext -1
 # A again at the bar line, and every section's loops gone (FX + PLAY twice): as it was
 usbh midi 96 43 64
 wait 40

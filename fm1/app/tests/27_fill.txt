@@ -1,0 +1,147 @@
+# FINGERPAINT FM-1 1.7 in the host simulator: the fill. While the loops play, FX + SEQ (or, with a pad, the square of
+# the section that is on in LOOPS: 15_loops) has a kit play a fill from there to the next bar line of the first loop,
+# in place of what its loop would have played, and the bar line gets a crash. A section that is asked for brings one
+# along. FX + SEQ while a fill is on calls it off. No kit that plays, or the loops stopped: no fill, and the screen
+# says why. (What the fill plays, step by step and in the loop's own swing: the bench, fm1/test/check.py fill.)
+wait 700
+master 4096
+expect fill 0
+# nothing recorded: FX + SEQ says what is missing, and SEQ alone is still "the layer taken off comes back"
+listen
+press FX
+tap SEQ
+release FX
+wait 30
+said FILL PRESS PLAY FIRST
+expect fill 0
+listen
+tap SEQ
+wait 30
+said NOTHING TO BRING BACK
+# a loop on part 1 (GLASS KEYS), one bar of two seconds: it plays, but it is no kit
+tap SEL
+tap REC
+wait 30
+tapkey 7
+wait 970
+tapkey 11
+wait 1000
+tap REC
+wait 30
+expect state0 2
+expect running 1
+listen
+press FX
+tap SEQ
+release FX
+wait 30
+said FILL NEEDS A KIT LOOP
+expect fill 0
+# part 4 (KIT 808) gets a loop: a kick and a snare. Now a fill plays, to the bar line, and then it is over
+tap EDIT
+wait 30
+tap REC
+wait 30
+tapkey 0
+wait 970
+tapkey 2
+wait 1000
+tap REC
+wait 30
+expect state3 2
+listen
+press FX
+tap SEQ
+release FX
+wait 30
+said FILL TO THE BAR
+expect fill 4
+shot fill.png
+wait 2300
+expect fill 0
+# another fill is another figure (the second of the seven), and FX + SEQ again calls it off
+listen
+press FX
+tap SEQ
+wait 30
+expect fill 8
+said FILL TO THE BAR
+tap SEQ
+release FX
+wait 30
+said FILL CALLED OFF
+expect fill 0
+wait 2300
+# a section asked for brings a fill along (the third), and both end at the bar line: B, a copy
+listen
+press FX
+turn PRESET 1
+release FX
+wait 30
+said SECTION B COPY AT THE BAR
+expect secnext 1
+expect fill 12
+wait 2300
+expect sec 1
+expect secnext -1
+expect fill 0
+expect state3 2
+# asked for A, and A called off: the fill that came with it is called off too
+press FX
+turn PRESET -1
+wait 30
+expect secnext 0
+expect fill 16
+turn PRESET 1
+release FX
+wait 30
+expect secnext -1
+expect fill 0
+# asked for A, and only the fill called off: the section still comes
+press FX
+turn PRESET -1
+wait 30
+expect fill 20
+tap SEQ
+release FX
+wait 30
+expect fill 0
+expect secnext 0
+wait 2300
+expect sec 0
+# the kit muted (FX + EDIT): no kit plays, no fill
+press FX
+tap EDIT
+wait 30
+listen
+tap SEQ
+release FX
+wait 30
+said FILL NEEDS A KIT LOOP
+expect fill 0
+press FX
+tap EDIT
+release FX
+wait 30
+# the loops stopped: no fill; and a fill that plays ends when they stop
+tap PLAY
+wait 50
+expect running 0
+listen
+press FX
+tap SEQ
+release FX
+wait 30
+said FILL PRESS PLAY FIRST
+tap PLAY
+wait 100
+expect running 1
+press FX
+tap SEQ
+release FX
+wait 30
+expect fill 24
+tap PLAY
+wait 50
+expect running 0
+expect fill 0
