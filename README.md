@@ -17,10 +17,10 @@ Lightpad too.
 
 ![The stage while a demo plays itself in: a finger glides over the grid, two loops and a field run](media/stage-lead.png)
 
-Watch: [media/fingerpaint-in-60-seconds.mp4](media/fingerpaint-in-60-seconds.mp4) (57 s, sound and picture
-straight from 1.8.4, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
-the FX PAD's zones (a filter swept, a repeat climbing, a room latched, a dub echo thrown), then one note sung into IN 1
-and the lead's loop singing it back; the voice is made up for the video).
+Watch: [media/fingerpaint-in-60-seconds.mp4](media/fingerpaint-in-60-seconds.mp4) (60 s, sound and picture
+straight from 1.9.3, played with the mouse, no pad: the three demos playing themselves in, the FX PAD's zones (a filter
+swept, the beat in slices), then one note sung into IN 1 and the loop singing it, and a layer played on the picture; the
+voice is made up for the video).
 
 Listen: [media/fingerpaint-demo.mp3](media/fingerpaint-demo.mp3) (60 s, played by a script the way the pad plays:
 a drum loop, a bass loop, a field of GLASS HARP left to drift, a SYNC HERO lead that glides from note to note and
@@ -633,7 +633,7 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.9.3** (a test build, not released): the quickest tap is heard.
+**What is new in 1.9.3:** the quickest tap is heard.
 
 - **A tap on a laptop's trackpad plays.** It lets a key go a millisecond or two after it was pressed. Both fell into the same
   block of sound, so the note was over before its first sample and nothing was heard, on the keys, the stage's grid and the
@@ -650,7 +650,7 @@ Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md
 are in it too (`test/random_test.c`): they press, hold, turn and drag anything, a DAW and MIDI among it, for twenty seconds,
 then let go and press STOP twice. In 1.9.2 a note hung after two visits in three; in 1.9.3 after none of eighty.
 
-**What is new in 1.9.2** (a test build, not released): STOP is silence whatever is latched, and PLAY is heard.
+**What is new in 1.9.2** (it came out with 1.9.3): STOP is silence whatever is latched, and PLAY is heard.
 
 - **A latched effect that holds a sound lets go at STOP.** With REPEAT, RISE, DOUBLE or FREEZE latched (a quick double tap
   on a pad is enough), or the FX PAD's REPEAT, the piece it had caught went on after STOP, for ever, as loud as before. Now
@@ -665,7 +665,7 @@ then let go and press STOP twice. In 1.9.2 a note hung after two visits in three
 Found by a program that plays at random: hundreds of sessions with everything at once, then STOP, and a check that nothing
 sounds. `test/host_test.sh` asks for each effect now.
 
-**What is new in 1.9.1** (a test build, not released): a DAW's project keeps what you played, and STOP is silence.
+**What is new in 1.9.1** (it came out with 1.9.3): a DAW's project keeps what you played, and STOP is silence.
 
 - **Loops, layers, fields and latched effects come back with the project.** It kept the sounds, the knobs and LIVE's
   takes, and what was played with them was gone when the song was opened again. Now all of it is there, stopped, to be
@@ -675,7 +675,7 @@ sounds. `test/host_test.sh` asks for each effect now.
   also after the DAW had stopped; and a field that was quiet began by itself when the last loop was cleared. Now the paint
   waits, and PLAY, the DAW's start or a painted note goes on with it.
 
-**What is new in 1.9.0** (a test build, not released): three demos, and every sound as loud as the next.
+**What is new in 1.9.0** (it came out with 1.9.3): three demos, and every sound as loud as the next.
 
 - **Two more demos.** LONG GLIDES is what a pad with glide can do and a keyboard cannot: chords that bend, each finger its own
   way, and a lead that never lifts. TWO STEP is quick and dry, with a voice that speaks and the punch-in effects played by
