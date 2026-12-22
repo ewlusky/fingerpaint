@@ -1184,6 +1184,15 @@ static float vs_last[FP_VOICES], vs_fade[FP_VOICES]; /* a taken voice's fade on 
 static uint8_t vs_part[FP_VOICES];
 void fp_stems(fp_stem_fn get, int stride, int n) { st_get = get; st_stride = stride; st_n = n > FP_STEMS ? FP_STEMS : n; }
 static inline int16_t st_q(float x) { x *= 32767.0f; return (int16_t)(x > 32767.0f ? 32767.0f : x < -32767.0f ? -32767.0f : x); }
+/* the effects' line: as it is to three quarters of full scale, and over that rounded off, nearer to full scale the
+   more it is asked for and never at it (pads pressed hard into a long room ask for up to 1.9 times full scale, and a
+   line cut off at its ends crackles in the recording; a part's line never gets there) */
+static inline int16_t st_qs(float x)
+{
+  float a = f_abs(x) - 0.75f;
+  if (a > 0) { a = 0.75f + a / (1.0f + 4.0f * a); x = x < 0 ? -a : a; }
+  return st_q(x);
+}
 /* frames o .. o+FP_SUB-1: the parts' lines of both busses, then the effects' return (the mix less the dry mix) */
 static void stem_put(int o, const bus_t *b0, const bus_t *b1, const float *wl, const float *wr, const float *dl, const float *dr, float g)
 {
@@ -1193,7 +1202,7 @@ static void stem_put(int o, const bus_t *b0, const bus_t *b1, const float *wl, c
     if (!p || !run) return;
     for (; run && k < FP_SUB; run--, k++, p += st_stride) {
       for (int t = 0; t < FP_PARTS && t < st_n; t++) p[t] = st_q((b0->st[t][o + k] + b1->st[t][o + k]) * g);
-      if (st_n >= FP_PARTS + 2) { p[FP_PARTS] = st_q((wl[k] - dl[k]) * g); p[FP_PARTS + 1] = st_q((wr[k] - dr[k]) * g); }
+      if (st_n >= FP_PARTS + 2) { p[FP_PARTS] = st_qs((wl[k] - dl[k]) * g); p[FP_PARTS + 1] = st_qs((wr[k] - dr[k]) * g); }
     }
   }
 }
@@ -1797,7 +1806,10 @@ static void play_from(uint32_t off)
    plays a fill in place of what its loop and its field would have played, and every other part plays on. It is one of
    seven figures, a bar of sixteen steps each that gets busier and louder as it goes, played from where it was asked
    for, so one asked for late in the bar is short (a first loop of one or two beats is the bar, and plays the figure's
-   last steps). The bar line gets a crash. The kit is the part asked for when its sound is a kit that plays (a loop or
+   last steps). One asked for after the bar's last step, in its last sixteenth, is the fill of the bar that begins
+   at the line, the whole figure, unless a section waits for that line. Asked for by a line, before it or just after,
+   the "one" sounds once: the loop's own when that was heard before the fill took the kit, else the fill's. The
+   bar line gets a crash. The kit is the part asked for when its sound is a kit that plays (a loop or
    a field, and not muted), else the first part of that kind; with none there is no fill.
    The fill goes by the kit loop's own feel (fill_feel): how far its hits on the beat sit from the first loop's beat
    (a first loop begins where REC was pressed, and the first hit comes a moment after: up to an eighth of a beat
@@ -1823,6 +1835,14 @@ static uint8_t fill_on, fill_mute, fill_part, fill_fig = FILL_N - 1, fill_with; 
                                                         fill_with: it came with a section */
 static int8_t fill_k;                                /* the bar's step that was played last (-1: none) */
 static uint8_t fill_scan;                            /* the loop's swing is still to be read (the block after the fill was asked for) */
+static uint8_t fill_new, fill_wait;                  /* just asked for: where in the bar is still to be seen; it is the fill of the
+                                                        bar that begins at the line ahead, and its steps count from there */
+static uint8_t fill_one;                             /* asked for near a bar line, the fill's first step (the "one"): 0 by its time, as
+                                                        every step; 2 it is played though its time has passed; 3 the same, when no
+                                                        more than a sixteenth of a beat has passed */
+static uint8_t fill_hw, fill_heard;                  /* fill_feel is to look for a hit of the loop's by that line, heard before the fill
+                                                        was asked for; one was (the "one" is the loop's then, and not the fill's too) */
+static int32_t fill_hline, fill_hnow, fill_hwin;     /* that line in the first loop (frames), now against it, how far before it counts */
 static int32_t fill_land; static uint8_t fill_lpart; static float fill_lvel;   /* a crash still to come, the bar line past: frames to it, its part, how hard */
 static float fill_late, fill_e8 = 0.5f, fill_s16 = 0.5f, fill_g = 0.85f;
 static uint32_t fill_n;
@@ -1856,6 +1876,11 @@ static void fill_feel(int pi, int pass)             /* the kit loop's own beat a
       if (!pass) {
         float v = (float)(EV_VAL(*e) >> 8) * (1.0f / 255.0f);
         if (v > vmax) vmax = v;
+        if (fill_hw) {                               /* (from an eighth of a beat before the line to now, and now is not heard yet) */
+          int32_t d = t - fill_hline;
+          if (d > M / 2) d -= M; else if (d < -(M / 2)) d += M;
+          if (d > -fill_hwin && d < fill_hnow) fill_heard = 1;
+        }
         if (ph < 0.125f) { a0 += ph; n0++; } else if (ph > 0.875f) { a0 += ph - 1.0f; n0++; }
       }
       else if (ph > 0.42f && ph < 0.70f) { a8 += ph; n8++; }
@@ -1873,15 +1898,39 @@ static void fill_feel(int pi, int pass)             /* the kit loop's own beat a
     fill_s16 = w < 0.54f ? 0.5f : w > 0.68f ? 0.68f : w;
   }
 }
-static void fill_end(void) { fill_on = 0; fill_mute = 0; fill_with = 0; }   /* (a crash that is still to come comes) */
+static void fill_end(void) { fill_on = 0; fill_mute = 0; fill_with = 0; fill_new = 0; fill_wait = 0; fill_one = 0; }   /* (a crash that is still to come comes) */
 static void fill_stop(void) { fill_end(); fill_land = 0; }
+/* where the first loop is, in bars: r frames into it; T the bar line here or next and Tp the one before it (as sec_tick
+   counts them); the bar's beats bb (a first loop of under four beats is the bar), its length and a beat's in frames; pos
+   how far into the bar (its whole length on the line itself) */
+typedef struct { uint32_t r, T, Tp; int bb; float len, beat, pos; } fill_bar;
+static void fill_where(fill_bar *g)
+{
+  int32_t c = (int32_t)(clk - origin);
+  uint32_t r = (uint32_t)(c < 0 ? 0 : c) % (uint32_t)M, nb = fp_st.beats >= 4 ? (uint32_t)fp_st.beats / 4u : 1u;
+  uint32_t k = (r * nb + (uint32_t)M - 1u) / (uint32_t)M, T = k * (uint32_t)M / nb;
+  if (T < r) T = r;
+  g->r = r; g->T = T; g->Tp = k ? (k - 1u) * (uint32_t)M / nb : 0u;
+  g->bb = fp_st.beats >= 4 ? 4 : fp_st.beats < 1 ? 1 : (int)fp_st.beats;
+  g->len = (float)M / (float)nb; g->beat = g->len / (float)g->bb; g->pos = g->len - (float)(T - r);
+}
 static void fill_ask(int pref, int with)             /* with: a section that waits brought it */
 {
+  if (fill_on && with) { fill_wait = 0; fill_one = 0; }   /* (a fill that was the next bar's, and the section goes at the line: the crash is the line's) */
   if (!running || M <= 0 || fill_on) return;
   int pi = fill_kit(pref);
   if (pi < 0) return;
-  fill_part = (uint8_t)pi; fill_on = 1; fill_with = (uint8_t)with; fill_k = -1; fill_mute = 1;
+  fill_part = (uint8_t)pi; fill_on = 1; fill_with = (uint8_t)with; fill_k = -1; fill_mute = 1; fill_new = 1; fill_wait = 0; fill_one = 0;
   fill_fig = (uint8_t)(fill_fig + 1 >= FILL_N ? 0 : fill_fig + 1);
+  /* asked for by a bar line (in the bar's last half beat, or within an eighth of a beat after the line), the "one"
+     may be the fill's to play: fill_feel sees whether the loop's own was heard already. A field's is on the line */
+  fill_bar g; fill_where(&g);
+  int ahead = g.pos > ((float)g.bb - 0.5f) * g.beat, behind = !ahead && g.pos < g.beat * 0.125f;
+  fill_hw = (uint8_t)(ahead || behind); fill_heard = (uint8_t)(behind && PP[pi].L <= 0);
+  if (fill_hw) {
+    uint32_t line = ahead ? g.T : g.Tp;
+    fill_hline = (int32_t)(line >= (uint32_t)M ? line - (uint32_t)M : line); fill_hnow = (int32_t)g.r - (int32_t)line; fill_hwin = (int32_t)(g.beat * 0.125f);
+  }
   fill_feel(pi, 0); fill_scan = 1;
 }
 static void fill_hit(int pi, int d, float vel)
@@ -1896,19 +1945,32 @@ static void fill_tick(void)                          /* a step of the block whil
   if (fill_land > 0 && (fill_land -= FP_SUB) < FP_SUB) { fill_hit(fill_lpart, FILL_CRASH, fill_lvel); fill_land = 0; }   /* past the bar line, where the loop's "one" is */
   if (!fill_on) return;
   if (!running || M <= 0 || !is_kit(SND(snd(PR[fill_part].sound)))) { fill_end(); return; }
-  int32_t c = (int32_t)(clk - origin);
-  uint32_t r = (uint32_t)(c < 0 ? 0 : c) % (uint32_t)M, nb = fp_st.beats >= 4 ? (uint32_t)fp_st.beats / 4u : 1u;
-  uint32_t k = (r * nb + (uint32_t)M - 1u) / (uint32_t)M, T = k * (uint32_t)M / nb;   /* the bar line here or next (as sec_tick) */
-  if (T < r) T = r;
-  int bb = fp_st.beats >= 4 ? 4 : fp_st.beats < 1 ? 1 : (int)fp_st.beats, S = 4 * bb;
-  float len = (float)M / (float)nb, beat = len / (float)bb, pos = len - (float)(T - r), off = fill_late * beat;
+  fill_bar g; fill_where(&g);
+  int bb = g.bb, S = 4 * bb;
+  float len = g.len, beat = g.beat, pos = g.pos, off = fill_late * beat;
+  int line = g.T - g.r < FP_SUB;                     /* the bar line is in this step */
+  if (fill_new) {
+    fill_new = 0;
+    /* asked for when the bar's last step had gone by (a press meant for the "one" comes a moment before it as often as
+       after), with no section waiting for the line: it is the fill of the bar that begins there, all of it */
+    int ahead = !fill_with && pos > ((float)bb - 0.25f) * beat + off;
+    if (ahead) fill_wait = 1;
+    /* and by a line, before it or within an eighth of a beat after, the "one" is played once: the loop's own when that
+       was heard before the fill had the kit, else the fill's, though the place the loop's hits have on the whole (off)
+       has gone by. (A loop's "one" does not sit where its other hits do: the first loop's comes a moment after REC.) */
+    if (ahead || pos < beat * 0.125f) { if (fill_heard) fill_k = 0; else fill_one = ahead ? 2 : 3; }
+  }
+  if (fill_wait) {                                   /* its steps count from the line ahead (pos is under 0 till then) */
+    pos -= len;
+    if (line) { fill_wait = 0; line = 0; }
+  }
   while (fill_k < S) {                               /* the bar's steps, and after them (S) the crash */
     int s = fill_k + 1, sub = s & 3;
     float ph = sub == 0 ? 0.0f : sub == 1 ? fill_e8 * fill_s16 : sub == 2 ? fill_e8 : fill_e8 + (1.0f - fill_e8) * fill_s16;
     float ts = ((float)(s >> 2) + ph) * beat + off;
     if (ts >= pos + (float)FP_SUB) break;
     fill_k = (int8_t)s;
-    if (ts < pos) continue;                          /* (its time had passed when the fill was asked for) */
+    if (ts < pos && !(s == 0 && (fill_one == 2 || (fill_one == 3 && pos - ts <= beat * 0.0625f)))) continue;   /* (its time had passed when the fill was asked for) */
     if (s == S) { fill_hit(fill_part, FILL_CRASH, 0.9f * fill_g); fill_end(); return; }
     int fi = s + 16 - S;
     for (int q = 0; q < FILL_ROWS && FILLS[fill_fig][q].drum >= 0; q++) {
@@ -1917,7 +1979,7 @@ static void fill_tick(void)                          /* a step of the block whil
     }
   }
   fill_mute = len + off - pos > beat * 0.125f;
-  if (T - r < FP_SUB) {                              /* the bar line is in this step: what is left is the crash */
+  if (line) {                                        /* the bar line is in this step: what is left is the crash */
     if (fill_k < S) { fill_land = (int32_t)(len + off - pos); fill_lpart = fill_part; fill_lvel = 0.9f * fill_g; }
     fill_end();
   }
