@@ -1,12 +1,12 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.8.2 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.8.3 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
 
-1. **No pad? Press PLAY** (Space in the web player). A 24-second demo plays itself in as real loops; at YOUR TURN
-   they are yours.
+1. **No pad? Press PLAY** (Space in the web player), or the pink button. A 24-second demo plays itself in as real
+   loops; at YOUR TURN they are yours.
 2. **Touch the pad**, or drag on the stage's grid: press harder, glide sideways, slide up and down.
 3. **REC**, play a phrase, **REC**: the first loop sets the length and the tempo. REC on a part that plays adds a
    layer; REC held 1 s takes it off.

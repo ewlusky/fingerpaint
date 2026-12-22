@@ -7,6 +7,8 @@
 // input(t, frames, sr) -> Float32Array | null: IN 1 for the block at time t (null: the host gives none, as before the
 // browser's permission). S.restart(t): the firmware starts afresh there, with the store as it is (as after a power-off).
 // S.requests: what the firmware asked the host for (vibe_request: 2 = IN 1/IN 2 on).
+// held(S, k): before the timeline begins the host draws pictures (60, some two seconds) and runs no sound, as a browser
+// does until the first click; called after picture k.
 import fs from 'fs';
 import zlib from 'zlib';
 import { pathToFileURL } from 'url';
@@ -62,6 +64,7 @@ const S = {
     if (e.vibe_wasm_extras && e.vibe_wasm_extras()) e.vibe_wasm_event(EV.BUTTON, 64 + k, down, 0, 0);
     else if (k < 4) e.vibe_wasm_event(EV.PAD, k, down, down ? 0.9 : 0, 0); } } }),
   padLight: (p) => new Float32Array(e.memory.buffer, e.vibe_wasm_leds() + 64, 16)[p],   // 0..1, as last drawn (an effect that sounds: 1)
+  buttonLight: (b) => new Float32Array(e.memory.buffer, e.vibe_wasm_leds() + 128 + 4 * 25, 25)[b],   // (a button's: S.VB)
   // one finger on an MPE surface: channel ch (1..15 = MIDI 2..16), bend range 48; press / bend / slide: numbers or f(x 0..1)
   touch: (t, ch, note, len, o = {}) => {
     const f = (v, x, d) => (typeof v === 'function' ? v(x) : v === undefined ? d : v);
@@ -224,6 +227,7 @@ let aMax = 0, aSum = 0, dMax = 0, sMax = 0, draws = 0;
 const vOut = process.env.FP_VIDEO ? fs.openSync(process.env.FP_VIDEO, 'w') : -1, vFps = +(process.env.FP_VIDEO_FPS || 30);
 let vNext = 0;
 let si = 0;
+if (scen.held) for (let k = 0; k < 60; k++) { e.vibe_wasm_draw(); e.vibe_wasm_stage_draw(); scen.held(S, k); }
 const marks = [], times = [];
 for (let b = 0; b < total; b++) {
   const t = b * block / sr;

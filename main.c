@@ -381,7 +381,9 @@ void sustain_set(int on)
 }
 static int touch_on(int src, int ch, int key, int note, int part, float vel, int autop)   /* key: who it is; note: what it plays */
 {
-  if (demo_on()) demo_end("YOURS NOW: REC ADDS A LAYER");
+  if (demo_on() && fp_st.master_len > 0) demo_end("YOURS NOW: REC ADDS A LAYER");   /* (1.8.3: not before the demo's first
+                                                        loop is there, four seconds in: until then it left silence; what is
+                                                        played on its drums is kept with them) */
   int s = ct_find(src, ch, key);
   if (s < 0) {
     for (int i = 0; i < FP_TOUCH && s < 0; i++) if (!CT[i].on) s = i;
@@ -396,10 +398,12 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
 
 /* ---- the demo (fp_demo.h) ------------------------------------------------------------------------------------- */
 /* PLAY with nothing recorded and no field: FINGERPAINT plays itself in, a part at a time, and what it plays is kept as
-   loops. It sets the four parts' sounds and the few values it needs (it says so); a note played, REC, STOP, CLEAR or
-   F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. */
+   loops. It sets the four parts' sounds and the few values it needs (it says so); a note played (from its first loop on),
+   REC, STOP, CLEAR or F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. */
 static int dm_shown = -1;
+static uint32_t demo_at;                             /* 1.8.3: when it was asked for (br_now + 1) */
 static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != 4; }
+int demo_just(void) { return demo_on() && br_now() + 1u - demo_at < 600u; }
 static void demo_slots(int keep)                     /* its slots: held while it plays, so no touch of ours takes one */
 {
   for (int i = FP_DEMO_SLOT; i < FP_TOUCH; i++) {
@@ -426,7 +430,7 @@ static void demo_begin(void)
   pset(PT(0, TK_RATE), 3); pset(PT(0, TK_STAY), 5); pset(PT(0, TK_DENSITY), 0.6f); pset(PT(0, TK_SPACE), 0.7f); pset(PT(0, TK_DRIFT), 0.4f);
   pset(PT(2, TK_OCT), 1); pset(PT(2, TK_PORTA), 0.42f); pset(PT(2, TK_VIB), 0.7f); pset(PT(2, TK_VDELAY), 0.3f); pset(PT(2, TK_TREM), 0.15f);
   pset(P_AFTER, 0);
-  demo_slots(1); dm_shown = 9;                       /* (9: asked for, the audio flow has not begun it yet) */
+  demo_slots(1); dm_shown = 9; demo_at = br_now() + 1u;   /* (9: asked for, the audio flow has not begun it yet) */
   fpv_demo(1);
   say("DEMO: PLAY A NOTE TO TAKE OVER");
 }
@@ -1403,9 +1407,11 @@ static void soft_key(int k, int down)
 }
 
 static int rec_t, rec_shift, ped_t;
-void play_pressed(void)                              /* PLAY, SPACE, the stage's DEMO button: nothing yet: the demo; during it: take over; else from the top */
+void play_pressed(void)                              /* PLAY, SPACE, the DEMO buttons: nothing yet: the demo; during it: take over; else from the top */
 {
   demo_tick();
+  if (demo_just()) return;                           /* 1.8.3: many a hand clicks twice: the second click ended the demo before
+                                                        its first beat, and there was silence (STOP always stops) */
   if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); return; }
   if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(); return; }
   fpv_send(C_PLAY, 0, 0, 0, 0, 0);
@@ -1413,6 +1419,7 @@ void play_pressed(void)                              /* PLAY, SPACE, the stage's
 void vibe_on_event(const vibe_event *e)
 {
   vibe_event ev;
+  heard_tick();
   if (!finite_f(e->value)) { ev = *e; ev.value = 0.0f; e = &ev; }   /* 1.3.2: a host's NaN or infinity ends here. As a
                                                         note's velocity it went into the voice's filter, and from
                                                         there into every line that feeds itself: no sound until the
@@ -1500,6 +1507,7 @@ void vibe_on_event(const vibe_event *e)
       if (p == PG_SOUND && page == PG_SOUND && !packs_shown() && !live_shown()) { packs_show(1); break; }
       if (p == PG_SOUND && page == PG_SOUND && packs_shown()) { live_show(1); break; }
       if (p == PG_FX && page == PG_FX && mode_now == MODE_FXPAD && !xy_shown()) { xy_show(1); break; }   /* (1.8: FX's FX PAD tab) */
+      if (p == PG_PLAY && page == PG_PLAY && first_visit()) { play_pressed(); break; }   /* 1.8.3: the brightest key, and it says PLAY */
       if (page == p) { packs_show(0); xy_show(0); }
       open_page(page == p ? PG_PLAY : p); break;
     }

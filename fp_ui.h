@@ -42,7 +42,8 @@ extern int sustain;                                    /* held notes ring on (CC
 void  sustain_set(int on);
 int   pad_ok(void);                                    /* a Lightpad answered and FINGERPAINT set it up */
 void  pad_text(char *b, int n);                        /* its state in a line, for SETUP */
-void  play_pressed(void);                              /* PLAY (the button, SPACE, the stage's DEMO button) */
+void  play_pressed(void);                              /* PLAY (the button, SPACE, the DEMO buttons) */
+int   demo_just(void);                                 /* 1.8.3: the demo was asked for less than 0.6 s ago: a double click's second */
 
 float pget(int i);
 void  pset(int i, float v);
@@ -107,5 +108,9 @@ int  xy_shown(void);                                  /* 1.8: the FX page shows 
 void xy_show(int on);
 void view_touch(int id, int x, int y);
 void view_stage_event(const vibe_event *e);
+/* 1.8.3: the first visit */
+void heard_tick(void);                                /* notes that it has sounded (each event, each picture) */
+int  first_visit(void);                               /* it has not, and PLAY plays the demo */
+uint32_t br_now(void);                                /* milliseconds that also pass while a browser holds the sound back */
 
 #endif
