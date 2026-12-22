@@ -250,7 +250,7 @@ static void fx_tap(int i, int down)
 void fx_hold(int src, int i, int down)
 {
   if (i < 0 || i >= FP_FX || src < 0 || src >= FS_COUNT) return;
-  if (down) fx_src[src] |= 1u << i; else fx_src[src] &= ~(1u << i);
+  if (down) { fx_src[src] |= 1u << i; fpv_fxn[i] = (uint8_t)(fpv_fxn[i] + 1u); } else fx_src[src] &= ~(1u << i);
   if (src != FS_SURF) fx_tap(i, down);
   fx_publish();
 }
@@ -357,7 +357,7 @@ static void hold_tick(void)
    flow when it begins, how it moves and when it ends. In FIELD every touch also paints its note into the field of the
    part it plays (ON_PAINT). */
 enum { SRC_KEYB = 1, SRC_MPE, SRC_PTR };
-typedef struct { uint8_t on, src, ch, note, part, sus; uint32_t age; float lift; } ctouch;
+typedef struct { uint8_t on, src, ch, note, part, sus, hand; uint32_t age; float lift; } ctouch;   /* (hand: 1.9.3, FPV_HAND or 0) */
 static ctouch CT[FP_TOUCH];
 static uint32_t ct_age;
 float tm[5];
@@ -373,7 +373,7 @@ static void touch_off(int s, float lift)
 {
   if (s < 0 || !CT[s].on) return;
   CT[s].on = 0; CT[s].sus = 0;
-  fpv_send(C_OFF, s, 0, 0, lift, 0);
+  fpv_send(C_OFF, s, 0, CT[s].hand, lift, 0);
 }
 /* a finger, a key or a pointer lets go: under SUSTAIN (CC 64 from any controller, the stage's HOLD) it rings on until
    SUSTAIN comes up, and keeps how it was let go */
@@ -404,6 +404,7 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
   }
   ctouch *t = &CT[s];
   t->on = 1; t->sus = 0; t->src = (uint8_t)src; t->ch = (uint8_t)ch; t->note = (uint8_t)key; t->part = (uint8_t)part; t->age = ++ct_age;
+  t->hand = src == SRC_PTR ? FPV_HAND : 0;
   fpv_send(C_ON, s, part, note < 0 ? 0 : note > 127 ? 127 : note, vel < 0.01f ? 0.01f : vel > 1 ? 1 : vel,
            (float)((autop ? ON_AUTO : 0) | (mode_now == MODE_FIELD ? ON_PAINT : 0)));
   return s;
@@ -458,6 +459,28 @@ static int nothing_yet(void)
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
   return 1;
 }
+/* 1.9.3: what is there has not one note in it (REC, nothing played, REC): PLAY went round it in silence. It is nothing yet,
+   too: a demo may take its place. Not while a take is open, nor before the audio flow has looked (fpv_hollow) */
+static int nothing_in(void)
+{
+  for (int t = 0; t < FP_PARTS; t++) {
+    int st = fp_st.state[t];
+    if (fp_st.f_n[t] > 0 || st == PS_REC || st == PS_DUB || (st != PS_EMPTY && !((fpv_hollow >> t) & 1u))) return 0;
+  }
+  return 1;
+}
+static void muted_says(void)                         /* PLAY, and every part that has something in it is muted: say so */
+{
+  int m = -1;
+  for (int t = FP_PARTS - 1; t >= 0; t--) {
+    if (fp_st.f_n[t] <= 0 && (fp_st.state[t] == PS_EMPTY || ((fpv_hollow >> t) & 1u))) continue;
+    if (pget(PM_MUTE(t)) <= 0.5f) return;
+    m = t;
+  }
+  if (m < 0) return;
+  select_part(m);
+  char b[48], n[12]; b[0] = 0; cat(b, "PART ", 48); cat(b, vg_itoa(m + 1, n), 48); cat(b, " IS MUTED: SHIFT+REC LETS IT PLAY", 48); say(b);
+}
 static void demo_begin(int no)
 {
   const dset *d = &DSET[no - 1];
@@ -497,7 +520,7 @@ void demo_another(void)                              /* SHIFT + PLAY, the button
   demo_tick();
   if (demo_just()) return;
   if (vibe_transport()->has && vibe_transport()->playing) { say("THE HOST PLAYS: NO DEMO, REC A LOOP"); return; }
-  if (!nothing_yet() && !demo_offer()) { say("YOUR LOOPS STAY: SHIFT+STOP CLEARS THEM"); return; }
+  if (!nothing_yet() && !nothing_in() && !demo_offer()) { say("YOUR LOOPS STAY: SHIFT+STOP CLEARS THEM"); return; }
   tape_runs();
   demo_begin(demo_next());
 }
@@ -556,7 +579,8 @@ static void keyb_note(int ch, int note, int down, float vel, int src)
   }
   int kp = keys_part();
   int play = src == VIBE_NOTE_KEYS && fp_sound_is_drums(sound_of(kp)) ? note - 12 * vibe_keys_octave_get() : note;   /* a kit: the lowest C is its first drum */
-  touch_on(SRC_KEYB, ch, note, play, kp, vel, 1);
+  int s = touch_on(SRC_KEYB, ch, note, play, kp, vel, 1);
+  if (src == VIBE_NOTE_KEYS || src == VIBE_NOTE_PADS) CT[s].hand = FPV_HAND;
   tm[TM_STRIKE] = vel;
 }
 /* ---- the surface (MPE: a channel a finger) ---------------------------------------------------------------------- */
@@ -804,6 +828,19 @@ static int is_surface(int ch, int src)
   /* (AUTO with a Lightpad that answered: everything is a finger, channel 1 too – a pad another app left in one channel
      still glides, presses and slides; FINGERPAINT asks it for MPE anyway) */
   return m == 1 ? 1 : m == 2 ? 0 : ch >= 1 || (pad_on && fpad.who == FPAD_WHO_PAD);
+}
+/* 1.9.3: a note ends where it began. Whether it is a finger on a surface or a key was asked anew at its end: with MPE
+   turned meanwhile (SETUP), or a Lightpad come or gone, the end went the other way and the note hung, over STOP too */
+static uint8_t nt_way[2][16][128];                   /* MIDI, a DAW: 0 not down, 1 it began as a key, 2 on the surface */
+static int note_surf(int ch, int note, int down, int src)
+{
+  int now = is_surface(ch, src);
+  if (src != VIBE_NOTE_MIDI && src != VIBE_NOTE_HOST) return now;
+  uint8_t *w = &nt_way[src == VIBE_NOTE_HOST][ch][note];
+  int was = *w ? *w == 2 : now;
+  if (down && was != now) { if (was) surf_note(ch, note, 0, 0.0f); else keyb_note(ch, note, 0, 0.0f, src); }   /* (down again, the other way) */
+  *w = (uint8_t)(down ? 1 + now : 0);
+  return down ? now : was;
 }
 /* A host without a profile for the controller turns notes 36-51 on MIDI channel 10 into pads. For an MPE surface
    channel 10 is a finger like any other: a pad that comes right with channel 10's glide / press / slide is that
@@ -1527,8 +1564,23 @@ void play_pressed(void)                              /* PLAY, SPACE, the DEMO bu
                                                         its first beat, and there was silence (STOP always stops) */
   tape_runs();
   if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); return; }
-  if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(demo_next()); return; }
+  if (nothing_yet() || nothing_in()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(demo_next()); return; }
   fpv_send(C_PLAY, 0, 0, 0, 0, 0);
+  muted_says();
+}
+static void stop_pressed(void)                       /* STOP: the loops, the fields, the demo; and whoever is recording */
+{
+  int empty = 0, held = 0;
+  demo_end(0);
+  for (int t = 0; t < FP_PARTS; t++) empty |= fp_st.state[t] == PS_REC && !fp_st.events[t];
+  fpv_send(C_STOP, 0, 0, 0, 0, 0);
+  if (empty) say("NOTHING WAS PLAYED: NO LOOP");     /* (1.9.3: rest_in, fp_host.c) */
+  if (fp_st.running) return;
+  /* 1.9.3: STOP while nothing runs: every note lets go, also one whose end never came (a cable pulled out, a DAW that
+     forgot it). While loops play the first STOP is theirs, and what a hand holds sounds on over it */
+  for (int i = 0; i < FP_TOUCH; i++) held |= CT[i].on;
+  release_all(0);
+  if (held) say("EVERY NOTE LET GO");
 }
 void vibe_on_event(const vibe_event *e)
 {
@@ -1548,7 +1600,7 @@ void vibe_on_event(const vibe_event *e)
   case VIBE_EV_NOTE: {
     int ch = e->midi[0] & 15, src = e->midi[1];
     if (src == VIBE_NOTE_MIDI) midi_in_t = ms_now() | 1u;
-    if (is_surface(ch, src)) surf_note(ch, e->id & 127, e->down, e->value);
+    if (note_surf(ch, e->id & 127, e->down, src)) surf_note(ch, e->id & 127, e->down, e->value);
     else keyb_note(ch, e->id & 127, e->down, e->value, src);
     break; }
   case VIBE_EV_MIDI:
@@ -1634,7 +1686,7 @@ void vibe_on_event(const vibe_event *e)
       if (shift) {
         if (armed(clear_all_until)) { demo_end(0); fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }
         else { clear_all_until = now_f() + (uint64_t)(SR * 2.5f); say("SHIFT+STOP AGAIN: CLEAR ALL"); }
-      } else { demo_end(0); fpv_send(C_STOP, 0, 0, 0, 0, 0); }
+      } else stop_pressed();
       break;
     }
     if (b == VB_DATA_PUSH || b == VB_ENTER) {

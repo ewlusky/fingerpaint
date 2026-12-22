@@ -246,7 +246,10 @@ number gives the same result every time round.
 - **Hold** the loop button a second (or **F2 UNDO**): the last layer comes off. **F3 REDO** brings it back.
 - **F4 MUTE** (or SHIFT + REC): the part goes quiet and keeps its place. **F6 CLEAR** twice: the part is empty again.
 - **STOP** stops everything, the fields too, and what is latched and holds a sound; **PLAY** starts all of it together.
-  **SHIFT + STOP** twice clears every loop and field.
+  A note you hold sounds on over it; **STOP** once more lets every note go, also one whose end never came. **SHIFT + STOP**
+  twice clears every loop and field.
+- REC and then **STOP** with nothing played leaves no loop; REC twice does, an empty one of that length to play into. PLAY
+  from the top of loops with no note in them is the demo, and when every part that has something is muted it says which.
 - **A DAW's project keeps what you played**, with the sounds and the knobs: every loop with its layers, the fields' paint,
   what is latched (but for what STOP lets go of). It comes back stopped, and PLAY or the DAW's start goes on with it.
 - **After rec** (FX page, SHIFT held): PLAY, or DUB to keep layering until you press again.
@@ -591,7 +594,8 @@ sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held 
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
 host must hold exactly the notes FINGERPAINT believes it sent; the second and the third demo from their first step to their
 last, a loop left in every part (`demos`); STOP with each of the sixteen effects latched, by the button, by a DAW and with
-the plugin's window shut (`stop`): silence, and PLAY is heard; a DAW's project (`keep`), saved by one firmware and opened by
+the plugin's window shut (`stop`): silence, and PLAY is heard; a tap that is over between two blocks, a MIDI note held
+while MPE is turned, STOP pressed again, takes with nothing in them and muted parts (`hands`); a DAW's project (`keep`), saved by one firmware and opened by
 the next: a loop shorter than the first, five sample rates one after the other, a loop memory that is full, a store that is
 full, effects latched as it was saved, a later version's file, and twenty thousand damaged ones; and the pack loader
 (`packs`), with a media host of its
@@ -626,6 +630,23 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.9.3** (a test build, not released): the quickest tap is heard.
+
+- **A tap on a laptop's trackpad plays.** It lets a key go a millisecond or two after it was pressed. Both fell into the same
+  block of sound, so the note was over before its first sample and nothing was heard, on the keys, the stage's grid and the
+  display's, and an effect's pad did nothing. What a hand lets go sooner than any finger can (30 ms) now lasts 100 ms, and
+  a layer keeps it as it was heard. MIDI and a DAW's notes end exactly where they say.
+- **A held MIDI note ends when it is let go, whatever was changed meanwhile.** With MPE turned in SETUP, or a Lightpad come or
+  gone while a note was down, its end was sent the wrong way and the note hung, over STOP too.
+- **STOP once more lets every note go**, also one whose end never came (a cable pulled out, a DAW that forgot it).
+- **PLAY is never a silence that says nothing.** REC and STOP with nothing played left an empty loop, PLAY went round in it,
+  and the next take had to fit into it. Now it leaves none; over loops without a note PLAY is the demo; and when every part
+  that has something in it is muted, the display says which part and what lets it play.
+
+`test/host_test.sh` asks for all of it (`hands`), and runs its cases side by side now. Two dozen visitors who play at random
+are in it too (`test/random_test.c`): they press, hold, turn and drag anything, a DAW and MIDI among it, for twenty seconds,
+then let go and press STOP twice. In 1.9.2 a note hung after two visits in three; in 1.9.3 after none of eighty.
 
 **What is new in 1.9.2** (a test build, not released): STOP is silence whatever is latched, and PLAY is heard.
 
