@@ -1640,6 +1640,16 @@ def check_stems():
         hard += ["wait 1200"]
         top = max(top, np.abs(run_stems(hard, "stems_hard")[1]).max())
     ok(0.5 < top < 0.98, "stems: eight hard notes of the loudest sounds do not clip a line", "%.3f" % top)
+    # (1.7) the effects' lines are rounded off, not cut off: eight notes of SWELL PAD pressed as hard as a pad can, SPACE
+    # and REVERB all the way up, ask those lines for up to 1.9 times their full scale. Cut off at the ends that was
+    # 5,700 samples flat in three seconds; rounded off from three quarters of full scale a line never gets to its end.
+    # A part's line is as it was
+    big = ["set sound0 %d" % ix("SWELL PAD"), "set reverb 1", "set space0 1", "wait 200"]
+    big += ["midi 144 %d 127" % n for n in (36, 43, 48, 52, 55, 60, 64, 67)] + ["midi 208 127 0", "wait 3000"]
+    st = run_stems(big, "stems_big")[1]
+    fx = np.abs(st[:, 4:])
+    ok(0.9 < fx.max() < 0.97 and np.abs(st[:, 0]).max() < 0.9, "stems: the effects' lines are rounded off under hard chords in a long room, not cut off",
+       "the effects' lines peak at %.3f of full scale, the part's at %.2f" % (fx.max(), np.abs(st[:, 0]).max()))
 
 
 # ------------------------------------------------------------------------------------------- the sounds' levels ----
@@ -2167,6 +2177,55 @@ def check_fill():
             bad.append((i, got, want))
     land = [(b - b0, int(s)) for b, s, d, v in H if d == 13 and (b - b0) % 2 == 1]
     ok(not bad and land == [(2 * i + 1, 0) for i in range(8)], "fill: each plays its own hits, and each ends in the crash", "%s %s" % (bad[:1], land))
+
+    # asked for in the bar's last sixteenth, its last step gone by (a press meant for the "one", a moment early): the
+    # fill is the bar's that begins at the line, the whole figure, its "one" in the place of the loop's; the kit's loop
+    # plays to the line, and the crash is on the line after. A step and a half before the line it is still this bar's:
+    # the figure's last hit, and the crash
+    for name, before in (("half a step", F_STEP // 2), ("two blocks", 2)):
+        ev, b0 = fill_band()
+        ask = fill_at(b0 + 2) - before
+        st, tr = fill_run(ev + [(ask, "fill"), (ask + 1, "print fill"), (fill_at(b0 + 2, 8), "print fill"), (fill_at(b0 + 3, 1), "print fill"),
+                                (fill_at(b0 + 5), "print st")], "fill10")
+        H = fill_hits(tr)
+        want = sorted((s, d) for d, row in figs[0] for s in range(16) if row[s] != ".")
+        got = sorted((int(s), d) for b, s, d, v in H if b == b0 + 2 and d != 13)
+        stray = [(b, s, d) for b, s, d, v in H if b != b0 + 2 and d != 13]
+        crash = [(b, int(s)) for b, s, d, v in H if d == 13]
+        f = [int(l[2]) for l in lines(tr, "fill")]
+        ok(got == want and not stray and crash == [(b0 + 3, 0)] and f == [4, 4, 0],
+           "fill: asked for %s before the bar line, it is the whole of the bar that begins there, and the crash is on the line after" % name,
+           "%s, wanted %s; elsewhere %s; crash %s; on %s" % (got, want, stray, crash, f))
+        whole = fill_loop(tr, 3, b0 + 1, b0 + 2) == fill_loop(tr, 3, b0 - 1, b0) and len(fill_loop(tr, 3, b0 + 1, b0 + 2)) == 12   # (the loop is two bars)
+        inside = [x for x in fill_loop(tr, 3, b0 + 2, b0 + 3) if x[0] < bar - beat // 8]
+        ok(whole and not inside and fill_loop(tr, 3, b0 + 3, b0 + 4) == fill_loop(tr, 3, b0 + 1, b0 + 2),
+           "fill: till that line the kit's loop plays on, in the fill's bar it is silent, and after it it is back (%s)" % name,
+           "the bar before whole: %s; %d of its notes in the fill's bar" % (whole, len(inside)))
+    ev, b0 = fill_band()
+    ask = fill_at(b0 + 1, 14.5)
+    st, tr = fill_run(ev + [(ask, "fill"), (fill_at(b0 + 2, 1), "print fill"), (fill_at(b0 + 4), "print st")], "fill11")
+    H = fill_hits(tr)
+    ok(sorted((b, int(s), d) for b, s, d, v in H) == [(b0 + 1, 15, 2), (b0 + 2, 0, 13)] and int(lines(tr, "fill")[0][2]) == 0,
+       "fill: asked for before the bar's last step, it is still this bar's: that step, and the crash", "%s" % sorted((b, int(s), d) for b, s, d, v in H))
+    # with a section the late press is the line's: the section goes there, with the crash and no fill after it; and a
+    # fill that waits for the line is called off like any other
+    ev, b0 = fill_band()
+    ask = fill_at(b0 + 2) - F_STEP // 2
+    st, tr = fill_run(ev + [(ask, "section 1"), (fill_at(b0 + 2, 2), "print fill"), (fill_at(b0 + 2, 2), "print sec"), (fill_at(b0 + 4), "print st")], "fill12")
+    H = fill_hits(tr)
+    ok([(b, int(s), d) for b, s, d, v in H] == [(b0 + 2, 0, 13)] and int(lines(tr, "fill")[0][2]) == 0 and sec_line(tr, 0)["on"] == 1
+       and len(fill_loop(tr, 3, b0 + 2, b0 + 3)) == 12,
+       "fill: a section asked for that late goes at the line with the crash, and its first bar is the loop's", "%s" % [(b, int(s), d) for b, s, d, v in H])
+    ev, b0 = fill_band()
+    st, tr = fill_run(ev + [(ask, "fill"), (ask + 4, "section 1"), (fill_at(b0 + 2, 2), "print fill"), (fill_at(b0 + 2, 2), "print sec"),
+                            (fill_at(b0 + 4), "print st")], "fill13")
+    H = fill_hits(tr)
+    ok([(b, int(s), d) for b, s, d, v in H] == [(b0 + 2, 0, 13)] and int(lines(tr, "fill")[0][2]) == 0 and sec_line(tr, 0)["on"] == 1,
+       "fill: a fill that waits for the line, and then a section asked for: the crash is the line's, and no fill after it", "%s" % [(b, int(s), d) for b, s, d, v in H])
+    ev, b0 = fill_band()
+    st, tr = fill_run(ev + [(ask, "fill"), (ask + 4, "fill"), (ask + 6, "print fill"), (fill_at(b0 + 4), "print st")], "fill14")
+    ok(not fill_hits(tr) and int(lines(tr, "fill")[0][2]) == 0 and len(fill_loop(tr, 3, b0 + 2, b0 + 3)) == 12,
+       "fill: one that waits for the line is called off like any other: no hit, no crash, the loop plays", "%d hits" % len(fill_hits(tr)))
 
     # the loop's own swing. A shuffle (the off eighths at two thirds of the beat): the fill's are there too, and its
     # off sixteenths halfway between; swung sixteenths under straight eighths: the fill's sixteenths swing as far

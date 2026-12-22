@@ -68,6 +68,10 @@ asks for a fill by itself.
   brings them back, claps, and hits with the crash. Each is a bar that gets busier and louder as it goes, played from
   where you ask, so one asked for late in the bar is short. (A first loop of one or two beats is its own bar and gets
   the fill's last beats.)
+- **Pressed on the "one", it is that bar's.** A press meant for the "one" comes a moment before it as often as after.
+  So a fill asked for in a bar's last sixteenth, when the last of its steps has gone by, is the fill of the bar that
+  begins at the line, the whole figure: the kit's loop plays on to the line, and the crash is on the line after. (With
+  a section such a press is the line's: the section goes there, with the crash.)
 - **In your loop's own time.** A loop played by hand does not sit on a grid, so the fill reads the kit's loop when it
   is asked for: how far its hits sit from the first loop's beat (you press REC, and the first hit comes a moment
   after), where its off eighths fall (straight, or up to a shuffle's two thirds of the beat; a loop in three sits on
@@ -101,6 +105,16 @@ very top (eight hard keys of SWELL PAD with the DUB ECHO zone full: 192 samples 
 had the same fault and got lines of floats for it in its 1.8.2. On a real FM-1 (22 December 2026) the room of 1.7
 measured as 1.6's at the strength the FM-1's own keys play, which is as it should be: those never ask a line for
 more than it held. The chords that did take a pad pressed hard.
+
+**The effects' recording channels are rounded off.** Channels 7 and 8 of the USB recording ("The stems", under "New in
+1.6") carry what the chorus, the echo and the room add, in 16 bits at a quarter of the mix's level. That is room
+enough for everything the FM-1's own keys play (eight held keys of SWELL PAD with SPACE and REVERB all the way up
+peak at three quarters of those channels' full scale), and not for a pad pressed as hard as it goes: eight such notes
+of SWELL PAD ask them for up to 1.9 times full scale, and until now they were cut off flat there (on the bench: 5,700
+samples in three seconds, a crackle in the recording; 14 of the 31 sounds get there). Now those two channels are as
+they were up to three quarters of full scale and rounded off over it, nearer to full scale the more they are asked
+for and never at it. The parts' channels never get near their ends and are untouched, and what the FM-1 plays is the
+same. Tracks made of the channels still add up to the mix wherever the effects' two stay under three quarters.
 
 ## New in 1.6
 
@@ -267,7 +281,8 @@ Put 3 to 6 on four tracks and 7 and 8 on a fifth, and the tracks together are th
 balance, pan and treat again. The punch-in effects and DRIVE are the output's alone (1 and 2): a REPEAT or a TAPE STOP
 is not on the parts' channels. Channels 3 to 8 do not follow MASTER, so a take is at the same level however loud the
 FM-1 plays, and they are 12 dB under the output's level: DRIVE rounds a loud chord off, a part's own channel has room
-for it instead (eight hard notes of the loudest sound reach 0.89 of its full scale). The FM-1 does no work for the
+for it instead (eight hard notes of the loudest sound reach 0.89 of its full scale; since 1.7 channels 7 and 8 are
+rounded off over three quarters of theirs, "New in 1.7"). The FM-1 does no work for the
 stems while no computer records, and what it plays is the same bit for bit either way. The USB recording also keeps
 one block more in hand than before (5.8 ms later on the computer): FINGERPAINT's blocks take about half their time,
 and the first seconds of a recording could crackle. Tried on an FM-1 on 16 December 2026 with a Windows PC recording
