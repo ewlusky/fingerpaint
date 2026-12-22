@@ -35,6 +35,9 @@ What it holds the build to:
            copy of the one left that takes no loop memory until it is played into; kept and loaded they come back to
            the frame, loops in A alone in 1.4's format; and the kept bytes changed at random 4000 times, under the
            compiler's address and undefined-behaviour checkers, are refused or load and play inside their memory
+  room     (1.7) the room's 16-bit lines cut nothing off, however loud what goes in (eight hard keys with SPACE and
+           REVERB up, the FX PAD's SPACE thrown in), and a soft note's tail falls evenly to 110 dB under full level
+           and then ends
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -107,6 +110,16 @@ def run(script, name="x", host=None):
     with wave.open(p + ".wav") as w:
         a = np.frombuffer(w.readframes(w.getnframes()), "<i2").reshape(-1, 2).astype(np.float64) / 32768
     return a, open(p + ".trace").read().splitlines()
+
+
+def run_f32(script, name="x", host=None):
+    """-> the sound as the engine gave it, 32-bit floats, frames x 2 (what a 16-bit file cannot hold: a tail's end)"""
+    if isinstance(script, (list, tuple)):
+        script = "\n".join(script)
+    p = os.path.join(OUT, name)
+    open(p + ".txt", "w").write(script + "\n")
+    subprocess.run([host or HOST, p + ".txt", "-f", p + ".f32", "-q"], check=True)
+    return np.fromfile(p + ".f32", "<f4").reshape(-1, 2).astype(np.float64)
 
 
 def notes(tr, kind, part=None):
@@ -1957,7 +1970,47 @@ def check_sections():
        "%d of %d" % (sum(SEC_POOL), len(SEC_POOL)))
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections)]
+# ------------------------------------------------------------------------------------------- the room's lines ----
+# 1.7: the room keeps its eight lines in 16 bits, and each of the engine's steps now goes in at a scale of its own.
+# Before, at one scale, a line held four times full level and no more (eight loud keys with SPACE and REVERB up ask
+# for seven, the FX PAD's SPACE for ten) and cut the rest off square inside the loop; and a tail fell off a cliff
+# 78 dB under full level.
+def room_chord(level, volume, extra=()):
+    keys = (36, 43, 48, 52, 55, 60, 64, 67)
+    s = ["set sound0 %d" % ix("SWELL PAD"), "set echo 0", "set drive 0", "set reverb 1", "set space0 1",
+         "set level0 %g" % level, "set volume %g" % volume, "wait 50"]
+    s += ["midi 144 %d 127" % n for n in keys] + ["midi 208 127 0", "wait 1500"] + list(extra) + ["wait 3000"]
+    return s + ["midi 128 %d 64" % n for n in keys] + ["xyoff 3", "wait 3000"]
+
+
+def check_room():
+    """(1.7) the room's lines hold what they are given, however loud, and a tail falls evenly to its end"""
+    # Loud is quiet, only louder: the same chord with the part four times up in MIX and VOLUME four times down puts
+    # the same on the effects' lines (the stems: what the room gives back, before the output's own rounding), if the
+    # room's lines cut nothing off on the way
+    for what, extra in (("eight hard keys with SPACE and REVERB up", ()),
+                        ("and with the FX PAD's SPACE thrown in", ("xy 3 1 0.6 1",))):
+        loud, soft = run_stems(room_chord(0.8, 0.1, extra), "room_loud")[1][:, 4:], run_stems(room_chord(0.2, 0.4, extra), "room_soft")[1][:, 4:]
+        w = slice(SR, len(loud))
+        d = 20 * np.log10(rms(loud[w] - soft[w]) / rms(loud[w]) + 1e-12)
+        ok(rms(loud[w]) > 0.02 and np.abs(loud).max() < 0.98 and d < -50, "room: %s, the lines cut nothing off" % what,
+           "apart %.1f dB, level %.3f, peak %.3f" % (d, rms(loud[w]), np.abs(loud).max()))
+    # a soft note's tail: the 25 dB from 85 under full level to 110 under take what the 20 dB from 55 to 75 took, in
+    # proportion (about 15 dB a second; at one scale they were gone in half a second), and then the tail ends
+    a = run_f32(["set sound0 %d" % ix("MALLETS"), "set echo 0", "set drive 0", "set reverb 1", "set space0 1", "wait 50",
+                 "midi 144 60 25", "wait 120", "midi 128 60 64", "wait 12000"], "room_tail")
+    n = SR // 20
+    e = 20 * np.log10(np.sqrt((a[:len(a) // n * n] ** 2).reshape(-1, n, 2).mean(axis=(1, 2))) + 1e-15)
+    pk = int(np.argmax(e))
+    under = lambda db: next((i for i in range(pk, len(e)) if e[i] < db), len(e)) * 0.05
+    t55, t75, t85, t110 = under(-55), under(-75), under(-85), under(-110)
+    want = 1.25 * (t75 - t55)
+    ok(t75 - t55 > 0.8 and 0.8 * want <= t110 - t85 <= 2.0 * want, "room: a soft note's tail falls evenly from 85 dB under full level to 110 under",
+       "55 under at %.2f s, 75 at %.2f s, 85 at %.2f s, 110 at %.2f s" % (t55, t75, t85, t110))
+    ok(np.abs(a[-SR:]).max() == 0.0, "room: and then the tail ends", "%.2g in the last second" % np.abs(a[-SR:]).max())
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":
