@@ -14,20 +14,29 @@ is given ("New in 1.7").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.7 is the release** (22 December 2026; "New in 1.7"). Its package ran on a real FM-1 that day with its sound
-at zero (a short run of its own after the full run of the build before it, from which it differs in 22 bytes of the
-package's headers): no crash, no block of sound late, idle 12 % of the time it has for each block of sound, eight keys
-and a loop at most 58 % (the same with FREEZE locked). A fill asked for in seven bars running, under eight held keys, a
-kit loop and a bass loop, took at most 59 %; over a kit loop of four layers at most 61 %, which is what that loop took
-before any fill. In a recording of the eight USB channels the fill's hits fell within 3 ms of the kit loop's own
-sixteenths and the crash within 5 ms of the loop's own kick, the loop's own notes were gone for the fill and back in
-the next bar, and the bass played on, its level the same to a tenth of a dB. Keeping the loops during a fill stalled it
-2.1 ms, and after a restart the loops were back and FX + SEQ still filled. The room measured as 1.6's does at the
-strength the FM-1's own keys play (a snare's tail within 0.05 dB through its first three seconds, eight held keys of
-SWELL PAD at the same level and spectrum, 61 % of the chip's time against 60), and its tail ended where the bench says
-it ends. What 1.7 changes in the room, a chord pressed hard on a pad and the last of a tail, is more than the FM-1's
-own keys and a 16-bit recording can show: that is measured on the bench. **Not yet done with 1.7: nobody has heard it
-on the FM-1, a fill least of all, or played it there with a Lightpad** (the run pressed the panel from a computer), the
+**Status: 1.7 is the release** (22 December 2026; "New in 1.7"). It ran on a real FM-1 three times that day with its
+sound at zero, as it grew: the first build in full, then the two late changes (a fill pressed on the "one", the
+effects' rounded recording channels), then the release's own package, for the "one" the second run had found missing.
+No crash and no block of sound late in any of them: idle 12 % of the time it has for each block of sound, eight keys
+and a loop at most 58 % (the same with FREEZE locked), eight notes pressed as hard as a pad presses with SPACE and
+REVERB all the way up 61 % (1.6: 60 %). A fill asked for in seven bars running, under eight held keys, a kit loop and
+a bass loop, took at most 60 % (64 % while a computer recorded the eight USB channels as well). In those recordings a
+fill's hits fell within 3 ms of the kit loop's own sixteenths and the crash within 5 ms of the loop's own kick, the
+loop's own notes were gone for the fill and back in the next bar, and the bass played on, its level the same to a
+tenth of a dB. FX + SEQ pressed about 65 ms before a bar line gave the whole fill of the bar after it, ten times of
+ten, over a loop whose hits sit a hair before the beat and over one whose hits sit 50 ms after it, and each time the
+"one" sounded once and was the fill's, where the loop's own "one" sits, the loop's own kick and hat silent. Pressed 45 ms
+after a line where the loop's "one" had sounded, the fill began with its second step; pressed 25 ms after a line where
+the loop has no hit, it played its own "one" at once; pressed 245 ms before a line, it was the figure's last step and
+the crash; with a section, the crash on the line; pressed twice, nothing. Keeping the loops during a fill stalled it
+2.1 ms, and after a restart the loops were back and FX + SEQ still filled. The hard chord was sent as MIDI over USB:
+on 1.6 the effects' two channels sat at full scale for 3,767 samples in six seconds, on 1.7 for none, the part's own
+channel was the same to the sample, and the levels were within 0.3 dB of the bench's. With the FM-1's own keys the
+room measured as 1.6's does (a snare's tail within 0.05 dB through its first three seconds, eight held keys of SWELL
+PAD at the same level and spectrum), and its tail ended where the bench says it ends. What 1.7 changes inside the room
+under the hard chord cannot be told apart in a recording whose effects' channels were at their ends in 1.6: that is
+measured on the bench. **Not yet done with 1.7: nobody has heard it on the FM-1, a fill least of all, or played it
+there with a Lightpad** (the runs pressed the panel and sent the notes from a computer), the
 mirror page has not been opened in a browser with the FM-1 on the cable, and the `.rfm1` has not been tried in the
 RemoteFM1 app. **1.6** (16 December 2026) ran there the same way, as its last test build 1.6-dev7 and the test builds
 before it on 13 and 16 December: eight keys and a loop at most 58 % with an effect locked, while sections change and
@@ -88,8 +97,10 @@ On the bench the seven fills' bars come out 0 to 5 dB louder than a plain bar of
 hits with the crash the most), on all four kits. On a real FM-1 (22 December 2026, its sound at zero, the eight USB
 channels recorded) a fill sat within 3 ms of the kit loop's own sixteenths (the loop's own hits, pressed from a
 computer, lay up to 6 ms off them) and the crash within 5 ms of the loop's kick; seven in seven bars under eight held
-keys and two loops took at most 59 % of the chip's time, and no block of sound was late. **Nobody has heard a fill
-yet:** how they sit over real playing is the thing to listen for.
+keys and two loops took at most 60 % of the chip's time, and no block of sound was late. The press on the "one" was
+tried there too, about 65 ms before the line over two kinds of loop: the whole fill of the bar after it, with its
+"one" once, ten times of ten (a first try had lost that "one", which is how the rule above came to be). **Nobody has
+heard a fill yet:** how they sit over real playing is the thing to listen for.
 
 **The room holds what it is given.** The room keeps its eight lines in 16 bits, to fit the FM-1's memory, and until 1.6
 at one scale: a line held four times full level and no more, and nothing under an 8192nd of it. Eight hard keys with
@@ -105,7 +116,8 @@ window, pass unchanged). The echo's two lines stay as they were: they are asked 
 very top (eight hard keys of SWELL PAD with the DUB ECHO zone full: 192 samples in five seconds). The VIBE edition
 had the same fault and got lines of floats for it in its 1.8.2. On a real FM-1 (22 December 2026) the room of 1.7
 measured as 1.6's at the strength the FM-1's own keys play, which is as it should be: those never ask a line for
-more than it held. The chords that did take a pad pressed hard.
+more than it held. The chords that did take a pad pressed hard (or its notes sent as MIDI: see the next paragraph for
+what that showed).
 
 **The effects' recording channels are rounded off.** Channels 7 and 8 of the USB recording ("The stems", under "New in
 1.6") carry what the chorus, the echo and the room add, in 16 bits at a quarter of the mix's level. That is room
@@ -115,7 +127,10 @@ of SWELL PAD ask them for up to 1.9 times full scale, and until now they were cu
 samples in three seconds, a crackle in the recording; 14 of the 31 sounds get there). Now those two channels are as
 they were up to three quarters of full scale and rounded off over it, nearer to full scale the more they are asked
 for and never at it. The parts' channels never get near their ends and are untouched, and what the FM-1 plays is the
-same. Tracks made of the channels still add up to the mix wherever the effects' two stay under three quarters.
+same. Tracks made of the channels still add up to the mix wherever the effects' two stay under three quarters. On a
+real FM-1 (22 December 2026) that chord, sent as MIDI over USB, left 3,767 samples of channels 7 and 8 at full scale
+in six seconds on 1.6 (35 in a row at the most) and none on 1.7, whose highest was 0.4 dB under full scale; channel 3,
+the part's own, was the same on both to the sample.
 
 ## New in 1.6
 
