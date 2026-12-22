@@ -1,12 +1,12 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.8.4 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.9.0 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
 
 1. **No pad? Press PLAY** (Space in the web player), or the pink button. A 24-second demo plays itself in as real
-   loops; at YOUR TURN they are yours.
+   loops; at YOUR TURN they are yours. **DEMO 2** and **DEMO 3** beside the tempo (SHIFT + PLAY): two more.
 2. **Touch the pad**, or drag on the stage's grid: press harder, glide sideways, slide up and down.
 3. **REC**, play a phrase, **REC**: the first loop sets the length and the tempo. REC on a part that plays adds a
    layer; REC held 1 s takes it off.
@@ -26,7 +26,7 @@ A synth for your fingers that loops what they do. Version 1.8.4 for the VIBE FM.
 | SHIFT + F1 to F4 | the loop buttons of parts 1 to 4 |
 | SHIFT + F5, SHIFT + ENTER | every latched effect off (FX PAD's zones too) |
 | REC | the selected part's loop button; held 1 s: undo; SHIFT + REC: mute |
-| PLAY · STOP | all loops from the top · stop; SHIFT + STOP twice: clear every loop and field |
+| PLAY · STOP | all loops from the top · stop; SHIFT + STOP twice: clear every loop and field; SHIFT + PLAY: another demo |
 | A · B · ◀ ▶ | the part · its sound · the previous or next part |
 | Encoders 1 to 4 | the page's four values (SHIFT: its second row) · pushed, or clicked on the web player: the value as it came, again: yours |
 | RETURN · HOME | back to PLAY · what every control does on this page |

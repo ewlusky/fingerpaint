@@ -16,6 +16,8 @@
  *   midiout <block> <every>  MIDI OUT switched off and on every <every> blocks while the demo plays (each "on" sends
  *                            the 95 messages of the MPE set-up, then every sounding note): the host holds exactly the
  *                            notes the firmware believes it sent, and none is left on at the end
+ *   demos <Hz> <block>       SHIFT + PLAY over the first demo, then over the second one's loops (1.9): each plays all its
+ *                            steps in order to its end, leaves a loop in every part, no broken number, under full level
  *   packs <dir>              every pack in <dir> (served as a media source by this host: lists, stat, reads in
  *                            pieces, every new thing "not yet" first) opened, each of its sounds looked at and loaded
  *                            into slot 1 while the audio runs, a few notes played: each slot's regions inside its part
@@ -420,6 +422,40 @@ static int t_midiout(int n, int every)
   return 0;
 }
 
+/* ---- demos ---- */
+static int t_demos(int n)
+{
+  static const int STEPS[FP_DEMOS] = { 4, 5, 5 };
+  static const double SECS[FP_DEMOS] = { 24.5, 30.5, 22.6 };
+  run(0.2, n);
+  button(VB_PLAY, n); run(0.9, n);
+  for (int k = 2; k <= FP_DEMOS; k++) {
+    vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); run(0.05, n);
+    button(VB_PLAY, n);
+    vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0);
+    meter0();
+    int last = -1, turned = 0, moved = 0;
+    for (long b = 0, total = (long)(SECS[k - 1] * rate / n); b < total; b++) {
+      block(n);
+      if (!(b & 3)) vibe_wasm_draw();
+      int ph = fpv_demo_phase();
+      if (ph >= 0 && ph != last) { if (ph != FP_DEMO_DONE && ph != last + 1) turned = 1; if (ph != FP_DEMO_DONE) last = ph; }
+      for (int i = 0; i < DM_FINGERS; i++) if (DMF[i].on && DMF[i].sent != 0.0f) moved++;
+    }
+    int loops = 0; for (int p = 0; p < FP_PARTS; p++) loops += fp_st.state[p] == PS_PLAY;
+    double r = rms();
+    printf("demos %.0f, blocks of %d: demo %d, last step %d, %s, %d loops, glides in %d finger-blocks, peak %.3f, rms %.4f\n", (double)rate, n, k, last + 1, dm_run ? "STILL PLAYING" : "over", loops, moved, (double)peak, r);
+    if (bad_samples) return fail("a sample that is no number");
+    if (turned || last != STEPS[k - 1] - 1) return fail("a demo's steps are not all there, one after the other");
+    if (dm_run) return fail("a demo does not end");
+    if (loops != FP_PARTS) return fail("a demo did not leave a loop in every part");
+    if (!moved) return fail("no finger of the demo glided");
+    if (peak > 1.0f) return fail("over full level");
+    if (r < 0.02) return fail("a demo that is not heard");
+  }
+  return 0;
+}
+
 /* every pack of the folder: each sound looked at, loaded into slot 1 (part 1) with the audio running, notes played */
 static void runb(int blocks) { for (int i = 0; i < blocks; i++) { block(128); if (i % 6 == 0) vibe_wasm_draw(); } }
 static int slot_sane(int k, char *why, int n)
@@ -485,6 +521,7 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "nan")) { vibe_wasm_init(rate); r = t_nan(128); }
   else if (!strcmp(what, "sysex")) { vibe_wasm_init(rate); r = t_sysex(128); }
   else if (!strcmp(what, "midiout") && argc > 3) { vibe_wasm_init(rate); r = t_midiout(atoi(argv[2]), atoi(argv[3])); }
+  else if (!strcmp(what, "demos") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_demos(atoi(argv[3])); }
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
   else if (!strcmp(what, "clk") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_clk(atoi(argv[3])); }

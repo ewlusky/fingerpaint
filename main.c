@@ -221,9 +221,11 @@ const char *layer_name(int pg, int sh)                 /* what a page's second r
 }
 
 /* ================================================================ the punch-in effects (control side) ============ */
+enum { TIP_NOTE = 1, TIP_FX = 2 };                   /* 1.9: what a visitor has tried since a demo (tip_now) */
+static uint32_t tips;
 static uint32_t fx_src[FS_COUNT];                    /* held by: pads, F keys, the stage, PAINT's keys, the surface, a pointer */
 uint32_t fx_latch;                                   /* latched (a double tap, DATA pushed) */
-static void fx_publish(void) { uint32_t m = fx_latch; for (int i = 0; i < FS_COUNT; i++) m |= fx_src[i]; fp_fx_mask = m; }
+static void fx_publish(void) { uint32_t m = fx_latch; for (int i = 0; i < FS_COUNT; i++) m |= fx_src[i]; fpv_fx = m; if (m) tips |= TIP_FX; }
 /* how deep the effects go while a finger presses on them: from DEPTH up, the harder the deeper (a light touch is DEPTH
    itself: an effect is always heard) */
 static float fx_live_of(float p) { float d = vd_clamp(pget(P_FXDEPTH), 0.0f, 1.0f); return d + (1.0f - d) * vd_clamp(p, 0.0f, 1.0f); }
@@ -384,6 +386,7 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
   if (demo_on() && fp_st.master_len > 0) demo_end("YOURS NOW: REC ADDS A LAYER");   /* (1.8.3: not before the demo's first
                                                         loop is there, four seconds in: until then it left silence; what is
                                                         played on its drums is kept with them) */
+  tips |= TIP_NOTE;
   int s = ct_find(src, ch, key);
   if (s < 0) {
     for (int i = 0; i < FP_TOUCH && s < 0; i++) if (!CT[i].on) s = i;
@@ -396,13 +399,35 @@ static int touch_on(int src, int ch, int key, int note, int part, float vel, int
   return s;
 }
 
-/* ---- the demo (fp_demo.h) ------------------------------------------------------------------------------------- */
+/* ---- the demos (fp_demo.h) ------------------------------------------------------------------------------------ */
 /* PLAY with nothing recorded and no field: FINGERPAINT plays itself in, a part at a time, and what it plays is kept as
-   loops. It sets the four parts' sounds and the few values it needs (it says so); a note played (from its first loop on),
-   REC, STOP, CLEAR or F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. */
+   loops. It sets the four parts' sounds and knobs (it says so); a note played (from its first loop on), REC, STOP, CLEAR
+   or F1 takes over at once (so does LIVE; a take it had half made goes), and the loops it made stay. 1.9: three of them.
+   As long as nothing of a person's is recorded or painted beside its loops (fpv_theirs), another one is a press away:
+   SHIFT + PLAY, the stage's button beside the tempo, the display's below the mode. PLAY after everything is cleared
+   plays the next one too. */
+typedef struct { uint8_t part, k; float v; } dknob;
+typedef struct { const char *name; uint8_t snd[FP_PARTS]; float lvl[FP_PARTS]; uint8_t steps, part[5]; const char *say[5]; dknob knob[13]; } dset;   /* (the knobs end with a k of 0) */
+static const dset DSET[FP_DEMOS] = {
+  { "FIRST TOUCH", { 6, 11, 16, 27 }, { 0.8f, 0.8f, 0.8f, 0.8f }, 4, { 3, 1, 0, 2 },                              /* GLASS HARP, GROWL BASS, SYNC HERO, KIT 808 */
+    { "DEMO 1/4  DRUMS: EVERY HIT KEPT AS A LOOP", "DEMO 2/4  BASS: PRESSURE SWELLS EACH NOTE",
+      "DEMO 3/4  A FIELD: PAINTED NOTES PLAY ON", "DEMO 4/4  LEAD: IT GLIDES, VIBRATO COMES LATE" },
+    { { 0, TK_RATE, 3 }, { 0, TK_STAY, 5 }, { 0, TK_DENSITY, 0.6f }, { 0, TK_SPACE, 0.7f }, { 0, TK_DRIFT, 0.4f },
+      { 2, TK_OCT, 1 }, { 2, TK_PORTA, 0.42f }, { 2, TK_VIB, 0.7f }, { 2, TK_VDELAY, 0.3f }, { 2, TK_TREM, 0.15f } } },
+  { "LONG GLIDES", { 19, 7, 14, 29 }, { 0.52f, 0.85f, 0.65f, 1.0f }, 5, { 0, 3, 1, 2, 2 },                           /* SWELL PAD, SUB PRESS, BREATH, KIT GLITCH */
+    { "DEMO 1/4  CHORDS: EACH FINGER GLIDES ALONE", "DEMO 2/4  DRUMS: A HELD PAD ROLLS", "DEMO 3/4  BASS: PRESSURE OPENS IT UP",
+      "DEMO 4/4  LEAD: ONE FINGER, NEVER LIFTED", "ALL OF IT: LOWPASS IN, THEN ECHO" },
+    { { 0, TK_TONE, 0.62f }, { 0, TK_SPACE, 0.65f }, { 2, TK_SPACE, 0.7f }, { 3, TK_SPACE, 0.6f } } },
+  { "TWO STEP", { 4, 9, 24, 28 }, { 0.85f, 1.0f, 1.0f, 0.9f }, 5, { 3, 1, 0, 2, 2 },                               /* DRAWBARS, FM BASS, VOWELS, KIT TIGHT */
+    { "DEMO 1/5  DRUMS: A TWO-STEP THAT SWINGS", "DEMO 2/5  BASS: SHORT NOTES, LONG NOTES", "DEMO 3/5  CHORDS: AN ORGAN, CUT SHORT",
+      "DEMO 4/5  VOICE: SLIDE TURNS ITS VOWEL", "DEMO 5/5  EFFECTS: HELD, THEN LET GO" },
+    { { 0, TK_RELEASE, 0.35f }, { 2, TK_ATTACK, 0.2f }, { 2, TK_RELEASE, 0.35f }, { 2, TK_SPACE, 0.6f } } },
+};
+static int dm_no;                                    /* the demo that plays, or whose loops these are (0: none yet) */
+static uint32_t dm_over;                             /* when it was over, or taken over (br_now + 1) */
 static int dm_shown = -1;
 static uint32_t demo_at;                             /* 1.8.3: when it was asked for (br_now + 1) */
-static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != 4; }
+static int demo_on(void) { return dm_shown >= 0 && fpv_demo_phase() != FP_DEMO_DONE; }
 int demo_just(void) { return demo_on() && br_now() + 1u - demo_at < 600u; }
 static void demo_slots(int keep)                     /* its slots: held while it plays, so no touch of ours takes one */
 {
@@ -414,7 +439,7 @@ static void demo_slots(int keep)                     /* its slots: held while it
 static void demo_end(const char *msg)
 {
   if (dm_shown < 0) return;
-  fpv_demo(0); demo_slots(0); dm_shown = -1;
+  fpv_demo(0); demo_slots(0); dm_shown = -1; dm_over = br_now() + 1u;
   if (msg) say(msg);
 }
 static int nothing_yet(void)
@@ -423,27 +448,53 @@ static int nothing_yet(void)
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
   return 1;
 }
-static void demo_begin(void)
+static void demo_begin(int no)
 {
-  static const int SND[FP_PARTS] = { 6, 11, 16, 27 };  /* GLASS HARP, GROWL BASS, SYNC HERO, KIT 808 */
-  for (int t = 0; t < FP_PARTS; t++) { sound_set(t, SND[t]); vibe_param_set(PM_MUTE(t), 0); }
-  pset(PT(0, TK_RATE), 3); pset(PT(0, TK_STAY), 5); pset(PT(0, TK_DENSITY), 0.6f); pset(PT(0, TK_SPACE), 0.7f); pset(PT(0, TK_DRIFT), 0.4f);
-  pset(PT(2, TK_OCT), 1); pset(PT(2, TK_PORTA), 0.42f); pset(PT(2, TK_VIB), 0.7f); pset(PT(2, TK_VDELAY), 0.3f); pset(PT(2, TK_TREM), 0.15f);
+  const dset *d = &DSET[no - 1];
+  for (int t = 0; t < FP_PARTS; t++) {               /* the parts as the demo wants them: their knobs as they came, then its own */
+    sound_set(t, d->snd[t]); vibe_param_set(PM_MUTE(t), 0); pset(PM_LEVEL(t), d->lvl[t]); pset(PM_PAN(t), PARAMS[PM_PAN(t)].def);
+    for (int k = TK_TONE; k < TK_COUNT; k++) pset(PT(t, k), PARAMS[PT(t, k)].def);
+  }
+  for (const dknob *q = d->knob; q->k; q++) pset(PT(q->part, q->k), q->v);
   pset(P_AFTER, 0);
-  demo_slots(1); dm_shown = 9; demo_at = br_now() + 1u;   /* (9: asked for, the audio flow has not begun it yet) */
-  fpv_demo(1);
+  demo_slots(1); dm_shown = FP_DEMO_DONE; demo_at = br_now() + 1u;   /* (asked for, the audio flow has not begun it yet) */
+  dm_no = no; fpv_theirs = 0; tips = 0;
+  fpv_demo(no);
   say("DEMO: PLAY A NOTE TO TAKE OVER");
 }
 static void demo_tick(void)                          /* each picture: where the demo is, on the display */
 {
-  static const char *const SAY[4] = { "DEMO 1/4  DRUMS: EVERY HIT KEPT AS A LOOP", "DEMO 2/4  BASS: PRESSURE SWELLS EACH NOTE",
-                                      "DEMO 3/4  A FIELD: PAINTED NOTES PLAY ON", "DEMO 4/4  LEAD: IT GLIDES, VIBRATO COMES LATE" };
-  static const int PART[4] = { 3, 1, 0, 2 };
   if (dm_shown < 0) return;
   int p = fpv_demo_phase();
   if (p == dm_shown || p < 0) return;
-  if (p >= 4) { demo_end("YOUR TURN: PLAY · F5 PUNCHES AN EFFECT"); return; }
-  dm_shown = p; select_part(PART[p]); say(SAY[p]);
+  if (p == FP_DEMO_DONE) { tips = 0; demo_end("YOUR TURN: PLAY · F5 PUNCHES"); return; }
+  const dset *d = &DSET[dm_no - 1];
+  if (p >= d->steps) return;
+  dm_shown = p; select_part(d->part[p]); say(d->say[p]);
+}
+static int demo_next(void) { return dm_no % FP_DEMOS + 1; }
+int demo_offer(void)                                 /* the next demo's number while it may be asked for (0: not now): one plays,
+                                                        or its loops are there and nothing of a person's beside them */
+{
+  if (!dm_no || fpv_theirs || demo_just() || (vibe_transport()->has && vibe_transport()->playing)) return 0;
+  return demo_on() || fp_st.master_len > 0 ? demo_next() : 0;
+}
+const char *demo_name(int no) { return DSET[(no - 1) % FP_DEMOS].name; }
+int demo_playing(void) { return demo_on(); }
+int demo_fresh(void) { return !demo_on() && dm_over && br_now() + 1u - dm_over < 20000u; }   /* over for less than 20 s */
+void demo_another(void)                              /* SHIFT + PLAY, the buttons that say DEMO 2: the next one now */
+{
+  demo_tick();
+  if (demo_just()) return;
+  if (vibe_transport()->has && vibe_transport()->playing) { say("THE HOST PLAYS: NO DEMO, REC A LOOP"); return; }
+  if (!nothing_yet() && !demo_offer()) { say("YOUR LOOPS STAY: SHIFT+STOP CLEARS THEM"); return; }
+  demo_begin(demo_next());
+}
+/* after a demo: what to try, a line at a time, until each has been tried or something is recorded */
+const char *tip_now(void)
+{
+  if (!dm_no || demo_on() || fpv_theirs || !fp_st.master_len) return 0;
+  return !(tips & TIP_NOTE) ? "now try: drag on the grid, or play the keys" : !(tips & TIP_FX) ? "now try: hold one of the sixteen effects" : "now try: REC, play a line, REC again";
 }
 
 /* ---- the keyboard ------------------------------------------------------------------------------------------------ */
@@ -1413,7 +1464,7 @@ void play_pressed(void)                              /* PLAY, SPACE, the DEMO bu
   if (demo_just()) return;                           /* 1.8.3: many a hand clicks twice: the second click ended the demo before
                                                         its first beat, and there was silence (STOP always stops) */
   if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); return; }
-  if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(); return; }
+  if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(demo_next()); return; }
   fpv_send(C_PLAY, 0, 0, 0, 0, 0);
 }
 void vibe_on_event(const vibe_event *e)
@@ -1514,7 +1565,7 @@ void vibe_on_event(const vibe_event *e)
     if (b == VB_MENU) { open_page(page == PG_SETUP ? PG_PLAY : PG_SETUP); break; }
     if (b == VB_LEFT) { select_part((sel + FP_PARTS - 1) % FP_PARTS); break; }
     if (b == VB_RIGHT) { select_part((sel + 1) % FP_PARTS); break; }
-    if (b == VB_PLAY) { play_pressed(); break; }
+    if (b == VB_PLAY) { if (shift) demo_another(); else play_pressed(); break; }   /* (1.9: SHIFT + PLAY, another demo) */
     if (b == VB_STOP) {
       if (shift) {
         if (armed(clear_all_until)) { demo_end(0); fpv_send(C_CLEAR_ALL, 0, 0, 0, 0, 0); say("EVERY LOOP AND FIELD CLEARED"); clear_all_until = 0; }

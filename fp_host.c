@@ -20,11 +20,14 @@ void fpv_engine_init(float sr) { fp_engine_init(sr); }
 #define CQN 1024
 static fp_cmd cq[CQN];
 static volatile uint32_t cqw, cqr;
+volatile int32_t fpv_theirs;
+volatile uint32_t fpv_fx;
 void fpv_send(int cmd, int a, int b, int c, float v, float w)
 {
   uint32_t wi = cqw, ri = cqr;
   if (wi - ri >= CQN - 64 && cmd >= C_BEND && cmd <= C_GLOBAL) return;   /* nearly full: a move may be lost, a note never */
   if (wi - ri >= CQN) return;
+  if (cmd == C_REC || (cmd == C_ON && ((int)w & ON_PAINT))) fpv_theirs = 1;   /* (1.9: a take, or a painted note, of theirs) */
   fp_cmd *x = &cq[wi % CQN];
   x->cmd = (uint8_t)cmd; x->a = (uint8_t)a; x->b = (uint8_t)b; x->c = (uint8_t)c; x->v = v; x->w = w;
   VIBE_RELEASE();
@@ -217,7 +220,7 @@ static void ci_hold(uint32_t *c, double e, int n)    /* moves the clock c toward
 }
 static void clk_host(int n)                          /* audio flow, once a block, where no DAW and no MIDI clock leads */
 {
-  int demo = dm_run || dm_want;
+  int demo = DM_ON;
   if (ci_st) {                                       /* no pulse for a second, or for 2.5 of them: it stopped */
     float per = ci_st == 2 ? 60.0f / (ci_bpm * (float)ci_div) : 0.8f, quiet = (float)(int64_t)(ci_now - ci_at) * ISR;
     if (quiet > (per * 2.5f > 1.0f ? per * 2.5f : 1.0f)) {
@@ -481,10 +484,11 @@ static void render(int want, int pend, int at)
   int n = (want + FP_SUB - 1) / FP_SUB * FP_SUB;
   if (n > FP_BLOCK) n = FP_BLOCK;
   if (n < FP_SUB) n = FP_SUB;
-  if ((dm_run || dm_want) && n > FP_DEMO_BLOCK) n = FP_DEMO_BLOCK;
+  if (DM_ON && n > FP_DEMO_BLOCK) n = FP_DEMO_BLOCK;
   params_in(pend);
   host_in(n);
   demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
+  fp_fx_mask = fpv_fx | dm_fx;                       /* (1.9: the hands' effects and the demo's) */
   cmds_in();
   fp_block_begin(n);
   clk_after(n);
@@ -513,12 +517,16 @@ void fpv_audio(float *l, float *r, int frames, int at)
    -1.5 dB and gives the level back in 60 ms. 1.3: the peak it watches is the TRUE peak, the one a D/A converter or an
    MP3 makes between the samples (three points between each two, from a 16-tap windowed sinc, as ITU-R BS.1770-4
    measures it; the sound waits 8 samples, 0.17 ms, for it: bit-crushed and 1-bit sounds reach almost twice their
-   sample peak there), so nothing goes over -1 dBTP; and it sits 4 dB lower
-   than 1.2.1's, since the 1.3 engine's lighter strikes come out louder (judged in the Playground on 8 Dec: -10.8 LUFS,
-   +2.3 dBTP). Below the ceiling nothing touches the sound: no clipping, at any setting. */
+   sample peak there), so nothing goes over -1 dBTP. 1.9: it sees a peak a millisecond before it comes and is down by
+   then, along a ramp (until 1.8 it dropped on the peak's own sample, which bends the wave as clipping does), and the
+   whole sits 2 dB higher, beside the other Vibes. Below the ceiling nothing touches the sound: no clipping, at any
+   setting. */
 #define OUT_CEIL 0.84f                               /* (-1.5 dB, on the true peak) */
-#define OUT_TRIM 0.965f                              /* (1.2.1: 1.53; at the default DRIVE and VOLUME) */
+#define OUT_TRIM 1.215f                              /* (1.2.1: 1.53, 1.3 to 1.8: 0.965; at the default DRIVE and VOLUME) */
+#define OUT_LOOK 64                                  /* samples it looks ahead: 1.3 ms at 48 kHz (a power of two) */
 #define OUT_REF  0.32f                               /* (the level a mix sits at: DRIVE is matched there) */
+static float o_l[2][OUT_LOOK], o_a[OUT_LOOK];        /* the sound that waits, and the gain asked for in the meantime */
+static double o_sum = OUT_LOOK; static int o_at, o_hold, o_new = 1;   /* (their sum: what is applied is their mean) */
 static float o_dx[2], o_dy[2], o_R, o_rel, o_lim = 1.0f, o_g = -1.0f, o_drv = -1.0f, o_dg = 1.0f, o_mk = 1.0f, o_wet;
 static float o_h[2][16], o_c[3][16];                 /* the last 16 samples of each side; the taps for 1/4, 1/2, 3/4 between */
 static void drive_set(float d)
@@ -559,6 +567,7 @@ void fpv_output(float *l, float *r, int n)
   if (d != o_drv) drive_set(d);
   float g1 = f_clamp(fp_prm.volume, 0, 1) * OUT_TRIM, g = o_g < 0 ? g1 : o_g, dg = (g1 - g) / (float)n;
   o_g = g1;
+  if (o_new) { o_new = 0; for (int i = 0; i < OUT_LOOK; i++) o_a[i] = 1.0f; }
   float R = o_R, rel = o_rel, lim = o_lim, wet = o_wet, mk = o_mk, dr = o_dg;
   float *hl = o_h[0], *hr = o_h[1];
   for (int k = 0; k < n; k++) {
@@ -570,8 +579,16 @@ void fpv_output(float *l, float *r, int n)
     for (int j = 0; j < 15; j++) { hl[j] = hl[j + 1]; hr[j] = hr[j + 1]; }
     hl[15] = yl; hr[15] = yr;
     float a = tp_peak(hl), b = tp_peak(hr); if (b > a) a = b;
-    if (a * lim > OUT_CEIL) lim = OUT_CEIL / a; else lim += (1.0f - lim) * rel;
-    l[k] = hl[7] * lim; r[k] = hr[7] * lim;
+    /* the gain this peak needs is asked for now and kept until the peak has left; what is applied is the mean of what was
+       asked for since the sample that leaves came in, so it is all the way down by then */
+    if (a * lim >= OUT_CEIL * 0.98f) { if (a * lim > OUT_CEIL) lim = OUT_CEIL / a; o_hold = OUT_LOOK; }
+    else if (o_hold > 0) o_hold--;
+    else lim += (1.0f - lim) * rel;
+    int q = o_at; o_at = (q + 1) & (OUT_LOOK - 1);
+    float ul = o_l[0][q], ur = o_l[1][q];
+    o_sum += (double)lim - (double)o_a[q]; o_a[q] = lim; o_l[0][q] = hl[7]; o_l[1][q] = hr[7];
+    float ga = (float)(o_sum * (1.0 / OUT_LOOK));
+    l[k] = ul * ga; r[k] = ur * ga;
   }
   o_lim = lim;
 }
