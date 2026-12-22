@@ -11,7 +11,7 @@ export default (S) => {
   S.down(2.0, VB.SHIFT); S.button(2.05, VB.PLAY, 0.05); S.up(2.15, VB.SHIFT);
   S.at(2.4, () => { seen.two = ['p1_sound', 'p2_sound', 'p3_sound', 'p4_sound', 'p3_octave', 'mix_1_level'].map(S.value); });
   S.shot(3.0, 'b_chords'); S.stageShot(6.0, 'bs_chords'); S.shot(9.0, 'b_drums'); S.shot(15.0, 'b_bass'); S.stageShot(22.5, 'bs_lead'); S.shot(22.5, 'b_lead');
-  S.shot(35.5, 'b_done'); S.stageShot(35.5, 'bs_done');
+  S.shot(32.3, 'b_turn'); S.shot(35.5, 'b_done'); S.stageShot(35.5, 'bs_done');
   S.stage(36.05, 0, 840, 28); S.stage(36.1, 2, 840, 28);           // the third by the stage's button
   S.at(36.4, () => { seen.three = ['p1_sound', 'p2_sound', 'p3_sound', 'p4_sound', 'mix_1_level'].map(S.value); });
   S.shot(37.5, 'c_drums'); S.stageShot(41.0, 'cs_bass'); S.stageShot(44.5, 'cs_chords'); S.stageShot(49.0, 'cs_voice'); S.shot(49.0, 'c_voice');

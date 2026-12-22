@@ -467,7 +467,7 @@ static void demo_tick(void)                          /* each picture: where the 
   if (dm_shown < 0) return;
   int p = fpv_demo_phase();
   if (p == dm_shown || p < 0) return;
-  if (p == FP_DEMO_DONE) { tips = 0; demo_end("YOUR TURN: PLAY · F5 PUNCHES AN EFFECT"); return; }
+  if (p == FP_DEMO_DONE) { tips = 0; demo_end("YOUR TURN: PLAY · F5 PUNCHES"); return; }
   const dset *d = &DSET[dm_no - 1];
   if (p >= d->steps) return;
   dm_shown = p; select_part(d->part[p]); say(d->say[p]);

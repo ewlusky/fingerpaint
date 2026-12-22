@@ -149,6 +149,7 @@ static float breath(void)                              /* 0 to 1 and back, in 1.
 #define AD_Y 4
 #define AD_W 90
 #define AD_H 33
+static int box_shown;                                /* the display's was drawn: a click there is meant for it */
 static void another_box(int stage)
 {
   int no = demo_offer(), on = !demo_fresh(), x = stage ? AS_X : AD_X, y = stage ? AS_Y : AD_Y, w = stage ? AS_W : AD_W, h = stage ? AS_H : AD_H;
@@ -742,12 +743,15 @@ void view_draw(uint16_t *fb)
   vg_clear(BG);
   /* header: the name, the selected part and its sound, the mode, the tempo the first loop made */
   int tw = vg_text("FINGER", 12, 7, VG_BIG, PINK, VG_LEFT); tw += vg_text("PAINT", 12 + tw, 7, VG_BIG, TEXT, VG_LEFT);
-  if (toast_t > 0) vg_text(toast, 24 + tw, 12, vg_text_width(toast, VG_MED) > 440 - tw ? VG_SMALL : VG_MED, YELLOW, VG_LEFT);
-  else {
+  int offer = demo_offer() && !shift && !fm;         /* 1.9 (SHIFT's second row and a held effect say so in its place) */
+  if (toast_t > 0) {
+    if (offer && vg_text_width(toast, VG_SMALL) > AD_X - 6 - (24 + tw)) offer = 0;   /* (a long line has the room) */
+    vg_text(toast, 24 + tw, 12, vg_text_width(toast, VG_MED) > (offer ? AD_X - 6 - (24 + tw) : 440 - tw) ? VG_SMALL : VG_MED, YELLOW, VG_LEFT);
+    if (offer) another_box(0);
+  } else {
     b[0] = (char)('1' + sel); b[1] = 0; cat(b, " ", 48); cat(b, fp_sound_name(sound_of(sel)), 48);
     int room = 376 - (24 + tw);
     vg_text(b, 24 + tw, vg_text_width(b, VG_BIG) > room ? 12 : 7, vg_text_width(b, VG_BIG) > room ? VG_MED : VG_BIG, PCOL[sel], VG_LEFT);
-    int offer = demo_offer() && !shift && !fm;       /* (SHIFT's second row and a held effect say so there) */
     if (offer) another_box(0); else vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
     if (offer) { }
     else if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
@@ -763,6 +767,7 @@ void view_draw(uint16_t *fb)
     else if (fpv_clk) { b[0] = 0; cat(b, "CLK IN ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, TEXT, VG_RIGHT); }
     else vg_text("NO LOOP YET", 468, 21, VG_SMALL, DIM, VG_RIGHT);
   }
+  box_shown = offer;
   /* tabs */
   for (int i = 0; i < PG_COUNT; i++) {
     int w = 460 / PG_COUNT, x = 10 + i * w;
@@ -853,7 +858,7 @@ void view_touch(int id, int x, int y)
       else if (x >= 10 && i >= 0 && i < PG_COUNT) open_page(i);
       return;
     }
-    if (demo_offer() && !toast_t && !shift && !fp_st.fx_active && x >= AD_X - 8 && y < 40) { demo_another(); return; }   /* 1.9 */
+    if (demo_offer() && y < 40 && x >= AD_X - 8) { if (box_shown) demo_another(); return; }   /* 1.9 (not the mode under it) */
     if (y < 40) { if (x > 380) cycle_mode(); else if (x > 150) select_part((sel + 1) % FP_PARTS); return; }
     if (y >= 70 && y < 200) {
       switch (page) {
