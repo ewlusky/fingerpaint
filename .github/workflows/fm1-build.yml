@@ -152,15 +152,24 @@ jobs:
       - name: fm1-base and felucca-bsp, pinned
         run: sh fm1/build.sh prepare
 
+      # The SDK's three files are kept beside the downloads: with them at the pinned commit the script asks gitee.com
+      # for nothing, and a run no longer fails when gitee.com does not answer a runner (twice on 22 December 2026).
       - uses: actions/cache@v4
         with:
-          path: fm1/work/fm1-base/.toolchain/downloads
-          key: fm1-package-${{ runner.os }}-${{ hashFiles('fm1/work/fm1-base/tools/toolchain.lock') }}
+          path: |
+            fm1/work/fm1-base/.toolchain/downloads
+            fm1/work/fm1-base/.toolchain/ac79-sdk
+          key: fm1-package-2-${{ runner.os }}-${{ hashFiles('fm1/work/fm1-base/tools/toolchain.lock') }}
 
       - name: Toolchain, SDK files and Python (pinned, hash-checked)
         run: |
           sudo apt-get install -y -qq libfribidi0
-          fm1/work/fm1-base/tools/setup_toolchain.sh --only uv,python,jieli,ac79-sdk
+          # (without them, gitee.com is asked up to four times: the script keeps what it has checked and fetches the rest)
+          for n in 1 2 3 4; do
+            fm1/work/fm1-base/tools/setup_toolchain.sh --only uv,python,jieli,ac79-sdk && break
+            [ "$n" = 4 ] && exit 1
+            sleep 30
+          done
 
       - name: Build the package
         run: sh fm1/build.sh package
