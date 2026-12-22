@@ -18,7 +18,7 @@ Lightpad too.
 ![the stage](media/stage-lead.png)
 
 Watch: [media/fingerpaint-in-60-seconds.mp4](media/fingerpaint-in-60-seconds.mp4) (57 s, sound and picture
-straight from 1.8.0, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
+straight from 1.8.4, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
 the FX PAD's zones (a filter swept, a repeat climbing, a room latched, a dub echo thrown), then one note sung into IN 1
 and the lead's loop singing it back; the voice is made up for the video).
 
@@ -590,7 +590,16 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.8.3** (released 22 December 2026): the VIBE edition's first minute, and the FM-1 edition 1.7 (see
+**What is new in 1.8.4** (released 22 December 2026, with everything under 1.8.3): the demo has its drums.
+
+- **Every drum of the demo at its own time.** What PLAY played first was half a beat: the kick alone for most of the
+  loop, then the snares, the clap and fifteen hats all but at once, twice as loud as anything after them, and the loop
+  it leaves went on like that. The score is written an instrument at a time and was played down the page, so whatever
+  came after the kicks waited for the last of them. It was so in every version since the demo came (1.2); now the steps
+  are played by their time, and `test/s_autodemo.mjs` asks for each hat and each snare.
+- The 60-second video is made again with it. Nothing else sounds or plays differently.
+
+**What is new in 1.8.3** (22 December 2026, on evanlusky.com only): the VIBE edition's first minute, and the FM-1 edition 1.7 (see
 [fm1/README.md](fm1/README.md), "New in 1.7"): the kit plays a fill into the next section, and its room holds a chord
 pressed hard and the whole of a tail. On the VIBE nothing sounds different, the demo included; what is new there is for
 whoever opens it for the first time:
