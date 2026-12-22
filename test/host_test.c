@@ -37,6 +37,12 @@
  *                            shut: nothing sounds a few seconds later, what holds a sound or the tape (REPEAT, RISE, DOUBLE,
  *                            FREEZE, TAPE STOP) has let go, everything else is still latched, and PLAY is heard. A hand's
  *                            FREEZE goes on until the hand lets go; a note that two keyboards hold leaves no effect behind
+ *   hands <Hz>               what a hand does in a hurry, and what it left lying (1.9.3): a key, the stage's grid and an
+ *                            effect's pad pressed and let go between two blocks, as a tap on a trackpad does, sound as if
+ *                            held for 100 ms, and MIDI's notes end where they say; a MIDI note held while MPE is turned
+ *                            on or off ends when it is let go; STOP while nothing runs lets every note go; a take that
+ *                            STOP closes with nothing in it is no loop, PLAY over loops without a note is the demo, and
+ *                            over muted ones says which part is muted
  *   keep project             a DAW's project (1.9.1): what one firmware saves when the host says so, the next one opens (each
  *                            in a process of its own): loops, layers, a loop shorter than the first and a field come back
  *                            stopped, the same notes at the same times; a layer that was open is left out; nothing is lost
@@ -659,6 +665,88 @@ static int t_stop(const char *what)
   if (bad_samples || peak > 1.0f) return fail("a broken number, or over full level");
   return kp_bad ? fail("something sounds on after STOP, or PLAY is not heard") : 0;
 }
+/* ---- hands (1.9.3) ---- */
+static void clear_all(void);
+static int down_now(void) { int n = 0; for (int i = 0; i < FP_TOUCH; i++) n += LT[i].on; return n; }   /* touches the engine holds */
+static int gates(void) { int n = 0; for (int i = 0; i < FP_VOICES; i++) n += V[i].r.on && V[i].r.gate; return n; }
+static void hand(int what, int down)                   /* 0 the VIBE's key, 1 the stage's grid, 2 a MIDI key, 3 an effect's pad */
+{
+  if (what == 0) vibe_wasm_event(VIBE_EV_KEY, 12, down, down ? 0.8f : 0.0f, 0);
+  else if (what == 1) vibe_wasm_event(VIBE_EV_STAGE, down ? VIBE_STAGE_DOWN : VIBE_STAGE_UP, down, 460.0f * 4096.0f + 90.0f, 0);   /* (off its DEMO button) */
+  else if (what == 2) vibe_wasm_event(VIBE_EV_MIDI, 0, 0, 0, (down ? 0x90 : 0x80) | 60 << 8 | (down ? 100 : 0) << 16);
+  else vibe_wasm_event(VIBE_EV_PAD, 8, down, down ? 0.8f : 0.0f, 0);
+}
+static double held_ms(double secs, int fx)             /* how much of the next seconds a touch is down, or (fx) an effect is on */
+{
+  double ms = 0; meter0();
+  for (long k = (long)(secs * rate / KN + 0.5); k-- > 0; ) { block(KN); if (fx ? fp_fx_mask != 0 : down_now() > 0) ms += 1000.0 * KN / rate; }
+  return ms;
+}
+static int t_hands(void)
+{
+  static const char *const W[4] = { "the VIBE's key", "the stage's grid", "a MIDI key", "an effect's pad" };
+  double ms, tapped, held;
+  kp_bad = 0; run(0.1, KN);
+  for (int w = 0; w < 2; w++) for (int s = w; s < FP_SOUNDS; s += 5) {
+    vibe_wasm_param_set(param("p1_sound"), (float)s); run(1.5, KN);
+    hand(w, 1); hand(w, 0); ms = held_ms(0.5, 0); tapped = peak; run(1.5, KN);
+    meter0(); hand(w, 1); run(0.1, KN); hand(w, 0); run(0.4, KN); held = peak;
+    WANT(ms > 90.0 && ms < 110.0 && tapped > 0.7 * held && tapped > 0.001, "%s tapped, %s: %.0f ms, %.3f (held for 100 ms: %.3f)", W[w], fp_sound_name(s), ms, tapped, held);
+  }
+  vibe_wasm_param_set(param("p1_sound"), 0.0f); run(1.0, KN);
+  hand(0, 1); run(0.05, KN); hand(0, 0); ms = held_ms(0.5, 0);
+  WANT(ms < 3.0, "a key held for 50 ms ends as it is let go (%.1f ms later)", ms);
+  hand(2, 1); ms = held_ms(0.011, 0); hand(2, 0); held = held_ms(0.5, 0);
+  WANT(ms > 7.0 && held < 3.0, "a MIDI note of 11 ms has 11 ms (%.1f and %.1f)", ms, held);
+  hand(0, 1); hand(0, 0); run(0.04, KN); hand(0, 1); hand(0, 0); ms = held_ms(0.5, 0);
+  WANT(ms > 90.0 && ms < 110.0, "a key tapped twice in 40 ms: the second one has its own time (%.0f ms)", ms);
+  two_loops(); hand(3, 1); hand(3, 0); ms = held_ms(0.5, 1);
+  WANT(ms > 90.0 && ms < 110.0 && !fp_fx_mask, "an effect's pad tapped: on for %.0f ms", ms);
+  hand(3, 1); ms = held_ms(0.012, 1); hand(3, 0); ms += held_ms(0.5, 1);
+  WANT(ms > 90.0 && ms < 110.0, "and pressed for 12 ms: %.0f", ms);
+  hand(3, 1); run(0.05, KN); hand(3, 0); ms = held_ms(0.5, 1);
+  WANT(ms < 3.0, "held for 50 ms it ends as it is let go (%.1f ms later)", ms);
+  run(0.5, KN); for (int k = 0; k < 2; k++) { hand(3, 1); hand(3, 0); run(0.1, KN); }
+  WANT(fx_latch == 1u << 8, "two taps latch it"); fx_drop_all(); run(0.2, KN);
+  hand(3, 1); hand(3, 0); block(KN); button(VB_STOP, KN); run(0.2, KN); WANT(!fp_fx_mask, "a STOP right after a tap: off");
+  run(1.0, KN);
+  /* STOP with a hand on a key while the loops play; again: it lets go */
+  button(VB_PLAY, KN); run(0.3, KN); note(1, 64, 1, 0.8f); run(0.1, KN); button(VB_STOP, KN); run(1.0, KN); int one = gates(), two;
+  button(VB_STOP, KN); run(0.1, KN); two = gates();
+  WANT(one == 1 && !two && !strcmp(toast, "EVERY NOTE LET GO"), "a held note sounds on over STOP (%d), and a second STOP lets it go (%d)", one, two);
+  note(1, 64, 0, 0.0f); run(0.5, KN); clear_all();
+  /* MPE turned while a note is held, both ways, and the same note begun again the other way */
+  for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) for (int ch = 0; ch < 2; ch++) {
+    vibe_wasm_param_set(param("mpe"), (float)a); run(0.05, KN); note(ch, 60, 1, 0.8f); run(0.1, KN); one = gates();
+    vibe_wasm_param_set(param("mpe"), (float)b); run(0.05, KN); note(ch, 60, 0, 0.0f); run(0.05, KN); two = gates();
+    vibe_wasm_param_set(param("mpe"), (float)a); note(ch, 60, 1, 0.8f); run(0.05, KN); vibe_wasm_param_set(param("mpe"), (float)b);
+    note(ch, 60, 1, 0.8f); run(0.05, KN); int three = gates(); note(ch, 60, 0, 0.0f); run(0.05, KN);
+    if (one != 1 || two || three != 1 || gates() || (a == 2 && b == 1))
+      WANT(one == 1 && !two && three == 1 && !gates(), "channel %d, MPE %d turned to %d while a note is held: %d, let go %d; again and again %d, let go %d", ch + 1, a, b, one, two, three, gates());
+  }
+  vibe_wasm_param_set(param("mpe"), 0.0f); run(1.0, KN);
+  /* takes with nothing in them */
+  sel_part(1); button(VB_REC, KN); run(0.6, KN); button(VB_STOP, KN); run(0.1, KN);
+  WANT(PP[0].state == PS_EMPTY && !M && !strcmp(toast, "NOTHING WAS PLAYED: NO LOOP"), "REC, nothing, STOP: no loop (\"%s\")", toast);
+  button(VB_REC, KN); tap(1, 60, 0.3); button(VB_STOP, KN); run(0.1, KN);
+  WANT(PP[0].state == PS_PLAY && M && !fpv_hollow, "REC, a note, STOP: a loop");
+  sel_part(2); button(VB_REC, KN); run(0.2, KN); button(VB_STOP, KN); run(0.1, KN);
+  WANT(PP[1].state == PS_EMPTY && PP[0].state == PS_PLAY && M, "part 2: REC, nothing, STOP: none, and part 1 keeps its own");
+  button(VB_PLAY, KN); run(0.05, KN); held = loudest(0.5); WANT(held > 0.01 && fpv_demo_phase() < 0, "PLAY plays it (%.3f), and it is no demo", held);
+  /* muted */
+  button(VB_STOP, KN); vibe_wasm_param_set(param("mix_1_mute"), 1.0f); run(2.5, KN); button(VB_PLAY, KN); held = loudest(0.5);
+  WANT(held < 0.001 && !strcmp(toast, "PART 1 IS MUTED: SHIFT+REC LETS IT PLAY"), "muted: PLAY is silent (%.4f) and says \"%s\"", held, toast);
+  vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); button(VB_REC, KN); vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0); held = loudest(0.6);
+  WANT(held > 0.01, "and SHIFT + REC does (%.3f)", held);
+  button(VB_STOP, KN); clear_all();
+  /* a loop somebody closed with nothing in it: kept, and PLAY over it is the demo */
+  sel_part(1); button(VB_REC, KN); run(0.6, KN); button(VB_REC, KN); run(0.2, KN);
+  WANT(PP[0].state == PS_PLAY && M && fpv_hollow == 1u, "REC, nothing, REC: a loop of that length, without a note");
+  button(VB_PLAY, KN); run(1.0, KN); held = loudest(1.0);
+  WANT(fpv_demo_phase() >= 0 && held > 0.01, "PLAY: the demo (%.3f)", held);
+  if (bad_samples || peak > 1.0f) return fail("a broken number, or over full level");
+  return kp_bad ? fail("a hand's tap, note, take or mute is not as it should be") : 0;
+}
 static void clear_all(void)
 {
   vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); button(VB_STOP, KN); button(VB_STOP, KN); vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0); run(0.05, KN);
@@ -905,8 +993,9 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
   else if (!strcmp(what, "clk") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_clk(atoi(argv[3])); }
   else if (!strcmp(what, "stop") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_stop(argv[3]); }
+  else if (!strcmp(what, "hands") && argc > 2) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_hands(); }
   else if (!strcmp(what, "keep") && argc > 2) r = t_keep(argv[2]);
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block> | stop <Hz> effects, daw or hands | keep project, rates, full or spoilt\n");
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block> | stop <Hz> effects, daw or hands | hands <Hz> | keep project, rates, full or spoilt\n");
   if (!r && rear_bad) r = fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");   /* (every case: 1.6's rear) */
   return r;
 }

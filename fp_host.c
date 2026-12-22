@@ -33,6 +33,40 @@ void fpv_send(int cmd, int a, int b, int c, float v, float w)
   VIBE_RELEASE();
   cqw = wi + 1;
 }
+/* 1.9.3: a tap on a laptop's trackpad lets a key go a millisecond or two after it was pressed. Both fell into one block: the
+   note was over before its first sample, and an effect was never on. No finger is that quick. What a hand lets go (FPV_HAND:
+   the VIBE's keys, the stage, the display; and every effect) within 30 ms of pressing it stays until it has been down for
+   100. It is counted here, in the audio flow, so it needs no picture, and a layer keeps the note as it was heard. MIDI and
+   a DAW's notes end where they say. */
+#define TAP_QUICK ((uint32_t)(SR * 0.03f))
+#define TAP_LEN   ((uint32_t)(SR * 0.1f))
+static uint32_t tap_now, tap_t0[FP_TOUCH], tap_wait; /* frames made so far; when each touch began; whose end waits (a bit a slot) */
+static float tap_lift[FP_TOUCH];
+static void tap_end(int s) { tap_wait &= ~(1u << s); fp_send_audio(C_OFF, s, 0, 0, tap_lift[s], 0); }
+static int tap_keeps(const fp_cmd *x)                /* 1: this end waits */
+{
+  int s = x->a % FP_TOUCH;
+  if (x->cmd == C_PANIC) tap_wait = 0;               /* (everything ends) */
+  if (x->cmd != C_ON && x->cmd != C_OFF) return 0;
+  if (x->cmd == C_OFF && x->c == FPV_HAND && tap_now - tap_t0[s] < TAP_QUICK) { tap_wait |= 1u << s; tap_lift[s] = x->v; return 1; }
+  if (x->cmd == C_OFF) tap_wait &= ~(1u << s);
+  else { if ((tap_wait >> s) & 1u) tap_end(s); tap_t0[s] = tap_now; }   /* (its slot is taken again: it ends now) */
+  return 0;
+}
+volatile uint8_t fpv_fxn[FP_FX];
+static uint32_t fx_was, fx_tap, fx_t0[FP_FX];        /* the mask a block ago; the effects kept on; when each was pressed */
+static uint32_t fx_taps(uint32_t m)                  /* the effects held or latched, and those a tap has just pressed */
+{
+  static uint8_t seen[FP_FX];
+  for (int i = 0; i < FP_FX; i++) {
+    uint32_t b = 1u << i; uint8_t n = fpv_fxn[i];
+    if (n != seen[i]) { seen[i] = n; fx_t0[i] = tap_now; if (!(m & b)) fx_tap |= b; }   /* (pressed and let go since the last block) */
+    else if ((fx_was & ~m & b) && tap_now - fx_t0[i] < TAP_QUICK) fx_tap |= b;
+    if ((m & b) || tap_now - fx_t0[i] >= TAP_LEN) fx_tap &= ~b;
+  }
+  fx_was = m;
+  return m | fx_tap;
+}
 static int ci_land_ok;                               /* (1.7, CLK IN below: PLAY may land where its bars are) */
 static void ci_land(void);
 static void cmds_in(void)                            /* into the engine's own queue for this block (it takes 160 at most) */
@@ -40,8 +74,10 @@ static void cmds_in(void)                            /* into the engine's own qu
   uint32_t w = cqw;
   VIBE_ACQUIRE();
   uint32_t r = cqr;
+  for (int s = 0; tap_wait && s < FP_TOUCH; s++) if (((tap_wait >> s) & 1u) && tap_now - tap_t0[s] >= TAP_LEN) tap_end(s);
   for (int n = 0; r != w && n < 144; n++, r++) {
     const fp_cmd *x = &cq[r % CQN];
+    if (tap_keeps(x)) continue;
     if (ci_land_ok && ((x->cmd == C_PLAY && x->b == 0) || (x->cmd == C_REC && !running))) {   /* 1.7: CLK IN leads: the
                                                         loops start where its bars are (a REC from a stop too) */
       ci_land();
@@ -63,13 +99,39 @@ static int field_rest;
    lets go of it: here at once, and the latch itself goes where it is kept (main.c fx_stopped), as soon as that flow runs
    (a plugin's window may be closed). One that a hand holds is the hand's. */
 static uint32_t fx_off;
+/* 1.9.3: a first take that STOP closes with nothing played in it leaves no loop, as a layer with nothing in it never was
+   one: it left a silent one of whatever length, PLAY played that, and the next take had to fit into it. (REC closes one all
+   the same: whoever wants a length first gets it.) fpv_hollow: the loops without a note, for the control flow's PLAY. */
+volatile uint32_t fpv_hollow;
+static int hollow(int i)
+{
+  const part_t *p = &PP[i];
+  for (int k = 0; k < p->nev; k++) if (EV_KIND(*eva(i, k)) == E_ON) return 0;
+  return 1;
+}
+static void hollow_look(void)                        /* once a block; it looks through a loop only after its layers changed */
+{
+  static int nev[FP_PARTS], takes[FP_PARTS];
+  uint32_t h = fpv_hollow;
+  for (int i = 0; i < FP_PARTS; i++) {
+    const part_t *p = &PP[i];
+    if (rec_open(p) || !p->L) { h &= ~(1u << i); takes[i] = 0; continue; }
+    if (p->nev == nev[i] && p->ntakes == takes[i]) continue;
+    nev[i] = p->nev; takes[i] = p->ntakes;
+    h = (h & ~(1u << i)) | (uint32_t)hollow(i) << i;
+  }
+  fpv_hollow = h;
+}
 static void rest_in(void)                            /* after everything this block does is asked for */
 {
+  int more = 0;                                      /* (a note or a take that this very block begins) */
   for (int k = 0; k < aqn; k++) {
     const fp_cmd *c = &aq[k];
+    more |= c->cmd == C_ON || c->cmd == C_REC;
     if (c->cmd == C_STOP) {
-      field_rest = 1; fx_off = FP_FX_HOLDS; fpv_stops = fpv_stops + 1u;
+      field_rest = 1; fx_off = FP_FX_HOLDS; fx_tap = 0; fpv_stops = fpv_stops + 1u;
       for (int z = 0; z < FP_XY; z++) if (fp_xy[z].on == 2 && fp_prm.xy_kind[z] == XY_REPEAT) fp_xy[z].on = 0;
+      for (int i = 0; i < FP_PARTS && !more; i++) if (PP[i].state == PS_REC && hollow(i)) part_undo(i);
     }
     else if (c->cmd == C_PLAY || c->cmd == C_REC || (c->cmd == C_ON && ((int)c->w & ON_PAINT))) field_rest = 0;
   }
@@ -515,7 +577,7 @@ static void render(int want, int pend, int at)
   cmds_in();
   rest_in();
   fx_off &= fpv_fx & ~fpv_fxh;                       /* (the latch is off by now, or a hand is on it) */
-  fp_fx_mask = (fpv_fx & ~fx_off) | dm_fx;           /* (1.9: the hands' effects and the demo's) */
+  fp_fx_mask = (fx_taps(fpv_fx) & ~fx_off) | dm_fx;  /* (1.9: the hands' effects and the demo's) */
   fp_block_begin(n);
   clk_after(n);
   vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */
@@ -523,6 +585,8 @@ static void render(int want, int pend, int at)
   vibe_jobs_wait();
   fp_block_end(ob_l, ob_r);
   if (field_rest) for (int i = 0; i < FP_PARTS; i++) fp_st.f_step[i] = -1;
+  hollow_look();
+  tap_now += (uint32_t)n;
   ob_n = n; ob_pos = 0;
   mo_run(n, at);
 }

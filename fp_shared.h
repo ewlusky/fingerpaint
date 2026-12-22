@@ -88,6 +88,10 @@ int fpv_demo_phase(void);                                        /* -1 idle (or 
 extern volatile uint32_t fpv_fx;                                 /* control flow: the punch-in effects held or latched (a demo
                                                                     adds its own in the audio flow, and the engine gets both) */
 extern volatile uint32_t fpv_fxh;                                /* control flow: those of them a hand holds, latched or not */
+extern volatile uint8_t fpv_fxn[FP_FX];                          /* 1.9.3: control flow: +1 as each effect is pressed: a tap may
+                                                                    be over before a block has seen it in fpv_fx */
+#define FPV_HAND 1                                                /* 1.9.3: C_OFF's c: a hand let go, not MIDI (TAP_QUICK, fp_host.c) */
+extern volatile uint32_t fpv_hollow;                             /* 1.9.3: audio flow: bit t: part t's loop has no note in it */
 extern volatile uint32_t fpv_stops;                              /* 1.9.2: audio flow: how many STOPs it has carried out, whoever
                                                                     asked. What is latched and holds a sound ends with one */
 #define FP_FX_TAPE 5                                              /* TAPE STOP: it stands, and PLAY after it was silent */
