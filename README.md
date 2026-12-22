@@ -15,7 +15,7 @@ Lightpad too.
 
 *All sounds are synthesized by the firmware. No samples ship with it.*
 
-![the stage](media/stage-lead.png)
+![The stage while a demo plays itself in: a finger glides over the grid, two loops and a field run](media/stage-lead.png)
 
 Watch: [media/fingerpaint-in-60-seconds.mp4](media/fingerpaint-in-60-seconds.mp4) (57 s, sound and picture
 straight from 1.8.4, no pad: the demo playing itself in, the stage played with the mouse, a layer, PAINT's effects,
@@ -403,7 +403,7 @@ REPEAT 1/4, REVERSE, TAPE STOP and LOWPASS, F6 the picked one.
 
 ## The stage
 
-![four loops and a field](media/stage-loops.png)
+![Three loops and a field: part 1 plays its painted notes on, parts 2 to 4 their loops](media/stage-loops.png)
 
 The stage (960 x 540) is the same instrument, big: the grid with every sounding voice in its part's colour and the
 trail of its glide, the selected part's field glowing on its pads, the four parts with their loops, the sixteen
@@ -424,9 +424,11 @@ In SHAPE the grid turns into the field the pad's finger moves in; in SHAPE FX in
 the four zones: drag in one, the wheel presses harder, a double-click latches it, `<` `>` in its top corners change
 what it is.
 
-![a field](media/stage-field.png)
+![A field: the painted notes glow on their pads and play on](media/stage-field.png)
 
-![SHAPE FX](media/stage-shapefx.png)
+![SHAPE FX: the pads punch the effects, here REPEAT 1](media/stage-shapefx.png)
+
+![FX PAD: four zones, a finger on FILTER](media/stage-fxpad.png)
 
 ## Setting up the pad
 
