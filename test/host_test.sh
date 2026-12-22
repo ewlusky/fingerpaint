@@ -16,6 +16,7 @@ for c in "rate 48000 128" "rate 44100 127" "rate 96000 256" "rate 192000 255" "r
          "live 48000 128" "live 44100 127" "live 96000 256" "live 192000 64" "live 768000 256" "live 8000 7" \
          "clk 48000 128" "clk 44100 127" "clk 96000 256" "clk 192000 64" "clk 22050 255" "clk 8000 1" \
          "demos 48000 128" "demos 44100 127" "demos 96000 256" \
+         "stop 48000 effects" "stop 96000 daw" "stop 44100 hands" \
          "keep project" "keep rates" "keep full" "keep spoilt"; do
     ASAN_OPTIONS=detect_leaks=0 "$OUT" $c
 done

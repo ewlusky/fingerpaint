@@ -174,8 +174,9 @@ finger in a zone and its effect comes in (the filter sweeps in over a tenth of a
 and the effect follows, sideways and up and down being two of its controls; press harder and the third goes further.
 Let go and the effect is gone, the echo's and the room's tails ringing on. A **double tap** on a zone latches it where
 the finger left it, and another double tap lets it go; **SHIFT + F5** (or SHIFT + ENTER, or ALL OFF on the stage) lets
-every latched zone and effect go. A finger on a latched zone moves it, and it stays latched where that finger leaves
-it. Two fingers in a zone: the newer leads. Two zones of the same effect: the one touched last leads.
+every latched zone and effect go, and STOP lets a latched REPEAT go. A finger on a latched zone moves it, and it stays
+latched where that finger leaves it. Two fingers in a zone: the newer leads. Two zones of the same effect: the one
+touched last leads.
 
 They start as FILTER (top left), REPEAT (top right), DUB ECHO (bottom left) and SPACE (bottom right). Each zone can be
 any of eight:
@@ -244,10 +245,10 @@ number gives the same result every time round.
 - Playing part: press = a new **layer** on top, press again to end it. Up to eight layers a part.
 - **Hold** the loop button a second (or **F2 UNDO**): the last layer comes off. **F3 REDO** brings it back.
 - **F4 MUTE** (or SHIFT + REC): the part goes quiet and keeps its place. **F6 CLEAR** twice: the part is empty again.
-- **STOP** stops everything, the fields too; **PLAY** starts all of it together. **SHIFT + STOP** twice clears every loop
-  and field.
+- **STOP** stops everything, the fields too, and what is latched and holds a sound; **PLAY** starts all of it together.
+  **SHIFT + STOP** twice clears every loop and field.
 - **A DAW's project keeps what you played**, with the sounds and the knobs: every loop with its layers, the fields' paint,
-  what is latched. It comes back stopped, and PLAY or the DAW's start goes on with it.
+  what is latched (but for what STOP lets go of). It comes back stopped, and PLAY or the DAW's start goes on with it.
 - **After rec** (FX page, SHIFT held): PLAY, or DUB to keep layering until you press again.
 - A loop is made of moves, not sound: change a part's sound, tone or octave afterwards and the loop plays with it.
 - Layers land where you heard them, also when the sound card is slow (the host's output latency is taken off).
@@ -255,7 +256,9 @@ number gives the same result every time round.
 ## The punch-in effects
 
 Hold one to punch it in, let go and it is gone. Several at once work. A double tap latches one, another double tap
-lets it go. **Depth** (FX page, or an expression pedal) says how deep; in SHAPE FX the finger's pressure does,
+lets it go; so does **STOP**, a DAW's too, with those that hold a sound or the tape: REPEAT, RISE, DOUBLE, FREEZE and
+TAPE STOP (PLAY sets a latched TAPE STOP running as well). The others stay latched for the next PLAY.
+**Depth** (FX page, or an expression pedal) says how deep; in SHAPE FX the finger's pressure does,
 and pressing on an effect's key or pad takes it deeper. In the effects that repeat or turn the sound around, and in
 FREEZE, the left half blends the effect with what plays, the middle is the effect itself, and the right half pushes it:
 repeats, REVERSE and HALF lower, DOUBLE higher, FREEZE over what plays. Pressure never bends these four out of tune:
@@ -587,9 +590,11 @@ sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held 
 1 to 256 frames; a host's broken numbers (NaN and infinite velocities, encoder turns and pointer places); SysEx of
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
 host must hold exactly the notes FINGERPAINT believes it sent; the second and the third demo from their first step to their
-last, a loop left in every part (`demos`); a DAW's project (`keep`), saved by one firmware and opened by the next: a loop
-shorter than the first, five sample rates one after the other, a loop memory that is full, a store that is full, a later
-version's file, and twenty thousand damaged ones; and the pack loader (`packs`), with a media host of its
+last, a loop left in every part (`demos`); STOP with each of the sixteen effects latched, by the button, by a DAW and with
+the plugin's window shut (`stop`): silence, and PLAY is heard; a DAW's project (`keep`), saved by one firmware and opened by
+the next: a loop shorter than the first, five sample rates one after the other, a loop memory that is full, a store that is
+full, effects latched as it was saved, a later version's file, and twenty thousand damaged ones; and the pack loader
+(`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
 `.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
 infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played; and CLK IN (`clk`) at 8 kHz to
@@ -607,8 +612,8 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 - **A DAW's project** (or a preset) in the VIBE FM plugin keeps the loops, the layers, the fields' paint, the latched
   effects and zones, LIVE's takes, and the sounds, levels and settings (these by name, so a later version still finds
   them). It opens on any sample rate, with the first loop where it lay in the song, and nothing sounds before PLAY, the
-  DAW's start or a note. Left out are a layer that is still being recorded, what REDO could bring back, and a demo that
-  is still playing. A damaged file is not read at all. A web browser never says that it saves: there the loops and the
+  DAW's start or a note. Left out are a layer that is still being recorded, what REDO could bring back, a demo that
+  is still playing, and a latched effect that holds a sound (it has none to hold yet). A damaged file is not read at all. A web browser never says that it saves: there the loops and the
   knobs begin afresh with every visit.
 - Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
   half the voices go to a second core where the host has one. Above 192 kHz it plays too: the room is smaller there
@@ -621,6 +626,21 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.9.2** (a test build, not released): STOP is silence whatever is latched, and PLAY is heard.
+
+- **A latched effect that holds a sound lets go at STOP.** With REPEAT, RISE, DOUBLE or FREEZE latched (a quick double tap
+  on a pad is enough), or the FX PAD's REPEAT, the piece it had caught went on after STOP, for ever, as loud as before. Now
+  STOP lets go of them, whoever says it: the button, a DAW, also with the plugin's window shut. The display says which one
+  went. A filter, CRUSH, GATE and the rest stay latched for the next PLAY, and an effect a hand holds is the hand's.
+- **PLAY sets a latched TAPE STOP running.** The tape stood, and whatever was started then was not heard. STOP lets go of it
+  too.
+- **A project saved with one of these latched is heard when it is opened.** It came back with the effect on, which at PLAY
+  caught the silence before the first note and held that.
+- An effect no longer stays on when a MIDI keyboard and the VIBE's own keys hold the same note in PAINT.
+
+Found by a program that plays at random: hundreds of sessions with everything at once, then STOP, and a check that nothing
+sounds. `test/host_test.sh` asks for each effect now.
 
 **What is new in 1.9.1** (a test build, not released): a DAW's project keeps what you played, and STOP is silence.
 

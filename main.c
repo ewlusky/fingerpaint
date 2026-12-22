@@ -225,7 +225,11 @@ enum { TIP_NOTE = 1, TIP_FX = 2 };                   /* 1.9: what a visitor has 
 static uint32_t tips;
 static uint32_t fx_src[FS_COUNT];                    /* held by: pads, F keys, the stage, PAINT's keys, the surface, a pointer */
 uint32_t fx_latch;                                   /* latched (a double tap, DATA pushed) */
-static void fx_publish(void) { uint32_t m = fx_latch; for (int i = 0; i < FS_COUNT; i++) m |= fx_src[i]; fpv_fx = m; if (m) tips |= TIP_FX; }
+static void fx_publish(void)
+{
+  uint32_t h = 0; for (int i = 0; i < FS_COUNT; i++) h |= fx_src[i];
+  fpv_fxh = h; fpv_fx = h | fx_latch; if (h | fx_latch) tips |= TIP_FX;
+}
 /* how deep the effects go while a finger presses on them: from DEPTH up, the harder the deeper (a light touch is DEPTH
    itself: an effect is always heard) */
 static float fx_live_of(float p) { float d = vd_clamp(pget(P_FXDEPTH), 0.0f, 1.0f); return d + (1.0f - d) * vd_clamp(p, 0.0f, 1.0f); }
@@ -249,6 +253,12 @@ void fx_hold(int src, int i, int down)
   if (down) fx_src[src] |= 1u << i; else fx_src[src] &= ~(1u << i);
   if (src != FS_SURF) fx_tap(i, down);
   fx_publish();
+}
+static void tape_runs(void)                          /* 1.9.2: PLAY, with TAPE STOP latched: the tape runs again (it stood, and
+                                                        nothing that was started was heard) */
+{
+  if (!((fx_latch >> FP_FX_TAPE) & 1u)) return;
+  fx_latch &= ~(1u << FP_FX_TAPE); fx_t_dn[FP_FX_TAPE] = fx_t_up[FP_FX_TAPE] = 0; fx_publish();
 }
 static int xz_unlatch(void);
 void fx_drop_all(void)                               /* SHIFT + F5, SHIFT + ENTER, the stage's ALL OFF: every latch lets go
@@ -292,7 +302,7 @@ static void part_redo(int t)
 static void play_stop(void)
 {
   if (fp_st.running && fp_st.master_len > 0) { fpv_send(C_STOP, 0, 0, 0, 0, 0); say("STOPPED"); }
-  else if (fp_st.master_len > 0) { fpv_send(C_PLAY, 0, 0, 0, 0, 0); say("FROM THE TOP"); }
+  else if (fp_st.master_len > 0) { tape_runs(); fpv_send(C_PLAY, 0, 0, 0, 0, 0); say("FROM THE TOP"); }
   else say("NO LOOP YET");
 }
 /* F6 twice: the field first, when the part has one (what plays by dice goes, what was recorded stays), then the loop */
@@ -488,6 +498,7 @@ void demo_another(void)                              /* SHIFT + PLAY, the button
   if (demo_just()) return;
   if (vibe_transport()->has && vibe_transport()->playing) { say("THE HOST PLAYS: NO DEMO, REC A LOOP"); return; }
   if (!nothing_yet() && !demo_offer()) { say("YOUR LOOPS STAY: SHIFT+STOP CLEARS THEM"); return; }
+  tape_runs();
   demo_begin(demo_next());
 }
 /* after a demo: what to try, a line at a time, until each has been tried or something is recorded */
@@ -520,6 +531,8 @@ static void paint_key(int note, int f, int down)
     if (j < 4) part_button(j, 0, 0); else if (j >= JOB_FX) fx_hold(FS_KEYS, j - JOB_FX, 0);
     return;
   }
+  if (pk_held[note]) paint_key(note, 0, 0);          /* (1.9.2: the same note from another keyboard, which may mean another
+                                                        effect: the first one was held for good) */
   if (f == JOB_PUNCH) f = JOB_FX + fx_pick();         /* (it lets go of the effect it took, whatever DATA does meanwhile) */
   pk_held[note] = (uint8_t)(f + 1);
   if (f < 4) part_button(f, 1, 0);
@@ -634,6 +647,25 @@ static int xz_unlatch(void)                          /* SHIFT + F5 and the like,
   int had = xy_latch != 0;
   for (int z = 0; z < FP_XY; z++) if ((xy_latch >> z) & 1u) { xy_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0; }
   return had;
+}
+/* 1.9.2: a STOP, whoever pressed it (the DAW too), was carried out: the latched effects that hold a sound let go. The
+   others (a filter, CRUSH, GATE ...) stay on, for the next PLAY */
+static void fx_stopped(void)
+{
+  static uint32_t seen;
+  uint32_t n = fpv_stops, m = fx_latch & FP_FX_HOLDS; int k = 0; const char *one = 0;
+  if (n == seen) return;
+  seen = n;
+  fx_latch &= ~m;
+  for (int i = 0; i < FP_FX; i++) if ((m >> i) & 1u) { k++; one = FP_FX_NAME[i]; fx_t_dn[i] = fx_t_up[i] = 0; }
+  for (int z = 0; z < FP_XY; z++) if (((xy_latch >> z) & 1u) && xy_kind(z) == XY_REPEAT) {
+    k++; one = FP_XY_NAME[XY_REPEAT]; xy_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0;
+  }
+  if (!k) return;
+  fx_publish();
+  char b[48], t[12]; b[0] = 0; cat(b, "STOPPED: ", 48);
+  if (k > 1) { cat(b, vg_itoa(k, t), 48); cat(b, " LATCHED EFFECTS", 48); } else cat(b, one, 48);
+  cat(b, " LET GO", 48); say(b);
 }
 static void xz_reset(void) { for (int o = 0; o < XO_N; o++) if (xz_of[o] >= 0) xz_lift(o); }   /* (a latched zone stays) */
 
@@ -1350,9 +1382,11 @@ static void keep_load(void)
     fpv_theirs = k.theirs != 0; dm_no = k.demo >= 0 && k.demo <= FP_DEMOS ? k.demo : 0;
     say("BACK AS YOU LEFT IT: PRESS PLAY");
   }
-  fx_latch = k.fx & ((1u << FP_FX) - 1u);
+  fx_latch = k.fx & ((1u << FP_FX) - 1u) & ~FP_FX_HOLDS;   /* (1.9.2: what holds a sound has none to hold yet: at PLAY it
+                                                        caught the silence before it, and the loops were not heard) */
   for (int z = 0; z < FP_XY; z++) {
     const float *v = k.xyz[z];
+    if (xy_kind(z) == XY_REPEAT) continue;
     if (!((k.xy >> z) & 1u) || !finite_f(v[0]) || !finite_f(v[1]) || !finite_f(v[2])) continue;
     fp_xy[z].x = vd_clamp(v[0], 0.0f, 1.0f); fp_xy[z].y = vd_clamp(v[1], 0.0f, 1.0f); fp_xy[z].z = xz_zp[z] = vd_clamp(v[2], 0.0f, 1.0f);
     fp_xy[z].on = 2; xy_latch |= 1u << z;
@@ -1491,6 +1525,7 @@ void play_pressed(void)                              /* PLAY, SPACE, the DEMO bu
   demo_tick();
   if (demo_just()) return;                           /* 1.8.3: many a hand clicks twice: the second click ended the demo before
                                                         its first beat, and there was silence (STOP always stops) */
+  tape_runs();
   if (demo_on()) { demo_end("YOURS NOW: REC ADDS A LAYER"); return; }
   if (nothing_yet()) { if (vibe_transport()->has && vibe_transport()->playing) say("THE HOST PLAYS: NO DEMO, REC A LOOP"); else demo_begin(demo_next()); return; }
   fpv_send(C_PLAY, 0, 0, 0, 0, 0);
@@ -1499,6 +1534,7 @@ void vibe_on_event(const vibe_event *e)
 {
   vibe_event ev;
   heard_tick();
+  fx_stopped();
   if (!finite_f(e->value)) { ev = *e; ev.value = 0.0f; e = &ev; }   /* 1.3.2: a host's NaN or infinity ends here. As a
                                                         note's velocity it went into the voice's filter, and from
                                                         there into every line that feeds itself: no sound until the
@@ -1654,6 +1690,7 @@ void vibe_on_draw(uint16_t *fb)
   pad_tick();
   clk_watch();
   pack_watch();
+  fx_stopped();
   if (toast_t > 0) toast_t--;
   hold_tick();
   demo_tick();
