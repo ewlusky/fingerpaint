@@ -2369,6 +2369,47 @@ static float ec_time, ec_lp[2], ec_z, ec_prev[2], echo_send;
 #endif
 static int16_t rv_buf[FP_ROOM_N] FP_BIG; static int rv_off[RVN], rv_len[RVN], rv_pos[RVN], rv_quiet = FP_ROOM_N;
 static float rv_lp[RVN], rv_z, rv_prev[2];
+#ifdef FP_HOST
+/* the VIBE's lines, as they were: one scale for all they hold (DLSC) */
+#define RV_MIN 9
+#define RV_OPEN
+#define RV_READ(a, j) (float)rv_buf[rv_off[a] + rv_pos[a]] * (1.0f / DLSC)
+#define RV_WRITE(a, j, x) int16_t wv = q16(x, DLSC); rv_buf[rv_off[a] + rv_pos[a]] = wv; if (++rv_pos[a] >= rv_len[a]) rv_pos[a] = 0; any |= wv;
+#define RV_CLOSE
+#else
+/* The FM-1's lines (1.7): each step of the engine (FP_SUB frames, sixteen of the room's) goes into the lines at a scale
+   of its own, the most that holds its loudest value in 16 bits, and the scales are kept by step (rv_isc: a line's
+   oldest value was written its length ago, so its step is known). At the one scale of before (DLSC: full level at
+   8192) a line could hold four times full level and no more, and eight loud keys with SPACE and REVERB up asked for
+   seven (ten with the FX PAD's SPACE): the lines cut it off square, inside the loop, and the room rang with that. And
+   under a 8192nd nothing was left, so a tail fell off a cliff 78 dB under full level. Now nothing is cut, however
+   loud, and a tail keeps its 16 bits all the way down: the values round to the nearest until the loudest of a step is
+   under 64 of the finest steps (108 dB under full level), and towards nothing after that, so a tail does end. */
+#define RV_STEP (FP_SUB / 2)             /* the room's own steps in one of the engine's */
+#define RV_MIN (RV_STEP + 1)             /* (a line is read before the step that is being played is written) */
+#define RV_SCN 128                       /* the scales kept: the longest line holds 85 steps */
+#define RV_TOP 32000.0f
+#define RV_FINE 16777216.0f              /* the finest scale: a step of 6e-8 */
+typedef char rv_scales_hold_the_longest_line[FP_ROOM_N / 6 < (RV_SCN - 1) * RV_STEP ? 1 : -1];
+static float rv_isc[RV_SCN], rv_st[RVN][RV_STEP]; static uint32_t rv_c;
+#define RV_OPEN float rvm = 0.0f; uint32_t rvt[RVN]; for (int a = 0; a < RVN; a++) rvt[a] = rv_c * (uint32_t)RV_STEP - (uint32_t)rv_len[a];
+#define RV_AT(a, j) (rv_pos[a] + (j) < rv_len[a] ? rv_pos[a] + (j) : rv_pos[a] + (j) - rv_len[a])
+#define RV_READ(a, j) (float)rv_buf[rv_off[a] + RV_AT(a, j)] * rv_isc[((rvt[a] + (uint32_t)(j)) / (uint32_t)RV_STEP) & (RV_SCN - 1)]
+#define RV_WRITE(a, j, x) { float v_ = x; rv_st[a][j] = v_; if (v_ < 0.0f) v_ = -v_; if (v_ > rvm) rvm = v_; }
+#define RV_CLOSE { \
+    float sc = rvm > RV_TOP / RV_FINE ? RV_TOP / rvm : RV_FINE, rnd = rvm > 64.0f / RV_FINE ? 0.5f : 0.0f; \
+    rv_isc[rv_c & (RV_SCN - 1)] = 1.0f / sc; \
+    for (int a = 0; a < RVN; a++) { \
+      int16_t *ln = rv_buf + rv_off[a]; int p = rv_pos[a]; const int len = rv_len[a]; \
+      for (int j = 0; j < RV_STEP; j++) { \
+        float v_ = rv_st[a][j] * sc; int16_t wv = (int16_t)(v_ < 0.0f ? v_ - rnd : v_ + rnd); \
+        ln[p] = wv; any |= wv; if (++p >= len) p = 0; \
+      } \
+      rv_pos[a] = p; \
+    } \
+    rv_c++; \
+  }
+#endif
 static float ap_buf[2][256]; static int ap_len[2], ap_pos[2];
 static float frz;
 
@@ -2773,8 +2814,8 @@ void fp_engine_init(float sr)
   int off = 0;
   for (int i = 0; i < RVN; i++) {
     int l = (int)((float)RL[i] * sr * (0.5f / 48000.0f) * fit) | 1;
-    if (l < 9) l = 9;
-    if (off + l > FP_ROOM_N - 9 * (RVN - 1 - i)) l = FP_ROOM_N - 9 * (RVN - 1 - i) - off;
+    if (l < RV_MIN) l = RV_MIN;
+    if (off + l > FP_ROOM_N - RV_MIN * (RVN - 1 - i)) l = FP_ROOM_N - RV_MIN * (RVN - 1 - i) - off;
     rv_off[i] = off; rv_len[i] = l; rv_pos[i] = 0; off += l;
   }
   ap_len[0] = (int)(142 * sr * (0.5f / 48000.0f)); ap_len[1] = (int)(379 * sr * (0.5f / 48000.0f));
@@ -3371,6 +3412,7 @@ void fp_block_end(float *out_l, float *out_r)
       if (g > 1.0f) g = 1.0f;
       float dk = 1.0f - 0.75f * FRZ_PUSH * frz;       /* (FREEZE pushed: what plays sinks under the frozen room) */
       int any = 0;
+      RV_OPEN
       for (int j = 0; j < half; j++) {
         int k = 2 * j;
         float x0 = sv[k] * live + (dl[k] + dr[k]) * cap, x1 = sv[k + 1] * live + (dl[k + 1] + dr[k + 1]) * cap;
@@ -3382,18 +3424,17 @@ void fp_block_end(float *out_l, float *out_r)
           inx = d - x * 0.5f;
         }
         float rd[RVN], sum = 0;
-        for (int a = 0; a < RVN; a++) { rd[a] = (float)rv_buf[rv_off[a] + rv_pos[a]] * (1.0f / DLSC); rv_lp[a] += (rd[a] - rv_lp[a]) * dmp; sum += rv_lp[a]; }
+        for (int a = 0; a < RVN; a++) { rd[a] = RV_READ(a, j); rv_lp[a] += (rd[a] - rv_lp[a]) * dmp; sum += rv_lp[a]; }
         sum *= 2.0f / RVN;
         float wl = 0, wr = 0;
         for (int a = 0; a < RVN; a++) {
-          int16_t wv = q16((rv_lp[a] - sum) * g + inx, DLSC);
-          rv_buf[rv_off[a] + rv_pos[a]] = wv; if (++rv_pos[a] >= rv_len[a]) rv_pos[a] = 0;
-          any |= wv;
+          RV_WRITE(a, j, (rv_lp[a] - sum) * g + inx)
           if (a & 1) wr += rd[a] * (a & 2 ? 1.0f : -1.0f); else wl += rd[a] * (a & 2 ? 1.0f : -1.0f);
         }
         float ml = 0.5f * (pl + wl), mr = 0.5f * (pr + wr); pl = wl; pr = wr;
         dl[k] = dl[k] * dk + ml * rg; dr[k] = dr[k] * dk + mr * rg; dl[k + 1] = dl[k + 1] * dk + wl * rg; dr[k + 1] = dr[k + 1] * dk + wr * rg;
       }
+      RV_CLOSE
       rv_z = z; rv_prev[0] = pl; rv_prev[1] = pr;
       for (int a = 0; a < RVN; a++) rv_lp[a] = snap0(rv_lp[a]);
       rv_quiet = any ? 0 : rv_quiet + half;

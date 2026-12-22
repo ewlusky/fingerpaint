@@ -32,7 +32,7 @@ the speaker's voice). 1.3 installs from and back to the other firmwares and M-VA
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's
 voice has not yet been heard on the FM-1. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
-373 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
+377 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-six scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -40,6 +40,22 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
+
+## Coming in 1.7
+
+**The room holds what it is given.** The room keeps its eight lines in 16 bits, to fit the FM-1's memory, and until 1.6
+at one scale: a line held four times full level and no more, and nothing under an 8192nd of it. Eight hard keys with
+SPACE and REVERB all the way up asked a line for seven times full level, and the FX PAD's SPACE thrown in for ten. The
+lines cut that off square, inside the room's loop, so the room rang with the cut-off sound for as long as its tail
+(on the bench, against the same room with lines that hold anything: what came out was 18 dB apart from it with the
+eight keys, 4 dB with the SPACE zone, 11 dB with FREEZE over the chord). And every tail, loud or soft, fell off a
+cliff 78 dB under full level: its last second was missing. Now each step of the engine (32 samples) goes into the
+lines at a scale of its own, the largest that still holds its loudest value. Nothing is cut off, however loud, and a
+tail keeps all 16 bits as it dies: it follows the room with the lines that hold anything down to 108 dB under full
+level, and then it ends. Ordinary playing sounds as it did (the checks that hold the build to 1.3's sound, window by
+window, pass unchanged). The echo's two lines stay as they were: they are asked for more than they hold only at the
+very top (eight hard keys of SWELL PAD with the DUB ECHO zone full: 192 samples in five seconds). The VIBE edition's
+room is unchanged.
 
 ## New in 1.6
 

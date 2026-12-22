@@ -2,7 +2,10 @@
  * fpm_engine.c, as the app's audio interrupt does, and writes what came out.
  * SPDX-License-Identifier: MIT - Copyright (c) 2026 Evan (ewlusky).
  *
- *   fphost SCRIPT [-o out.wav] [-t trace.txt] [-b BLOCK] [-r RATE] [-q]
+ *   fphost SCRIPT [-o out.wav] [-t trace.txt] [-f out.f32] [-b BLOCK] [-r RATE] [-q]
+ *
+ * -f: what comes out as the engine gave it, 32-bit floats, left and right by turns and no header (1.7: a room's tail
+ * is heard far under 16 bits' last step).
  *
  * A script is one command a line ('#' starts a comment):
  *   set NAME VALUE          a setting. A part's, with the part's number 0..3 at its end: sound tone attack release
@@ -47,7 +50,7 @@
 #include "../app/fpm_play.h"
 
 int fp_test_pool(void);                      /* (fpm_engine.c, the bench's: the loop memory's count is right) */
-static FILE *wav, *trace;
+static FILE *wav, *trace, *f32;
 static uint32_t frames, wav_frames;
 static int block = 256, quiet;
 static float rate = 44100.0f;
@@ -141,6 +144,11 @@ static void run_block(void)
         fwrite(st_buf, sizeof st_buf[0], (size_t)block, stw);
         stw_frames += (uint32_t)block;
     }
+    if (f32)
+        for (int i = 0; i < block; i++) {
+            fwrite(&l[i], sizeof l[i], 1, f32);
+            fwrite(&r[i], sizeof r[i], 1, f32);
+        }
     if (wav) {
         int16_t o[2 * FP_BLOCK];
         for (int i = 0; i < block; i++) {
@@ -352,18 +360,19 @@ static void print(const char *what, const char *arg)
 
 int main(int argc, char **argv)
 {
-    const char *script = 0, *out = 0, *tr = 0;
+    const char *script = 0, *out = 0, *tr = 0, *fl = 0;
     char line[256];
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-o") && i + 1 < argc) out = argv[++i];
         else if (!strcmp(argv[i], "-t") && i + 1 < argc) tr = argv[++i];
+        else if (!strcmp(argv[i], "-f") && i + 1 < argc) fl = argv[++i];
         else if (!strcmp(argv[i], "-b") && i + 1 < argc) block = atoi(argv[++i]);
         else if (!strcmp(argv[i], "-r") && i + 1 < argc) rate = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "-q")) quiet = 1;
         else script = argv[i];
     }
     if (!script)
-        die("usage: fphost SCRIPT [-o out.wav] [-t trace.txt] [-b BLOCK] [-r RATE] [-q]", 0);
+        die("usage: fphost SCRIPT [-o out.wav] [-t trace.txt] [-f out.f32] [-b BLOCK] [-r RATE] [-q]", 0);
     if (block < FP_SUB || block > FP_BLOCK || block % FP_SUB)
         die("a block is a multiple of 32 frames, at most 256", 0);
     FILE *f = strcmp(script, "-") ? fopen(script, "r") : stdin;
@@ -371,6 +380,8 @@ int main(int argc, char **argv)
         die("cannot read", script);
     if (tr && !(trace = fopen(tr, "w")))
         die("cannot write", tr);
+    if (fl && !(f32 = fopen(fl, "wb")))
+        die("cannot write", fl);
     if (out) {
         if (!(wav = fopen(out, "wb")))
             die("cannot write", out);
@@ -454,6 +465,8 @@ int main(int argc, char **argv)
     stw_stop();
     if (trace)
         fclose(trace);
+    if (f32)
+        fclose(f32);
     if (!quiet)
         fprintf(stderr, "fphost: %u frames, %.2f s\n", frames, (double)frames / (double)rate);
     return 0;
