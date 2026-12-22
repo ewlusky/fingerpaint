@@ -585,6 +585,10 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
+**What is new in 1.8.3** (released 22 December 2026): the FM-1 edition 1.7 (see [fm1/README.md](fm1/README.md),
+"New in 1.7"): the kit plays a fill into the next section, and its room holds a chord pressed hard and the whole of a
+tail. The VIBE's files are 1.8.2's.
+
 **What is new in 1.8.2** (four fixes; nothing else sounds or plays differently):
 
 - **A push on encoders 1 to 4 resets the knob, and a second push brings your value back.** The web player sends a push
