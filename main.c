@@ -1332,6 +1332,33 @@ static void load_state(void)
     for (int i = 0; i < P_COUNT; i++) if (pid_hash[i] == stf.e[k].id) { put_value(i, stf.e[k].v); break; }
   }
 }
+/* 1.9.1: what was played (fp_keep.h) and what is latched. A demo that still plays is not kept: PLAY plays it again */
+static void keep_save(void)
+{
+  fp_kept k = { 0 };
+  if (demo_on()) { fpv_keep_save(0); return; }
+  k.theirs = fpv_theirs; k.demo = dm_no; k.fx = fx_latch; k.xy = xy_latch;
+  for (int z = 0; z < FP_XY; z++) if ((xy_latch >> z) & 1u) { k.xyz[z][0] = fp_xy[z].x; k.xyz[z][1] = fp_xy[z].y; k.xyz[z][2] = xz_zp[z]; }
+  if (fpv_keep_save(&k) < 0) say("NO ROOM TO KEEP THE LOOPS");
+}
+static void keep_load(void)
+{
+  fp_kept k = { 0 };
+  int got = fpv_keep_load(&k);
+  if (got < 0) { say(got == -1 ? "LOOPS TOO LONG FOR THIS SAMPLE RATE" : "LOOPS OF A LATER VERSION: NOT OPENED"); return; }
+  if (got) {
+    fpv_theirs = k.theirs != 0; dm_no = k.demo >= 0 && k.demo <= FP_DEMOS ? k.demo : 0;
+    say("BACK AS YOU LEFT IT: PRESS PLAY");
+  }
+  fx_latch = k.fx & ((1u << FP_FX) - 1u);
+  for (int z = 0; z < FP_XY; z++) {
+    const float *v = k.xyz[z];
+    if (!((k.xy >> z) & 1u) || !finite_f(v[0]) || !finite_f(v[1]) || !finite_f(v[2])) continue;
+    fp_xy[z].x = vd_clamp(v[0], 0.0f, 1.0f); fp_xy[z].y = vd_clamp(v[1], 0.0f, 1.0f); fp_xy[z].z = xz_zp[z] = vd_clamp(v[2], 0.0f, 1.0f);
+    fp_xy[z].on = 2; xy_latch |= 1u << z;
+  }
+  fx_publish();
+}
 
 /* ================================================================ init =========================================== */
 static uint32_t pack_seen[FP_PACKS];                /* each slot's sound as its part last took it (pack_watch) */
@@ -1408,6 +1435,7 @@ void vibe_on_init(float sample_rate)
   sel = 0; fp_sel = 0; vibe_param_set(P_SELECT, 1);
   mode_now = pint(P_MODE);
   vibe_scale_set(pint(P_KEY), pint(P_SCALE), 0);       /* SHIFT + K1-K6 play in the grid's key */
+  keep_load();
   state_dirty = 0;
 }
 
@@ -1531,7 +1559,7 @@ void vibe_on_event(const vibe_event *e)
     if (e->id == VIBE_TRANSPORT_PLAY && !vibe_transport()->has) fpv_send(e->down ? C_PLAY : C_STOP, 0, 0, 0, 0, 0);   /* (with its place: fp_host.c) */
     break;
   case VIBE_EV_CLOCK: fpv_clock(e->value); break;   /* 1.7: CLK IN (fp_host.c leads with it) */
-  case VIBE_EV_SAVE: save_state(); break;
+  case VIBE_EV_SAVE: save_state(); keep_save(); break;   /* (a DAW's project, a preset) */
   case VIBE_EV_MEDIA: pk_media_event(e->id); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
   case VIBE_EV_SYSEX: { const uint8_t *b = vibe_sysex_in(); int n = (int)e->value; if (b && n > 0 && n <= 4096) pad_sysex(b, n); break; }   /* (4096: the SDK's buffer) */

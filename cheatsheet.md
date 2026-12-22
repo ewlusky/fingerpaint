@@ -1,6 +1,6 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.9.0 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.9.1 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
@@ -85,3 +85,4 @@ DRIVE, GATE.
 - **LIVE** (K2 three times): ENTER, then sing or play one note into IN 1; the part plays it on every key and loop.
 - **MIDI out** sends what sounds as MPE. **CV OUT and GATE OUT** play a modular from the selected part (1 V an
   octave). **CLK IN**, a DAW or a MIDI clock lead the tempo and the bars.
+- **A DAW's project** keeps the loops, the fields and what is latched, with the sounds: PLAY goes on with them.
