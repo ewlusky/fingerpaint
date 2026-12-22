@@ -347,7 +347,7 @@ its part after a restart, with no card or folder needed.
 | **Pads 1 to 16** | the sixteen effects while held (double tap: latch) |
 | **A · B** | select the part · choose its sound |
 | **◀ ▶** | previous / next part |
-| **Encoders 1 to 4** | the four values on the page (SHIFT: the second row; the header says which) |
+| **Encoders 1 to 4** | the four values on the page (SHIFT: the second row; the header says which). Pushed, or clicked on the web player: the value as it came · again: yours |
 | **DATA** | pick the effect for F5. **DATA push / ENTER**: latch it |
 | **K1 to K6** | pages PLAY · SOUND · TOUCH · LOOP · FX · SETUP (again: back to PLAY; SOUND: its PACKS tab, then LIVE; FX in FX PAD: its FX PAD tab). **MENU**: SETUP |
 | **ENTER on LIVE** | listen for a take from IN 1 into the selected part · again: stop it (or call it off). DATA: MIC · LINE · GUITAR |
@@ -526,7 +526,7 @@ also with a late output), `s_full` (the loop memory filled to its last move), `s
 `s_field` (paint, fade, STAY, REC writes it down, clear), `s_dice` (DENSITY and the dice number on a loop),
 `s_motion` (the glide's pitch on its way, the vibrato after DELAY), `s_demo` (the demo recording), `s_lightpad` (a
 pretend Lightpad on the MIDI out and in: found, set up, the side button, gone and back, CC 64 sustain), `s_stage` (the
-stage's strike, lift and DEMO button), `s_notpad` (for the next release: a ROLI Piano M, serial LKB, answering as a Lightpad would: asked who it is, and given no setting, no API mode and no program; its transpose stays its own; its keys play), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
+stage's strike, lift and DEMO button), `s_notpad` (a ROLI Piano M, serial LKB, answering as a Lightpad would: asked who it is, and given no setting, no API mode and no program; its transpose stays its own; its keys play), `s_grid` (FINGERPAINT GRID: loaded into a pretend Lightpad's memory and running, never saved as its default, a kit's and a melodic part's screens, a quick side-button press the next part, held the sixteen effects with LOWPASS heard on a ringing note, loaded again after an unplug), `s_knobs` (1.3.3's knob jobs: a kit's ATTACK, a dry bass's SPACE, DEPTH pushing REPEAT and REVERSE lower, PUMP's DEPTH, REVERB's room size, a pressed REPEAT in tune, a firm one an octave down, a hard strike not), `s_depth` (an effect stays smooth while its DEPTH moves, as under a pressing finger: REVERSE, HALF, a REPEAT pushed and let go), `s_midiout` (MIDI OUT: every message checked, from the MPE configuration to the
 glide's bend, the loops' notes, the four choices, 18 notes on 15 channels, a Lightpad set up beside it), `s_packs`
 (a made-up pack in NOISE's layout, `test/packs/TestPack` made by `tools/packs/make_testpack.py`, read through the SDK's
 own media host emulator: an Equator preset's set at the right pitch from a FLAC and a looped 24-bit WAV, a synth-only
@@ -547,7 +547,10 @@ eighths before a loop, then the loop it wrote), `s_fxpad` (FX PAD: a chord on th
 in the stage's FILTER zone and back open when it lets go, a double-click latching it, SHIFT + F5 letting go, a plain MPE
 pad's note picking a zone, the stage's `>` and the FX PAD tab's encoder changing what a zone is), `s_fxpad_lp` (FX PAD
 on a pretend Lightpad: one big pad, a glide of 48, the slide from the bottom, the four zones' screen in FINGERPAINT
-GRID, a finger top left, a double tap latching SPACE with its mark, SHIFT + F5). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+GRID, a finger top left, a double tap latching SPACE with its mark, SHIFT + F5), `s_push` (encoders 1 to 4 pushed, as
+the hosts send it: the value back and again yours, a double click, a detent that slips with it, the second row, the
+grid that follows its part again, A and B nothing, no effect ever punched), `s_help` (the controls' three pages by DATA,
+◀ ▶ and a tap, and a tap that presses nothing of the page below). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -582,16 +585,28 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
+**What is new in 1.8.2** (four fixes; nothing else sounds or plays differently):
+
+- **A push on encoders 1 to 4 resets the knob, and a second push brings your value back.** The web player sends a push
+  for a click on a knob since December 2026, the iPad page for a tap, and the VIBE's own encoders are buttons. FINGERPAINT did
+  not take them, so the host played pads 1 to 4 for them: a click on a knob punched an effect in, and a double click
+  latched it on the whole mix.
+- **A tap on the controls (HOME) turns their page.** It pressed what the page below has in that place, MUTE and CLEAR too.
+  And all three pages can be opened: DATA and ◀ ▶ changed between the first two only, so the FX PAD's row on the third
+  could not be read.
+- **Only a Lightpad is set up.** ROLI's other devices answer the same
+  SysEx as a Lightpad and keep what they are sent in their own memory: a LUMI Keys or a ROLI Piano M took FINGERPAINT's
+  key, mode, octave, scale and sensitivities as its own (and our program into its memory), and kept them after
+  FINGERPAINT was gone. Now FINGERPAINT first asks the device who it is (ROLI's topology request: a question, nothing on
+  it changes) and sets it up only when the block on the cable says it is a Lightpad (its serial starts LPB or LPM).
+  Anything else is left exactly as it is, plays as a keyboard, and SETUP's PAD line says "a ROLI device, not a Lightpad".
+  The same fix is in the FM-1 edition 1.6.
+- **The room does not cut off what it is given.** Eight hard fingers with SPACE and REVERB up, or the FX PAD's SPACE
+  pressed hard, asked its lines for up to ten times full level where they held four, and the room rang with what was cut
+  off. Its lines are floats now. At playing levels the difference is under a 16-bit file's own noise.
+
 **What is new in 1.8.1** (released 16 December 2026): the FM-1 edition 1.6 (see [fm1/README.md](fm1/README.md),
 "New in 1.6"), and that edition as an `.rfm1` file for host apps. The VIBE's files are 1.8.0's.
-
-**Waiting for the next VIBE release** (a fix, in the source, not yet in the VIBE's files): **only a Lightpad is set up.** ROLI's other devices answer the same
-SysEx as a Lightpad and keep what they are sent in their own memory: a LUMI Keys or a ROLI Piano M took FINGERPAINT's
-key, mode, octave, scale and sensitivities as its own (and our program into its memory), and kept them after
-FINGERPAINT was gone. Now FINGERPAINT first asks the device who it is (ROLI's topology request: a question, nothing on
-it changes) and sets it up only when the block on the cable says it is a Lightpad (its serial starts LPB or LPM).
-Anything else is left exactly as it is, plays as a keyboard, and SETUP's PAD line says "a ROLI device, not a Lightpad".
-The same fix is in the FM-1 edition 1.6. Everything else sounds as 1.8.0.
 
 **What is new in 1.8.0**: **FX PAD**, a sixth way to play (F1), from ROLI Studio's effects screen: while the keys play,
 the pad (or the stage's grid, with the mouse) is four XY effects, a zone a quarter. A finger brings its zone's effect

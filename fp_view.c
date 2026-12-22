@@ -569,7 +569,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.8.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.8.2 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -609,25 +609,26 @@ static const char *const HELP_MAIN[] = {
   "PLAY · STOP", "loops from the top (none yet: a demo) · stop", "SHIFT + STOP twice", "clear every loop and field",
   "PADS 1-16", "punch-in effects (double tap: latch)", "F5 · DATA PUSH", "punch the picked effect · latch it",
   "SHIFT + F5 / ENTER", "every latched effect off", "DATA · A · B", "the effect · the part · its sound",
-  "ENCODERS 1-4", "the four values (SHIFT: the second row)", "F2 F3 F4 F6", "undo · redo · mute · clear (twice)",
+  "ENCODERS 1-4", "the four values (SHIFT: second row) · pushed: reset", "F2 F3 F4 F6", "undo · redo · mute · clear (twice)",
   "FIELD", "notes you play stay painted and play on by dice", "PLAY + SHIFT", "DENSITY DRIFT RATE STAY",
   "SOUND + SHIFT", "MOTION: glide · vibrato · its delay · tremolo", "FX + SHIFT", "drive · volume · after REC · dice",
   "PAINT: KEYS C D E F", "loop buttons (black keys: mute, G: undo)", "PAINT: KEYS A UP", "the sixteen effects",
   "PEDAL", "the loop button · expression: FX depth", "K1-K6", "PLAY SOUND TOUCH LOOP FX SETUP",
-  "FX PAD", "the pad: four XY effects · double tap latches · K5 twice: zones" };
+  "FX PAD", "four XY effects · double tap latches · K5 twice: zones" };
 static const char *const HELP_PAGE[] = {
-  "ENCODERS 1-4", "the values shown (SHIFT: second row)", "A · B", "the part · its sound",
+  "ENCODERS 1-4", "the values shown (SHIFT: second row) · pushed: reset", "A · B", "the part · its sound",
   "PAD · KEYS", "play (F1: who plays what)", "PADS 1-16", "punch-in effects",
   "REC", "rec / play / new layer (hold: undo)", "F1-F6", "as written above them",
   "RETURN", "back to PLAY", "TAP", "a tab opens it · a tile picks it",
   "SOUND: K2 AGAIN", "PACKS, then LIVE: IN 1 played by your fingers" };
 
 /* HOME: the controls, one to a row, full width (the SDK's vg_controls puts 22 rows in two columns and cuts what does not
-   fit); more than eleven rows go on two pages, ◀ ▶ (or DATA) between them. */
-int help_pg;
+   fit); eleven to a page, ◀ ▶ (or DATA, or a tap) between them. */
+int help_pg, help_pages = 1;
 static void help_draw(const char *title, const char *const *rows, int n)
 {
   const int per = 11, pages = (n + per - 1) / per;
+  help_pages = pages;
   if (help_pg >= pages) help_pg = pages - 1; if (help_pg < 0) help_pg = 0;
   vg_clear(0x0B1220);
   int tw = vg_text("CONTROLS", 10, 8, VG_MED, ORANGE, VG_LEFT);

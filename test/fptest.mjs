@@ -56,6 +56,12 @@ const S = {
   key: (t, k, len = 0.3, vel = 0.8) => { S.ev(t, EV.KEY, k, 1, vel); S.ev(t + len, EV.KEY, k, 0, 0); },
   pad: (t, p, len = 0.3, vel = 0.9) => { S.ev(t, EV.PAD, p, 1, vel); S.ev(t + len, EV.PAD, p, 0, 0); },
   enc: (t, id, det) => S.ev(t, EV.ENCODER, id, 0, det),
+  // encoder k (0-3 = 1-4, 4 = A, 5 = B) pushed, as the hosts send it: VB_X1 + k down and up at once (a click on the web
+  // player's knob); for a firmware that does not take the extra buttons (vibe_extras_own) 1-4 are pads 1-4, A and B nothing
+  push: (t, k) => steps.push({ t, fn: () => { for (const down of [1, 0]) {
+    if (e.vibe_wasm_extras && e.vibe_wasm_extras()) e.vibe_wasm_event(EV.BUTTON, 64 + k, down, 0, 0);
+    else if (k < 4) e.vibe_wasm_event(EV.PAD, k, down, down ? 0.9 : 0, 0); } } }),
+  padLight: (p) => new Float32Array(e.memory.buffer, e.vibe_wasm_leds() + 64, 16)[p],   // 0..1, as last drawn (an effect that sounds: 1)
   // one finger on an MPE surface: channel ch (1..15 = MIDI 2..16), bend range 48; press / bend / slide: numbers or f(x 0..1)
   touch: (t, ch, note, len, o = {}) => {
     const f = (v, x, d) => (typeof v === 'function' ? v(x) : v === undefined ? d : v);
