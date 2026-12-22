@@ -32,6 +32,14 @@
  *                            held on them (through STOP and PLAY, and a clock 0.4 % faster), one 25 % faster is not followed,
  *                            CLEAR ALL, 24 a quarter at 400 BPM and taps at 30 lead at their tempo, and with no pulse for
  *                            a while nothing leads: no broken number, nothing over full level
+ *   keep project             a DAW's project (1.9.1): what one firmware saves when the host says so, the next one opens (each
+ *                            in a process of its own): loops, layers, a loop shorter than the first and a field come back
+ *                            stopped, the same notes at the same times; a layer that was open is left out; nothing is lost
+ *                            where there is no room, or with a later version's file, or loops too long for the rate
+ *   keep rates               the same from sample rate to sample rate, saved at each, and back at the first
+ *   keep full                a loop memory that is full to its last move, there and back
+ *   keep spoilt              twenty thousand damaged files, most with a checksum that is right: nothing is read or written
+ *                            outside its place, and what passes for whole is played with, undone and cleared
  *
  * One case a process (a firmware starts once). test/host_test.sh builds and runs them; the vibe-build workflow calls it.
  * SPDX-License-Identifier: MIT – Copyright (c) 2026 Evan (ewlusky). */
@@ -55,12 +63,16 @@ uint8_t *vibe_wasm_sysex_buf(void);
 void vibe_wasm_sysex_in(int n);
 void *vibe_wasm_rear(void);
 
-/* ---- the host: nothing stored; media only for "packs": one source, "card", a folder ---- */
+/* ---- the host: nothing stored (but in "keep"); media only for "packs": one source, "card", a folder ---- */
 #include <dirent.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <strings.h>
+#include <unistd.h>
 #include "../fp_pack.h"
 int live_shown(void);                                /* (fp_view.c) */
+int demo_offer(void); extern char toast[48];         /* (main.c) */
 void vibe_host_log(const char *s, int len) { (void)s; (void)len; }
 void vibe_host_request(int what) { (void)what; }
 static const char *media_dir;
@@ -84,8 +96,33 @@ static int media_wait(int op, const char *name, int nl)            /* each new t
 }
 typedef struct { char name[256]; int dir; long size; } m_ent;
 static int m_cmp(const void *a, const void *b) { const m_ent *x = a, *y = b; return x->dir != y->dir ? y->dir - x->dir : strcasecmp(x->name, y->name); }
+typedef struct { int32_t t; int note, vel; } heard_t;
+typedef struct {                                      /* "keep": what one firmware leaves to the next, in memory they share */
+  int n, full, writes; struct { char name[32]; int len; uint8_t d[1 << 21]; } f[6];
+  int32_t M, L[FP_PARTS], ntakes[FP_PARTS], nev[FP_PARTS], paint[FP_PARTS];
+  int nh; heard_t h[4096];
+} store_t;
+static store_t *ST;
+static int st_find(const char *name) { for (int i = 0; i < ST->n; i++) if (!strcmp(ST->f[i].name, name)) return i; return -1; }
+static int st_op(int op, const char *name, int nl, void *data, int len)   /* 0 read, 1 write, 2 size, 3 delete */
+{
+  char s[32]; snprintf(s, sizeof s, "%.*s", nl, name);
+  int i = st_find(s);
+  if (op == 1) {
+    ST->writes++;
+    if (ST->full || len > (int)sizeof ST->f[0].d) return -1;
+    if (i < 0) { if (ST->n >= 6) return -1; i = ST->n++; strcpy(ST->f[i].name, s); }
+    memcpy(ST->f[i].d, data, (size_t)len); ST->f[i].len = len; return 0;
+  }
+  if (i < 0) return -1;
+  if (op == 0) { int k = ST->f[i].len < len ? ST->f[i].len : len; memcpy(data, ST->f[i].d, (size_t)k); return k; }
+  if (op == 2) return ST->f[i].len;
+  if (i != --ST->n) ST->f[i] = ST->f[ST->n];
+  return 0;
+}
 int vibe_host_store(int op, const char *name, int nl, void *data, int len)
 {
+  if (ST && op >= 0 && op <= 3) return st_op(op, name, nl, data, len);
   if (!media_dir) return -1;
   media_calls++;
   unsigned char *d = data; char abs[2048];
@@ -135,6 +172,7 @@ static double sum2;
 static uint8_t held[16][128];                         /* MIDI out, as a host hears it: the notes that are on */
 static long midi_msgs;
 static long rear_bad, gate_blocks;                    /* 1.6: CV OUT and GATE OUT as a host reads them after a block */
+static heard_t heard[4096]; static int heard_n = -1; static long heard_t0;   /* "keep": every note-on MIDI OUT sends, while heard_n >= 0 */
 static float cv_lo = 9.0f, cv_hi = -9.0f;
 static void block(int n)
 {
@@ -154,6 +192,7 @@ static void block(int n)
     if (!q[5]) { uint32_t z = 0; memcpy(base + 12, &z, 4); continue; }   /* (the SysEx: taken) */
     int hi = q[2] & 0xF0, c = q[2] & 15;
     midi_msgs++;
+    if (hi == 0x90 && q[4] && heard_n >= 0 && heard_n < 4096) heard[heard_n++] = (heard_t){ (int32_t)(frames_done - heard_t0) + (q[0] | q[1] << 8), q[3], q[4] };
     if (hi == 0x90 && q[4]) held[c][q[3]]++;
     else if ((hi == 0x80 || hi == 0x90) && held[c][q[3]]) held[c][q[3]]--;
   }
@@ -513,6 +552,243 @@ static int t_packs(const char *dir)
   return 0;
 }
 
+/* ---- keep (1.9.1) ---- a project, saved by one firmware and opened by the next: each in a process of its own (a
+ * firmware starts once), the store in memory they share. What a WANT asks is printed with its answer. */
+#define KN 128
+static int kp_bad;
+#define WANT(c, ...) do { int ok_ = !!(c); printf(ok_ ? "  ok    " : "  WRONG "); printf(__VA_ARGS__); putchar('\n'); if (!ok_) kp_bad++; } while (0)
+static void apart(void (*f)(void))
+{
+  int st = 0; fflush(stdout);
+  pid_t p = fork();
+  if (!p) {
+    alarm(300); kp_bad = 0; f();
+    if (bad_samples || rear_bad || peak > 1.0f) WANT(0, "a broken number, or over full level (%.3f)", (double)peak);
+    fflush(stdout); _exit(kp_bad ? 1 : 0);
+  }
+  if (p < 0 || waitpid(p, &st, 0) != p || !WIFEXITED(st) || WEXITSTATUS(st)) kp_bad++;
+}
+static void sel_part(int p) { vibe_wasm_param_set(param("mix_select"), (float)p); block(KN); }
+static void tap(int ch, int nn, double secs) { note(ch, nn, 1, 0.8f); run(secs, KN); note(ch, nn, 0, 0.5f); run(0.05, KN); }
+static void midi3(int st, int d1, int d2) { vibe_wasm_event(VIBE_EV_MIDI, 0, 0, 0, st | d1 << 8 | d2 << 16); }
+static void host_saves(void) { vibe_wasm_event(VIBE_EV_SAVE, 0, 0, 0, 0); }
+static void clear_all(void)
+{
+  vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); button(VB_STOP, KN); button(VB_STOP, KN); vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0); run(0.05, KN);
+}
+static void paint(int part, int a, int b)              /* two notes into a part's field, which stays */
+{
+  char id[16]; snprintf(id, sizeof id, "p%d_stay", part); vibe_wasm_param_set(param(id), (float)(FP_STAYS - 1));
+  sel_part(part); vibe_wasm_param_set(param("mode"), 4.0f); tap(3, a, 0.15); tap(4, b, 0.15); vibe_wasm_param_set(param("mode"), 0.0f);
+}
+static void hear(double secs)                          /* STOP, PLAY, and every note that goes out */
+{
+  button(VB_STOP, KN); run(0.6, KN);
+  heard_n = 0; heard_t0 = frames_done; button(VB_PLAY, KN); run(secs, KN);
+}
+static void write_down(void)                           /* what stands, for the next firmware to be held against */
+{
+  ST->M = M; ST->nh = heard_n; memcpy(ST->h, heard, sizeof heard);
+  for (int i = 0; i < FP_PARTS; i++) { ST->L[i] = PP[i].L; ST->ntakes[i] = PP[i].ntakes; ST->nev[i] = PP[i].nev; ST->paint[i] = FD[i].n; }
+}
+static int h_cmp(const void *a, const void *b) { const heard_t *x = a, *y = b; return x->note != y->note ? x->note - y->note : x->t - y->t; }
+static int loops_only(heard_t *h, int n) { int k = 0; for (int i = 0; i < n; i++) if (h[i].note < 80) h[k++] = h[i]; return k; }
+static int as_heard(double from, double *off)          /* the loops' notes are the same, each as hard, and how far apart in ms at
+                                                          most; the field's (from 80 up) are there (they go by the dice's
+                                                          phrase, which PLAY does not begin anew: s_keep.mjs holds them to it) */
+{
+  static heard_t a[4096], b[4096]; int na, nb, same;
+  memcpy(a, ST->h, sizeof a); memcpy(b, heard, sizeof b); *off = 0;
+  na = loops_only(a, ST->nh); nb = loops_only(b, heard_n); same = na == nb && na > 0 && nb < heard_n;
+  if (!same) return 0;
+  qsort(a, (size_t)na, sizeof a[0], h_cmp); qsort(b, (size_t)na, sizeof b[0], h_cmp);
+  for (int i = 0; i < na; i++) {
+    double d = fabs(b[i].t / (double)rate - a[i].t / from) * 1000.0; if (d > *off) *off = d;
+    same &= a[i].note == b[i].note && a[i].vel == b[i].vel;
+  }
+  return same;
+}
+static float kp_from_rate = 48000.0f, kp_rate = 48000.0f;   /* the rate the notes were written down at, and the next firmware's */
+static double kp_ms, kp_secs = 2.6;                    /* how far a note may be from where it was, and seconds to listen */
+
+static void k_play(void)                               /* two loops, a layer, a field; then a layer is open as the host saves */
+{
+  rate = kp_rate; vibe_wasm_init(rate); vibe_wasm_param_set(param("midi_out"), 1.0f); vibe_wasm_param_set(param("p3_sound"), 2.0f);
+  run(0.1, KN); sel_part(1);
+  button(VB_REC, KN); tap(1, 60, 0.15); tap(2, 64, 0.1); button(VB_REC, KN);
+  run(0.1, KN);
+  button(VB_REC, KN); midi3(0xE1, 0, 70); note(1, 72, 1, 0.9f); run(0.1, KN); midi3(0xE1, 0, 74); midi3(0xD1, 90, 0); run(0.1, KN); note(1, 72, 0, 0.5f); button(VB_REC, KN);
+  sel_part(2); button(VB_REC, KN); tap(5, 36, 0.2); tap(6, 43, 0.3); tap(5, 41, 0.1); button(VB_REC, KN); run(1.0, KN);
+  paint(3, 84, 91);
+  hear(kp_secs); write_down();
+  WANT(PP[0].ntakes == 2 && PP[1].L == 2 * M && FD[2].n == 2 && heard_n > 20, "played: a loop of %d frames with a layer on it, one of %d, a field of %d notes, %d notes heard", M, PP[1].L, FD[2].n, heard_n);
+  sel_part(1); button(VB_REC, KN); note(7, 79, 1, 0.8f); run(0.15, KN);
+  WANT(PP[0].state == PS_DUB && PP[0].ntakes == 3, "a third layer is open, its note held");
+  host_saves();
+  WANT(st_find(KP_NAME) >= 0 && st_find("fingerpaint.state") >= 0 && PP[0].state == PS_DUB && PP[0].ntakes == 3, "the host saves: the loops (%d bytes) and the knobs; the layer goes on", ST->f[st_find(KP_NAME)].len);
+  note(7, 79, 0, 0.5f); run(0.2, KN); button(VB_REC, KN); run(0.3, KN);
+}
+static void k_open(void)                               /* opened: stopped and silent, then all of it again; saved once more */
+{
+  double off; int ok = 1;
+  const double q = (double)kp_rate / kp_from_rate;
+  static uint8_t was[1 << 21]; int k = st_find(KP_NAME), len = ST->f[k].len;
+  memcpy(was, ST->f[k].d, (size_t)len);
+  rate = kp_rate; vibe_wasm_init(rate);
+  vibe_wasm_draw(); vibe_wasm_stage_draw();            /* (a window that is open before the first block) */
+  for (int i = 0; i < FP_PARTS; i++) ok &= fp_st.state[i] == (ST->L[i] ? PS_PLAY : PS_EMPTY) && fp_st.takes[i] == ST->ntakes[i] && fp_st.f_n[i] == ST->paint[i];
+  WANT(ok && !demo_offer(), "at %.0f Hz the screens have it before the first block, and no demo is offered", (double)rate);
+  meter0(); heard_n = 0; run(1.0, KN);
+  WANT(peak == 0.0f && !heard_n, "nothing sounds or goes out before PLAY");
+  ok = 1; for (int i = 0; i < FP_PARTS; i++) ok &= PP[i].ntakes == ST->ntakes[i] && PP[i].nev == ST->nev[i] && FD[i].n == ST->paint[i] && fabs(PP[i].L - ST->L[i] * q) <= 4.0 && (!M || !PP[i].L || PP[i].L % M == 0 || M % PP[i].L == 0);
+  WANT(ok && fabs(M - ST->M * q) <= 2.0, "every layer, touch and painted note; the first loop has %d frames (%d at %.0f Hz)", M, ST->M, (double)kp_from_rate);
+  heard_n = 0; heard_t0 = frames_done; button(VB_PLAY, KN); run(kp_secs, KN);
+  ok = as_heard(kp_from_rate, &off);
+  WANT(ok && off <= kp_ms, "PLAY: the loops' notes, the same ones, %.2f ms apart at most, and the field's (%d in all)", off, heard_n);
+  button(VB_STOP, KN); run(0.1, KN);
+  if (PP[0].ntakes > 1) {
+    int n = PP[0].ntakes; sel_part(1); button(VB_F2, KN);
+    ok = PP[0].ntakes == n - 1; button(VB_F3, KN); ok &= PP[0].ntakes == n;
+    WANT(ok, "UNDO takes the last layer away, REDO brings it back");
+  }
+  host_saves(); k = st_find(KP_NAME);
+  kp_head h; memcpy(&h, was, sizeof h);
+  if (h.sr == rate) WANT(k >= 0 && ST->f[k].len == len && !memcmp(was, ST->f[k].d, (size_t)len), "saved again: the same file, byte for byte");
+}
+static void k_short(void)                              /* over a field: a second part's loop, shorter than the first */
+{
+  rate = kp_rate; vibe_wasm_init(rate); vibe_wasm_param_set(param("midi_out"), 1.0f); vibe_wasm_param_set(param("tempo"), 148.0f);
+  run(0.1, KN); paint(3, 84, 91);
+  sel_part(1); button(VB_REC, KN); tap(1, 60, 0.3); tap(1, 64, 0.3); run(1.8, KN); button(VB_REC, KN);   /* it waits for its
+                                                          second bar line (a bar has 1.62 s), and meanwhile */
+  sel_part(2); button(VB_REC, KN); tap(2, 36, 0.05); button(VB_REC, KN); run(2.0, KN);   /* a loop of one bar is begun */
+  hear(kp_secs); write_down();
+  WANT(PP[0].L == M && PP[1].L > 0 && PP[1].L * 2 == M && FD[2].n == 2, "a first loop of %d frames, part 2's of %d, a field", M, PP[1].L);
+  host_saves();
+}
+static void k_fill(void)                               /* fifteen fingers that never rest, until the loop memory is full */
+{
+  rate = kp_rate; vibe_wasm_init(rate); run(0.05, KN); sel_part(1);
+  button(VB_REC, KN);
+  for (int c = 1; c < 16; c++) note(c, 40 + 3 * c, 1, 0.5f);
+  long b = 0;
+  for (; fp_st.ev_free > 0 && b < 60000; b++) {
+    for (int c = 1; c < 16; c++) { int v = (int)((b * 37 + c * 11) & 127); midi3(0xE0 | c, v, 60 + (v >> 4)); midi3(0xD0 | c, 127 - v, 0); midi3(0xB0 | c, 74, (v * 5) & 127); }
+    block(KN);
+  }
+  for (int c = 1; c < 16; c++) note(c, 40 + 3 * c, 0, 0.5f);
+  button(VB_REC, KN); run(0.2, KN); button(VB_STOP, KN); run(0.5, KN);
+  heard_n = 0; write_down();
+  host_saves();
+  int k = st_find(KP_NAME);
+  WANT(PP[0].nev > FP_EVMAX - 256 && k >= 0 && ST->f[k].len > (int)(PP[0].nev * sizeof(fp_ev)), "the loop memory full after %ld blocks: %d moves, a file of %d bytes", b, PP[0].nev, k < 0 ? 0 : ST->f[k].len);
+}
+static void k_fill_open(void)
+{
+  rate = kp_rate; vibe_wasm_init(rate); meter0(); run(0.2, KN);
+  WANT(peak == 0.0f && PP[0].nev == ST->nev[0] && PP[0].ntakes == ST->ntakes[0] && fp_st.ev_free < 256, "all of it is back: %d moves, room for %d more", PP[0].nev, fp_st.ev_free);
+  button(VB_PLAY, KN); meter0(); run(1.0, KN); WANT(peak > 0.01f, "and it plays (%.3f)", (double)peak);
+  sel_part(1); button(VB_F2, KN); run(0.1, KN);
+  WANT(PP[0].ntakes == 0 && !M, "undone, it is gone"); clear_all(); WANT(fp_st.ev_free == FP_EVMAX, "and the whole memory free again (%d)", fp_st.ev_free);
+}
+static void k_no_room(void)
+{
+  int k = st_find(KP_NAME), len = ST->f[k].len, w = ST->writes;
+  rate = kp_rate; vibe_wasm_init(rate); run(0.1, KN); ST->full = 1; host_saves(); ST->full = 0;
+  WANT(ST->writes > w && st_find(KP_NAME) == k && ST->f[k].len == len && strstr(toast, "NO ROOM"), "a store with no room: it says so, the file there stays");
+}
+static void put_file(const void *d, int len) { ST->n = 1; strcpy(ST->f[0].name, KP_NAME); memcpy(ST->f[0].d, d, (size_t)len); ST->f[0].len = len; }
+static void k_later(void)                              /* a later version's: not opened, not lost, until something new is played */
+{
+  char f[64]; memset(f, 7, sizeof f); memcpy(f, "FLP2", 4); put_file(f, sizeof f);
+  rate = kp_rate; vibe_wasm_init(rate); run(0.2, KN);
+  WANT(!M && !PP[0].ntakes && strstr(toast, "LATER VERSION"), "a later version's file is not opened, and it says so");
+  host_saves(); int k = st_find(KP_NAME);
+  WANT(k >= 0 && ST->f[k].len == (int)sizeof f && !memcmp(ST->f[k].d, f, sizeof f), "the host saves: that file stays as it was");
+  sel_part(1); button(VB_REC, KN); tap(1, 60, 0.3); button(VB_REC, KN); host_saves(); k = st_find(KP_NAME);
+  WANT(k >= 0 && !memcmp(ST->f[k].d, "FLP1", 4), "a loop played since takes its place");
+  clear_all(); host_saves(); WANT(st_find(KP_NAME) < 0, "everything cleared: the file is gone");
+}
+static int one_loop(uint8_t *b, float sr, int32_t L)   /* a file with one loop of L frames, a note in it */
+{
+  kp_head h; memset(&h, 0, sizeof h); int at = (int)sizeof h;
+  kp_loop r = { L, 1, 1, 2, 0 }; take_t t; memset(&t, 0, sizeof t); t.nlaps = 1; t.nev = 2; kp_lap l = { 0, 2, 0, 0 };
+  fp_ev e[2]; memset(e, 0, sizeof e);
+  memcpy(b + at, &r, sizeof r); at += (int)sizeof r; memcpy(b + at, &t, sizeof t); at += (int)sizeof t; memcpy(b + at, &l, sizeof l); at += (int)sizeof l;
+  memcpy(b + at, e, sizeof e); at += (int)sizeof e;
+  h.magic = KP_MAGIC; h.bytes = (uint32_t)at; h.sr = sr; h.len = L; h.parts = 1;
+  memcpy(b, &h, sizeof h); memcpy(kp_b, b, (size_t)at); h.sum = kp_sum(at); memcpy(b, &h, sizeof h);
+  return at;
+}
+static void k_long(void)                               /* 187 s at 48 kHz are too many frames at 96 kHz: left alone there */
+{
+  uint8_t f[512]; int n = one_loop(f, 48000.0f, 9000000); put_file(f, n);
+  rate = kp_rate; vibe_wasm_init(rate); run(0.1, KN); int fits = rate < 80000.0f, k;
+  WANT(fits ? M == (int32_t)(9000000 * (double)rate / 48000.0 + 0.5) : !M && strstr(toast, "TOO LONG") != 0, "a loop of 187 s at %.0f Hz: %s", (double)rate, fits ? "it is there" : "too long, and it says so");
+  host_saves(); k = st_find(KP_NAME);
+  WANT(k >= 0 && (rate == 44100.0f) == (memcmp(ST->f[k].d, f, (size_t)n) != 0), "the host saves: %s", rate == 44100.0f ? "in this rate's frames" : "the file stays as it was");
+}
+static uint32_t kp_seed;
+static int kp_spoil(uint8_t *b, int n)                 /* a file spoilt: bytes changed, cut, longer; mostly with its checksum right again */
+{
+  int how = (int)(rnd() % 10u), k = 1 + (int)(rnd() % 4u);
+  if (how == 0) n = (int)(rnd() % (uint32_t)n); else if (how == 1) { int m = (int)(rnd() % 400u); for (int i = 0; i < m; i++) b[n + i] = (uint8_t)rnd(); n += m; }
+  else while (k--) {
+    int at = how < 5 ? 12 + (int)(rnd() % (sizeof(kp_head) + sizeof(kp_loop) + 60u)) : 12 + (int)(rnd() % (uint32_t)(n - 12));
+    if (at >= n) continue;
+    if (rnd() & 1u) b[at] = (uint8_t)rnd(); else { static const uint32_t V[8] = { 0, 1, 0xFFFFFFFFu, 0x7FFFFFFFu, 0x80000000u, 0x7FC00000u, 0x00FFFFF0u, 64 }; if ((at &= ~3) + 4 <= n) memcpy(b + at, &V[rnd() & 7u], 4); }
+  }
+  if (n >= (int)sizeof(kp_head) && rnd() % 8u) { uint32_t v = (uint32_t)n; memcpy(b + 4, &v, 4); memcpy(kp_b, b, (size_t)n); v = kp_sum(n); memcpy(b + 8, &v, 4); }
+  return n;
+}
+static void k_wild_open(void)                          /* one of them that still passes for whole: it is opened and played with */
+{
+  rate = 44100.0f; vibe_wasm_init(rate); vibe_wasm_draw(); vibe_wasm_stage_draw(); run(0.05, KN);
+  button(VB_PLAY, KN); run(0.4, KN);
+  for (int p = 1; p <= FP_PARTS; p++) { sel_part(p); button(VB_REC, KN); tap(p, 50 + p, 0.05); button(VB_REC, KN); }
+  run(0.3, KN); host_saves();
+  for (int p = 1; p <= FP_PARTS; p++) { sel_part(p); for (int k = 0; k < 3; k++) button(VB_F2, KN); button(VB_F3, KN); }
+  button(VB_STOP, KN); button(VB_PLAY, KN); run(0.2, KN); clear_all(); host_saves();
+  kp_head h; memset(&h, 0, sizeof h); int k = st_find(KP_NAME); if (k >= 0) memcpy(&h, ST->f[k].d, sizeof h);
+  if (h.parts || M) WANT(0, "spoilt file %u: a loop or a field that cannot be cleared (%d)", kp_seed, M);   /* (a latch may be left) */
+}
+static int t_keep(const char *what)
+{
+  static uint8_t good[1 << 21], bad[(1 << 21) + 400];
+  ST = mmap(0, sizeof *ST, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (ST == MAP_FAILED) return fail("no memory to share");
+  if (!strcmp(what, "full")) { apart(k_fill); apart(k_fill_open); }
+  else apart(k_play);
+  int k = st_find(KP_NAME); if (k < 0) return fail("nothing was saved");
+  int n = ST->f[k].len; memcpy(good, ST->f[k].d, (size_t)n);
+  if (!strcmp(what, "project")) {
+    apart(k_open);
+    printf("keep: a loop shorter than the first\n"); memset(ST, 0, sizeof *ST); kp_secs = 3.6; apart(k_short); apart(k_open);
+    printf("keep: what must not be lost\n"); apart(k_no_room); apart(k_later);
+    static const float LR[3] = { 48000.0f, 96000.0f, 44100.0f };
+    for (int i = 0; i < 3; i++) { kp_rate = LR[i]; apart(k_long); }
+  } else if (!strcmp(what, "rates")) {
+    static const float R[5] = { 44100.0f, 96000.0f, 192000.0f, 22050.0f, 48000.0f };
+    for (int i = 0; i < 5; i++) { kp_rate = R[i]; kp_ms = 1010.0 * (KN / kp_rate + KN / 48000.0); apart(k_open); }   /* (MIDI OUT has a
+                                                          note at its block's start: a block of either rate) */
+  } else if (!strcmp(what, "spoilt")) {
+    int whole = 0, opened = 0;
+    for (kp_seed = 0; kp_seed < 20000u; kp_seed++) {
+      xs = 0x9E3779B9u ^ (kp_seed * 2654435761u); if (!xs) xs = 1;
+      memcpy(bad, good, (size_t)n);
+      int m = kp_spoil(bad, n); int32_t most; kp_head h;
+      if (m < (int)sizeof h) continue;
+      memcpy(kp_b, bad, (size_t)m); memcpy(&h, bad, sizeof h);
+      if (!kp_whole(&h, m, &most)) continue;
+      whole++;
+      if (whole % 300 == 0 && opened < 20) { opened++; put_file(bad, m); apart(k_wild_open); }
+    }
+    printf("keep: 20000 spoilt files, %d of them whole all the same, %d of those opened and played with\n", whole, opened);
+    if (opened < 15) return fail("too few of the spoilt files were opened");
+  }
+  return kp_bad ? fail("a project did not come back as it was left") : 0;
+}
+
 int main(int argc, char **argv)
 {
   const char *what = argc > 1 ? argv[1] : "";
@@ -525,7 +801,8 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
   else if (!strcmp(what, "clk") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_clk(atoi(argv[3])); }
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block>\n");
+  else if (!strcmp(what, "keep") && argc > 2) r = t_keep(argv[2]);
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block> | keep project, rates, full or spoilt\n");
   if (!r && rear_bad) r = fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");   /* (every case: 1.6's rear) */
   return r;
 }

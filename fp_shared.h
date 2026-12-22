@@ -62,6 +62,17 @@ extern volatile int32_t fpv_clk;                                 /* what CLK IN 
                                                                     leads, 2 it holds the loops, 3 the loops keep their own
                                                                     tempo (it is more than 3 % away from it) */
 extern volatile float fpv_clk_bpm;                               /* its tempo */
+/* what was played stays with a project (fp_keep.h; 1.9.1): the loops, the fields' paint, and what main.c adds to them */
+typedef struct {
+  int32_t theirs, demo;                                          /* fpv_theirs; the demo whose loops these are (0: none) */
+  uint32_t fx, xy;                                               /* the latched effects; the FX PAD's latched zones, */
+  float xyz[FP_XY][3];                                           /*   and where each stays */
+} fp_kept;
+int  fpv_keep_save(const fp_kept *k);                            /* control flow, in VIBE_EV_SAVE alone (no block runs): 0 = it is
+                                                                    in the store, -1 = no room (k 0: nothing is kept) */
+int  fpv_keep_load(fp_kept *k);                                  /* in vibe_on_init alone: 1 = loops or paint are back, 0 = none (k
+                                                                    may have latches), -1 = the loops are too long for this
+                                                                    sample rate, -2 = a later version's */
 /* the MIDI queue has one writer at a time: MIDI OUT's notes go from the audio flow, the Lightpad's SysEx from the control
    flow. Each takes the queue only for the moment it writes, and neither ever waits: refused, it tries again later. */
 int  fpv_midi_take(void);                                        /* 1: the queue is this flow's until fpv_midi_give */

@@ -15,7 +15,8 @@ for c in "rate 48000 128" "rate 44100 127" "rate 96000 256" "rate 192000 255" "r
          "rate 768000 256" "rate 8000 1" "nan" "sysex" "midiout 256 7" "midiout 256 2" "midiout 128 5" \
          "live 48000 128" "live 44100 127" "live 96000 256" "live 192000 64" "live 768000 256" "live 8000 7" \
          "clk 48000 128" "clk 44100 127" "clk 96000 256" "clk 192000 64" "clk 22050 255" "clk 8000 1" \
-         "demos 48000 128" "demos 44100 127" "demos 96000 256"; do
+         "demos 48000 128" "demos 44100 127" "demos 96000 256" \
+         "keep project" "keep rates" "keep full" "keep spoilt"; do
     ASAN_OPTIONS=detect_leaks=0 "$OUT" $c
 done
 PK="${TMPDIR:-/tmp}/fingerpaint-host-packs"                 # the test pack and a pack of broken files, through the loader

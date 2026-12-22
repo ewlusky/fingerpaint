@@ -210,8 +210,8 @@ and the field plays on by itself, a step at a time (**RATE**, 1/4 to 1/32), by d
 note it plays. The field listens to how you played: notes played one after another are a line, and it goes on from
 the notes it has just played the way you went on from them, joining your steps in new ways rather than playing the
 line back; notes struck together are a chord, and from those it picks by weight, the ones you leaned on most often. Paint fades over **STAY** (1 to 16 bars, or ALWAYS) unless you play it
-again. On the display and the stage the painted notes glow on their pads, as bright as they are heavy; the one that
-sounds flares. Before there is a loop the field goes by SETUP's **Tempo**; after, by the loops' clock.
+again. **STOP** lays a field to rest and its paint waits, until PLAY or until you paint on. On the display and the stage
+the painted notes glow on their pads, as bright as they are heavy; the one that sounds flares. Before there is a loop the field goes by SETUP's **Tempo**; after, by the loops' clock.
 **REC writes the field down**: a layer recorded while it plays gets its notes as they were heard, and the loop plays on
 in its place (a first loop over a field is whole bars of its tempo). **F6 CLEAR** twice on a part with a field and a
 loop takes the field and leaves the loop; again empties the part. **SHIFT + STOP** twice clears every loop and field.
@@ -244,7 +244,10 @@ number gives the same result every time round.
 - Playing part: press = a new **layer** on top, press again to end it. Up to eight layers a part.
 - **Hold** the loop button a second (or **F2 UNDO**): the last layer comes off. **F3 REDO** brings it back.
 - **F4 MUTE** (or SHIFT + REC): the part goes quiet and keeps its place. **F6 CLEAR** twice: the part is empty again.
-- **STOP** stops everything, **PLAY** starts all loops together. **SHIFT + STOP** twice clears every loop and field.
+- **STOP** stops everything, the fields too; **PLAY** starts all of it together. **SHIFT + STOP** twice clears every loop
+  and field.
+- **A DAW's project keeps what you played**, with the sounds and the knobs: every loop with its layers, the fields' paint,
+  what is latched. It comes back stopped, and PLAY or the DAW's start goes on with it.
 - **After rec** (FX page, SHIFT held): PLAY, or DUB to keep layering until you press again.
 - A loop is made of moves, not sound: change a part's sound, tone or octave afterwards and the loop plays with it.
 - Layers land where you heard them, also when the sound card is slow (the host's output latency is taken off).
@@ -570,7 +573,12 @@ a browser runs any sound, `held()` in the scenario; PLAY, the display's button, 
 pressed twice in a hurry, and the demo plays; a key in its first loop, one in its second; the buttons gone once it has
 sounded), `s_demos` (the second and the third demo, by SHIFT + PLAY and by both buttons: four chords reached by gliding, the
 kit in time, each demo's sounds, knobs and mix), `s_demos_theirs` (a take of the player's beside a demo's loops: SHIFT + PLAY
-leaves them, and what to try goes away as it is tried), `s_levels` (every sound as loud as the next). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+leaves them, and what to try goes away as it is tried), `s_levels` (every sound as loud as the next), `s_keep` (a DAW's
+project: two parts' loops, a layer, a field, a latched zone and a latched HIPASS, saved while they play and opened afresh:
+silence until PLAY, then every note where it was and as loud; undone, brought back, cleared, and a demo that is not kept),
+`s_keep_host` (the same against a DAW's transport, which starts in the middle of another bar), `s_rest` (STOP and a field
+without a loop: silence, the paint kept, what wakes it and what does not). `S.lightpad()` is the pretend pad: it takes
+setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -579,7 +587,9 @@ sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held 
 1 to 256 frames; a host's broken numbers (NaN and infinite velocities, encoder turns and pointer places); SysEx of
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
 host must hold exactly the notes FINGERPAINT believes it sent; the second and the third demo from their first step to their
-last, a loop left in every part (`demos`); and the pack loader (`packs`), with a media host of its
+last, a loop left in every part (`demos`); a DAW's project (`keep`), saved by one firmware and opened by the next: a loop
+shorter than the first, five sample rates one after the other, a loop memory that is full, a store that is full, a later
+version's file, and twenty thousand damaged ones; and the pack loader (`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
 `.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
 infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played; and CLK IN (`clk`) at 8 kHz to
@@ -594,8 +604,12 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 - The four parts share 204,800 moves. A normal loop uses a few hundred. When the memory is full the take closes by
   itself and the display says so.
 - A note's end comes without its speed on this platform, so LIFT is read from the pressure just before the finger left.
-- Loops and fields are not saved with the project yet; the sounds, levels and settings are (by name, so a later
-  version still finds them; a damaged file is not read at all), and so are LIVE's takes.
+- **A DAW's project** (or a preset) in the VIBE FM plugin keeps the loops, the layers, the fields' paint, the latched
+  effects and zones, LIVE's takes, and the sounds, levels and settings (these by name, so a later version still finds
+  them). It opens on any sample rate, with the first loop where it lay in the song, and nothing sounds before PLAY, the
+  DAW's start or a note. Left out are a layer that is still being recorded, what REDO could bring back, and a demo that
+  is still playing. A damaged file is not read at all. A web browser never says that it saves: there the loops and the
+  knobs begin afresh with every visit.
 - Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
   half the voices go to a second core where the host has one. Above 192 kHz it plays too: the room is smaller there
   and long echo times halve (the engine's lines are 192 kHz long).
@@ -607,6 +621,16 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.9.1** (a test build, not released): a DAW's project keeps what you played, and STOP is silence.
+
+- **Loops, layers, fields and latched effects come back with the project.** It kept the sounds, the knobs and LIVE's
+  takes, and what was played with them was gone when the song was opened again. Now all of it is there, stopped, to be
+  played, layered on, undone and cleared as before; also when the project opens at another sample rate, and against
+  the DAW's bars every note falls on the beat it had.
+- **STOP stops a field that plays with no loop, too.** It went on until its paint had faded, with STAY at ALWAYS for ever,
+  also after the DAW had stopped; and a field that was quiet began by itself when the last loop was cleared. Now the paint
+  waits, and PLAY, the DAW's start or a painted note goes on with it.
 
 **What is new in 1.9.0** (a test build, not released): three demos, and every sound as loud as the next.
 

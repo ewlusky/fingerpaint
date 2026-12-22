@@ -53,8 +53,25 @@ static void cmds_in(void)                            /* into the engine's own qu
   cqr = r;
 }
 
+/* ================================================================ a field at rest (1.9.1) ======================== */
+/* With no loop recorded a field plays on by itself, and STOP did not stop it, though the manual says it stops everything.
+   Now STOP lays the fields to rest: they keep their paint (it does not fade meanwhile) until PLAY, REC, the host's start
+   or a note painted. So does a project's start: what it brings back waits. Loops that are stopped keep the fields quiet as
+   they did. (To the engine a resting field is a muted part's: what is played by hand sounds all the same.) */
+static int field_rest;
+static void rest_in(void)                            /* after everything this block does is asked for */
+{
+  for (int k = 0; k < aqn; k++) {
+    const fp_cmd *c = &aq[k];
+    if (c->cmd == C_STOP) field_rest = 1;
+    else if (c->cmd == C_PLAY || c->cmd == C_REC || (c->cmd == C_ON && ((int)c->w & ON_PAINT))) field_rest = 0;
+  }
+  if (field_rest) for (int i = 0; i < FP_PARTS; i++) { fp_prm.part[i].mute = 1; fp_prm.part[i].stay = FP_STAYS - 1; }
+}
+
 /* ================================================================ the demo (PLAY with nothing recorded) ========== */
 #include "fp_demo.h"
+#include "fp_keep.h"
 #define FP_DEMO_BLOCK 64                             /* frames a block while the demo plays: its touches land within 1.5 ms */
 
 /* ================================================================ the knobs: the host's parameters -> fp_prm ===== */
@@ -490,12 +507,14 @@ static void render(int want, int pend, int at)
   demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
   fp_fx_mask = fpv_fx | dm_fx;                       /* (1.9: the hands' effects and the demo's) */
   cmds_in();
+  rest_in();
   fp_block_begin(n);
   clk_after(n);
   vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */
   fp_block_voices(0, FP_VSPLIT, 0);
   vibe_jobs_wait();
   fp_block_end(ob_l, ob_r);
+  if (field_rest) for (int i = 0; i < FP_PARTS; i++) fp_st.f_step[i] = -1;
   ob_n = n; ob_pos = 0;
   mo_run(n, at);
 }
