@@ -41,6 +41,10 @@ What it holds the build to:
   fill     (1.7) a fill: asked for while a kit plays a loop, that kit plays one of seven figures from there to the next
            bar line in place of its loop, on the loop's own beat and in its swing, louder as it goes, a crash on the
            "one", the other parts playing on; a section asked for brings one; called off, the loop is back
+  play     (1.7.1) PLAY while the first loop is being recorded closes it (no phrase in it), over loops with no note in
+           them it is the phrase; STOP is silence whatever effect is locked, and PLAY after it is heard; a finger down
+           while the pad is being linked does not hang
+  hands    (1.7.1) 120 players who press, turn and slide anything for 20 seconds, then stop (fm1/test/randomtest.c)
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
            layer as it was heard, makes a first loop whole bars, and FX + REC takes the field first and the loop second
@@ -2380,7 +2384,97 @@ def check_fill():
     ok(len(one) == 1 and one[0] < F_TOP * 256 + 6 * bar, "fill: and the loop's early \"one\" is heard after it", "%s" % one)
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room), ("fill", check_fill)]
+# ---------------------------------------------------------------------------------- PLAY, STOP and random hands ----
+def part_now(st, p=0):
+    """a "st" line's part -> state, events"""
+    f = st[11 + 6 * p:]
+    return int(f[0]), int(f[3])
+
+
+def check_play():
+    """(1.7.1) PLAY while the first loop is recorded, over loops with no note in them, and what STOP lets go of"""
+    glass = ["set sound0 %d" % ix("GLASS KEYS"), "set echo 0", "set reverb 0", "tap PART1", "wait 30"]
+    hit = ["key 7 100", "wait 200", "key 7 0"]
+
+    # in a first take PLAY closes it and it plays: before, the phrase began and was recorded
+    a, tr = run(glass + ["tap REC", "wait 5"] + hit + ["wait 1300", "mark play", "tap PLAY", "wait 4s", "print st", "mark stop", "tap PLAY",
+                         "wait 4s", "print st", "mark end"], "play_take")
+    m = marks(tr)
+    st, off = lines(tr, "st")
+    ok(part_now(st) == (2, int(st[14])) and int(st[14]) > 0 and int(st[3]) == 1 and int(st[5]) > SR and not [f for f, _, _ in notes(tr, "T") if f >= m["play"]]
+       and len([1 for f, _, _ in notes(tr, "L") if m["play"] <= f < m["stop"]]) >= 2,
+       "play: PLAY in a first take closes it and it plays round, no phrase in it", "%s" % st)
+    ok(int(off[3]) == 0 and rms(a[m["end"] - SR // 2:m["end"]]) < 1e-4, "play: and PLAY again stops it")
+
+    # nothing played yet: no loop, no phrase
+    _, tr = run(glass + ["tap REC", "wait 1500", "tap PLAY", "wait 2s", "print st"], "play_none")
+    st = lines(tr, "st")[0]
+    ok(part_now(st) == (0, 0) and int(st[5]) == 0 and not notes(tr, "T"), "play: PLAY in a first take with nothing played leaves no loop", "%s" % st)
+
+    # REC twice with nothing played is a length, and nothing to play: PLAY, stopped, is the phrase
+    _, tr = run(glass + ["tap REC", "wait 1500", "tap REC", "wait 500", "tap PLAY", "wait 300", "mark play", "tap PLAY", "wait 3s", "print st"], "play_hollow")
+    ok(len([1 for f, _, _ in notes(tr, "T") if f >= marks(tr)["play"]]) > 6, "play: over loops with no note in them PLAY is the phrase, not silence")
+
+    # over a field a take closes on its bar: PLAY before that stops, and the loop is there
+    painted = glass + ["set mode 4", "wait 20", "key 7 100", "key 11 100", "wait 200", "key 7 0", "key 11 0", "set mode 0", "wait 20", "tap PART2", "wait 20"]
+    _, tr = run(painted + ["tap REC", "wait 5"] + hit + ["wait 900", "tap PLAY", "wait 300", "print st", "tap PLAY", "wait 300", "print st",
+                           "tap PLAY", "mark again", "wait 5s", "print st"], "play_field")
+    a1, a2, a3 = lines(tr, "st")
+    ok(part_now(a1, 1)[0] == 1 and part_now(a2, 1)[0] == 2 and int(a2[3]) == 0 and int(a3[3]) == 1
+       and [1 for f, _, _ in notes(tr, "L", 1) if f >= marks(tr)["again"]] and not notes(tr, "T", 0)[2:],
+       "play: a take that waits for its bar: PLAY closes it, PLAY again stops, PLAY plays it", "%s / %s" % (a1, a2))
+
+    # REC that waits for the bar of an arp: PLAY calls it off
+    _, tr = run(glass + ["set arp0 1", "key 7 100", "wait 700", "tap REC", "wait 100", "tap PLAY", "wait 3s", "print st", "key 7 0"], "play_wait")
+    st = lines(tr, "st")[0]
+    ok(part_now(st)[0] == 0 and len([1 for _, n, _ in notes(tr, "T")]) > 10 and len({n for _, n, _ in notes(tr, "T")}) == 1,
+       "play: REC that waits for the bar: PLAY calls it off, and no phrase begins", "%s, notes %s" % (st, sorted({n for _, n, _ in notes(tr, "T")})))
+
+    # STOP is silence: a locked effect that holds a sound is let go, the others stay for the next PLAY; the tape runs again
+    names = ["REPEAT 1", "REPEAT 1/2", "REPEAT 1/4", "RISE", "REVERSE", "TAPE STOP", "HALF", "DOUBLE", "WOBBLE", "CRUSH", "LOWPASS", "HIPASS",
+             "GATE", "PUMP", "ECHO", "FREEZE"]
+    holds = (0, 1, 2, 3, 7, 15)
+    loop = glass + ["tap REC", "wait 5"] + hit + ["wait 300", "key 11 100", "wait 200", "key 11 0", "wait 300", "tap REC", "wait 700"]
+    bad = []
+    for i in range(16):
+        a, tr = run(loop + ["lock %d 1" % i, "wait 900", "print fx", "mark stop", "tap PLAY", "wait 6s", "print fx", "mark play", "tap PLAY", "wait 2s", "mark end",
+                            "print fx"], "play_lock")
+        m = marks(tr)
+        l = [int(x[5], 16) for x in lines(tr, "fx")]
+        want = 0 if i in holds else 1 << i
+        tail, heard = db(rms(a[m["play"] - SR // 2:m["play"]])), db(rms(a[m["play"]:m["end"]]))
+        if l[0] != 1 << i or l[1] != want or l[2] != (0 if i == 5 else want) or tail > -70 or heard < -45:
+            bad.append("%s: locked %s, %.0f dB after STOP, %.0f dB after PLAY" % (names[i], l, tail, heard))
+    ok(not bad, "play: STOP is silence with any of the sixteen effects locked, those that hold a sound let go, and PLAY is heard", "; ".join(bad))
+    a, tr = run(loop + ["set mode 5", "set xy1 1", "wait 20", "midi 0x91 61 100", "midi 0xD1 100 0", "wait 60", "midi 0x81 61 0", "wait 60", "midi 0x91 61 100",
+                        "midi 0xD1 100 0", "wait 300", "midi 0x81 61 0", "wait 900", "print xy", "tap PLAY", "wait 6s", "mark end", "print xy"], "play_xy")
+    on = [int(x[11]) for x in lines(tr, "xy")]
+    ok(on == [2, 0] and rms(a[marks(tr)["end"] - SR // 2:]) < 1e-4, "play: the FX PAD's latched REPEAT goes with STOP too", "%s" % on)
+
+    # a note ends the way it began: a pad in single-channel mode, a finger down while the FM-1 still asks it who it is
+    _, tr = run(["set sound0 %d" % ix("SWELL PAD"), "wait 100", "midi 0x90 60 100", "wait 200", "set pad_link 1", "pad 0x80 60 0", "wait 4s", "print voices",
+                 "pad 0x90 62 100", "wait 200", "print voices", "pad 0x80 62 0", "wait 4s", "print voices"], "play_link")
+    v = [int(x[2]) for x in lines(tr, "voices")]
+    ok(v == [0, 1, 0], "play: a finger down while the pad is being linked: its note ends", "%s" % v)
+
+
+def check_hands():
+    """(1.7.1) players who press, turn and slide anything, then let go and stop: fm1/test/randomtest.c, under the
+    compiler's address and undefined-behaviour checkers"""
+    cc = os.environ.get("CC", "cc")
+    prog = os.path.join(OUT, "randomtest")
+    cmd = [cc, "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-DFP_TEST_TRACE", "-o", prog, os.path.join(HERE, "randomtest.c"),
+           os.path.join(APP, "fpm_engine.c"), os.path.join(APP, "fpm_play.c"), "-lm"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        ok(False, "hands: the random player builds", r.stderr[-400:])
+        return
+    four = [subprocess.Popen([prog, str(1 + 30 * k), "30", "20"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for k in range(4)]
+    said = [p.communicate()[0] for p in four]
+    ok(not any(p.returncode for p in four), "hands: 120 players press anything for 20 s; STOP is silence, no bad number, no hang", "\n".join(said)[-1500:])
+
+
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room), ("fill", check_fill), ("play", check_play), ("hands", check_hands)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

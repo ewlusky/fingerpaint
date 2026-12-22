@@ -121,6 +121,23 @@ static void fx_hold(int src, int i, int down)
   fx_publish();
 }
 
+/* (1.7.1) A locked effect that holds a piece of sound went on with it after STOP, for as long as it was locked: the three
+   REPEATs, RISE, DOUBLE and FREEZE, and the FX PAD's REPEAT. STOP is silence: it lets go of those, unless a hand holds
+   them. The others (a filter, CRUSH, GATE ..) stay on for the next PLAY. TAPE STOP stands, and PLAY after it was silent:
+   PLAY lets the tape run. */
+#define FX_TAPE 5
+#define FX_HOLDS (1u << 0 | 1u << 1 | 1u << 2 | 1u << 3 | 1u << 7 | 1u << 15)
+static void xz_unlatch(uint32_t which);
+static void latches_go(uint32_t fx, int zones)       /* zones: the FX PAD's REPEATs too */
+{
+  uint32_t was = fx_latch, z = 0;
+  fx_latch &= ~fx;
+  for (int i = 0; i < FP_FX; i++) if (was >> i & 1u && fx >> i & 1u) fx_was_up[i] = 0;   /* (its key's next tap is a first one) */
+  for (int i = 0; zones && i < FP_XY; i++) if (fp_prm.xy_kind[i] == XY_REPEAT) z |= 1u << i;
+  if (z) xz_unlatch(z);
+  if (fx_latch != was) fx_publish();
+}
+
 /* ================================================================ the loop buttons ================================ */
 static int memory_short(void) { return fp_st.ev_free < 2 * FP_EV_CHUNK; }
 static void mute_toggle(int t) { int m = !fp_prm.part[t].mute; fp_prm.part[t].mute = m; say(m ? SAY_MUTED : SAY_UNMUTED, t); }
@@ -142,6 +159,7 @@ static void part_cycle(int t)
   }
   if (st == PS_EMPTY && rec_bar(t)) { say(SAY_REC_BAR, t); return; }
   if (fp_prm.part[t].mute) fp_prm.part[t].mute = 0;
+  if (!fp_st.running) latches_go(1u << FX_TAPE, 0);  /* (1.7.1: the loops begin: the tape runs again) */
   fp_send_audio(C_REC, t, 0, 0, 0, 0);
 }
 static void part_undo(int t)
@@ -162,13 +180,31 @@ static void part_clear(int t)                          /* the field first, when 
   fp_send_audio(C_CLEAR, t, paint && loop, 0, 0, 0);
   say(paint ? SAY_FIELD_CLEARED : SAY_PART_CLEARED, t);
 }
+static int nothing_in(void)                            /* (1.7.1) no loop has a note in it, and no field is painted. (In an
+                                                         emptied section, with loops in another, PLAY runs their clock) */
+{
+  if (fp_st.sec_has & ~(1 << (fp_st.sec & 3))) return 0;
+  for (int t = 0; t < FP_PARTS; t++) if (fp_st.events[t] > 0 || fp_st.f_n[t] > 0) return 0;
+  return 1;
+}
 static void play_stop(void)                            /* PLAY: the phrase stops; the loops stop, or play from the top;
                                                          with no loop, the phrase plays (1.6) */
 {
-  if (phrase_on) { phrase_stop(); say(SAY_PHRASE, 0); }
-  else if (fp_st.running && fp_st.master_len > 0) { fp_send_audio(C_STOP, 0, 0, 0, 0, 0); say(SAY_STOP, 0); }
-  else if (fp_st.master_len > 0) { fp_send_audio(C_PLAY, 0, 0, 0, 0, 0); say(SAY_PLAY, 0); }
-  else { phrase_go(); say(SAY_PHRASE, 1); }
+  int take = -1, closing = 0;                          /* (1.7.1) the first loop is being recorded: there is none to stop yet, */
+  if (fp_st.master_len <= 0)
+    for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] == PS_REC) { if (fp_st.target[t] > 0) closing = 1; else take = t; }
+  if (phrase_on) { phrase_stop(); latches_go(FX_HOLDS, 1); say(SAY_PHRASE, 0); }
+  else if (fpp_st.rec_wait) { int t = fpp_st.rec_wait - 1; fpp_st.rec_wait = 0; say(SAY_TAKE_CANCELLED, t); }
+  else if (take >= 0) {                                /*   and the phrase began, and went into the loop. PLAY closes the
+                                                         take, as its own button does, and it plays (at its bar's end
+                                                         over a field or an arp; PLAY before that: it stops); with
+                                                         nothing played yet there is no loop */
+    if (fp_st.events[take]) { fp_send_audio(C_REC, take, 0, 0, 0, 0); say(SAY_PLAY, 0); }
+    else { fp_send_audio(C_UNDO, take, 0, 0, 0, 0); latches_go(FX_HOLDS, 1); say(SAY_TAKE_CANCELLED, take); }
+  }
+  else if (closing || (fp_st.running && fp_st.master_len > 0)) { fp_send_audio(C_STOP, 0, 0, 0, 0, 0); latches_go(FX_HOLDS, 1); say(SAY_STOP, 0); }
+  else if (fp_st.master_len > 0 && !nothing_in()) { latches_go(1u << FX_TAPE, 0); fp_send_audio(C_PLAY, 0, 0, 0, 0, 0); say(SAY_PLAY, 0); }
+  else { latches_go(1u << FX_TAPE, 0); phrase_go(); say(SAY_PHRASE, 1); }
 }
 /* (1.6) the loops' section, A to D: at once while the loops are stopped, at the next bar line while they play. One that
    never had a loop starts as a copy of the one that is on; one that was emptied stays empty (the screen says which).
@@ -602,9 +638,9 @@ static void xz_lift(int ch)
   xz_own[z] = -1;
   if ((xz_latch >> z) & 1u) { fp_xy[z].z = xz_zp[z]; fp_xy[z].on = 2; } else fp_xy[z].on = 0;
 }
-static void xz_unlatch(void)                         /* FX alone, or everything let go hard: no zone stays */
+static void xz_unlatch(uint32_t which)               /* FX alone, or everything let go hard: no zone stays (1.7.1: STOP, some) */
 {
-  for (int z = 0; z < FP_XY; z++) if ((xz_latch >> z) & 1u) { xz_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0; }
+  for (int z = 0; z < FP_XY; z++) if ((xz_latch & which) >> z & 1u) { xz_latch &= ~(1u << z); if (xz_own[z] < 0) fp_xy[z].on = 0; }
   fpp_st.xy_latch = xz_latch;
 }
 /* (from where the finger landed: a pad of the 5 x 5 is about 25 steps of the slide controller high; a little more than
@@ -706,7 +742,7 @@ static void release_all(int hard)
   xp_ch = -1;
   surface_reset();
   fx_src[FS_KEYS] = 0;
-  if (hard) { fx_latch = 0; xz_unlatch(); }
+  if (hard) { fx_latch = 0; xz_unlatch(~0u); }
   fx_publish();
 }
 static void link_lost(void)
@@ -725,6 +761,14 @@ static int is_surface(int ch) { int m = fpp_set.mpe; return from_pad || m == 1 ?
    app sends every finger on channel 1, and that must still glide, press and slide (its glide, press and slide then
    move every note it holds). FINGERPAINT asks it for MPE anyway (fpm_pad.c). */
 void fpp_midi_pad(int status, int d1, int d2) { from_pad = 1; fpp_midi(status, d1, d2); from_pad = 0; }
+/* (1.7.1) A note ends the way it began. A finger that was down on a pad in single-channel mode while the link was still
+   asking the pad who it is began as a keyboard's note; its end came as a finger's, found no finger, and the note hung */
+static int note_surf(int ch, int note, int down)
+{
+  int surf = is_surface(ch), finger = fdown[ch][note >> 3] >> (note & 7) & 1;
+  if (down || finger == surf) return surf;
+  return finger ? 1 : ct_find(SRC_KEYB, ch, note) < 0;
+}
 void fpp_midi(int status, int d1, int d2)
 {
   int st = status & 0xF0, ch = status & 15;
@@ -736,7 +780,7 @@ void fpp_midi(int status, int d1, int d2)
   if (st == 0x90 || st == 0x80) {
     int down = st == 0x90 && d2 > 0;
     float vel = (float)d2 * (1.0f / 127.0f);
-    if (is_surface(ch)) surf_note(ch, d1, down, down ? vel : st == 0x80 ? vel : 0.0f);
+    if (note_surf(ch, d1, down)) surf_note(ch, d1, down, down ? vel : st == 0x80 ? vel : 0.0f);
     else keyb_note(ch, d1, down, vel);
     fpp_st.fingers = fingers;
     return;
@@ -909,7 +953,7 @@ static void button(int b, int down)
     if (down) { fxbtn = 1; fx_used = 0; fx_t0 = now; }
     else {
       fxbtn = 0;
-      if (!fx_used && now - fx_t0 < (uint32_t)(int32_t)(SR * 0.5f) && (fx_latch || xz_latch)) { fx_latch = 0; xz_unlatch(); fx_publish(); say(SAY_FX_OFF, 0); }   /* FX alone: the latched effects go (the FX PAD's too) */
+      if (!fx_used && now - fx_t0 < (uint32_t)(int32_t)(SR * 0.5f) && (fx_latch || xz_latch)) { fx_latch = 0; xz_unlatch(~0u); fx_publish(); say(SAY_FX_OFF, 0); }   /* FX alone: the latched effects go (the FX PAD's too) */
     }
     fpp_st.fx_shift = fxbtn;
     break;

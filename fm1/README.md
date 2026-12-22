@@ -53,7 +53,7 @@ the speaker's voice). 1.3 installs from and back to the other firmwares and M-VA
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's
 voice has not yet been heard on the FM-1. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
-403 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-seven scripts press the
+429 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-eight scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -61,6 +61,23 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
+
+## Since 1.7 (in the sources; no package yet)
+
+Faults that a player on the bench found who presses, turns and slides anything (`fm1/test/randomtest.c`: 32 of 200 of
+them ended with something that went on after STOP, and none of 600 does now). They are in 1.7 and before:
+
+- **PLAY pressed while the first loop is being recorded** began PLAY's phrase, and its notes went into the loop. Now it
+  closes the loop, as REC does, and the loop plays; PLAY again stops it. With nothing played yet there is no loop. Over
+  a field or an arp a first loop closes on its bar: PLAY before that stops it. REC that waits for an arp's bar: PLAY
+  calls it off.
+- **PLAY over loops with no note in them** (REC and REC again, nothing played) went round them in silence. It is the
+  phrase now, as with no loop.
+- **STOP is silence.** A locked REPEAT, RISE, DOUBLE or FREEZE, and a latched REPEAT on the FX PAD, went on with the
+  piece of sound it had caught for as long as it was locked. Stopping lets go of those; the other effects stay locked
+  for the next PLAY. TAPE STOP stands, so a PLAY after it was silent: PLAY and REC let the tape run again.
+- **A finger that was down while the pad was being linked**, on a pad left in single-channel mode by another app, left
+  its note hanging. A note now ends the way it began.
 
 ## New in 1.7
 
@@ -661,7 +678,7 @@ The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; no
 | OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
-| PLAY | Every loop from its top, or stop. With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
+| PLAY | Every loop from its top, or stop. While the first loop is being recorded: it closes, and plays (with nothing played yet: there is no loop; 1.7.1). With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). Stopping lets go of a locked effect that holds a piece of sound (1.7.1). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
 | SEQ | The layer taken off comes back. **FX + SEQ**: a fill, from here to the next bar line, on the kit that plays (1.7); again while it plays: called off. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at its own DEPTH, and pressing harder on its key takes it deeper; while one is held, KNOB 1 to 3 are its settings and KNOB 4 its lock (1.6). Tapped alone: the locked effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |

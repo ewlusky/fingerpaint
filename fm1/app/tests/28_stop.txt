@@ -1,0 +1,90 @@
+# FINGERPAINT FM-1 1.7.1 in the host simulator: PLAY while the first loop is being recorded closes it and it plays (the
+# phrase began, and was recorded into the loop), with nothing played yet there is no loop; and STOP is silence: a locked
+# effect that holds a piece of sound (here REPEAT 1) lets go with it, one that does not (LOWPASS) stays for the next PLAY.
+wait 1300
+master 4096
+expect looplen 0
+# a first take on part 1, and PLAY in it: it is a loop of the part's own notes, and plays
+tap REC
+wait 60
+expect state0 1
+key 7 down
+wait 200
+key 7 up
+wait 900
+listen
+tap PLAY
+wait 60
+expect phrase 0
+expect state0 2
+expect running 1
+expect events0 >1
+expect events0 <12
+said LOOPS PLAY
+wait 1500
+expect phrase 0
+# LOWPASS and REPEAT 1 locked over it: FX held, a white key each, KNOB 4 to the right
+press FX
+wait 20
+key w10 down
+wait 60
+turn K4 1
+wait 40
+key w10 up
+wait 40
+key w0 down
+wait 60
+turn K4 1
+wait 40
+key w0 up
+wait 40
+release FX
+wait 100
+expect latch 1025
+wait 1500
+# PLAY again: it stops, REPEAT 1 with it, and what is left dies away
+listen
+tap PLAY
+wait 60
+expect running 0
+expect latch 1024
+said LOOPS STOP
+wait 6000
+peakreset
+wait 500
+expect peak_db_max -70
+# and PLAY is heard
+tap PLAY
+wait 60
+expect running 1
+peakreset
+wait 1500
+expect peak_db_min -50
+tap PLAY
+wait 3000
+# part 2 in a first take of its own after everything is cleared: nothing played, PLAY, and there is no loop
+press FX
+tap PLAY
+wait 60
+tap PLAY
+wait 60
+release FX
+wait 60
+expect looplen 0
+tap REC
+wait 600
+expect state0 1
+listen
+tap PLAY
+wait 60
+said TAKE CANCELLED
+expect state0 0
+expect phrase 0
+expect looplen 0
+# now PLAY is the phrase, as ever
+tap PLAY
+wait 60
+expect phrase 1
+tap PLAY
+wait 60
+expect phrase 0
