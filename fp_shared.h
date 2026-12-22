@@ -67,9 +67,16 @@ extern volatile float fpv_clk_bpm;                               /* its tempo */
 int  fpv_midi_take(void);                                        /* 1: the queue is this flow's until fpv_midi_give */
 void fpv_midi_give(void);
 
-/* ---- the demo (fp_demo.h): PLAY with nothing recorded ---------------------------------------------------------- */
+/* ---- the demos (fp_demo.h): PLAY with nothing recorded --------------------------------------------------------- */
 #define FP_DEMO_SLOT (FP_TOUCH - 6)                              /* its touches' slots: the control flow keeps them free */
-void fpv_demo(int on);                                           /* control flow: 1 = play it, 0 = stop it (or done) */
-int fpv_demo_phase(void);                                        /* -1 idle, 0..3 the part it plays in, 4 done */
+#define FP_DEMOS 3
+#define FP_DEMO_DONE 9
+void fpv_demo(int k);                                            /* control flow: play demo k (1..FP_DEMOS; what is recorded
+                                                                    goes first), 0 = stop it (or done) */
+int fpv_demo_phase(void);                                        /* -1 idle (or not begun), 0.. the step of it that plays, FP_DEMO_DONE */
+extern volatile uint32_t fpv_fx;                                 /* control flow: the punch-in effects held or latched (a demo
+                                                                    adds its own in the audio flow, and the engine gets both) */
+extern volatile int32_t fpv_theirs;                              /* 1 since a person recorded or painted something (fpv_send);
+                                                                    the control flow puts it back to 0 as a demo begins */
 
 #endif

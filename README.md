@@ -62,8 +62,20 @@ seconds: a drum loop, a bass whose notes swell with pressure, five notes painted
 a SYNC HERO lead that glides in and gets its vibrato late. Everything it plays is kept as real loops, so when it says
 YOUR TURN (or as soon as you press REC, STOP or CLEAR, or play a note once the first loop is there; a note in the first
 four seconds goes along and is kept with the drums) they are yours: hold the VIBE's pads 1 to 16 to punch effects in,
-add layers, mute, clear with SHIFT + STOP twice. The demo sets the four parts' sounds and a few FIELD and MOTION values
-it needs.
+add layers, mute, clear with SHIFT + STOP twice. The demo sets the four parts' sounds, their knobs and their levels.
+
+**There are three.** The button that says DEMO 2, beside the stage's tempo and at the top right of the display, or **SHIFT +
+PLAY**, plays the next one in the place of the one before:
+
+1. **FIRST TOUCH** (120 a minute): the one above.
+2. **LONG GLIDES** (80): four fingers that never lift and bend each its own way from chord to chord, a slow kit with a held
+   pad that rolls, a bass, and a lead that is one finger from its first note to its last.
+3. **TWO STEP** (132): a small kit with its kick off the beat, an FM bass, an organ cut short, a voice whose vowel the
+   finger's slide turns, and then the punch-in effects as a hand plays them, a stutter, a crush, a climb and a tape stop.
+
+As soon as something of yours is recorded or painted beside a demo's loops, the button is gone and SHIFT + PLAY leaves them
+alone; after SHIFT + STOP twice, PLAY plays the next one. After a demo the panel at the stage's bottom right says what to try,
+until you have.
 
 1. **Touch the pad.** Part 1 plays GLASS KEYS. Press harder, glide sideways, slide up and down. The **TOUCH** page
    (third key right of ENTER) shows the five things the pad tells: strike, press, glide, slide, lift.
@@ -345,7 +357,7 @@ its part after a restart, with no card or folder needed.
 | **SHIFT + F1 to F4** | the loop buttons of parts 1 to 4 (on every page) |
 | **SHIFT + F5 · SHIFT + ENTER** | every latched effect off (and every latched FX PAD zone) |
 | **REC** | the selected part's loop button. Held 1 s: undo. SHIFT + REC: mute |
-| **PLAY · STOP** | all loops from the top · stop. SHIFT + STOP twice: clear every loop and field |
+| **PLAY · STOP** | all loops from the top · stop. SHIFT + STOP twice: clear every loop and field. SHIFT + PLAY: another demo, as long as nothing of yours is recorded |
 | **Pads 1 to 16** | the sixteen effects while held (double tap: latch) |
 | **A · B** | select the part · choose its sound |
 | **◀ ▶** | previous / next part |
@@ -391,7 +403,8 @@ beat. Everything on it is a control you also have on the device:
 
 - the grid: click and drag = one finger (near a square's edge = a harder strike, sideways glide, up and down slide,
   hold = lean in, wheel = press harder; let go while still = it rings on, flick off = it stops short)
-- with nothing recorded and nothing played yet, and again after six quiet seconds: **PLAY THE DEMO** (or SPACE)
+- with nothing recorded and nothing played yet, and again after six quiet seconds: **PLAY THE DEMO** (or SPACE); then,
+  beside the tempo, **DEMO 2** and **DEMO 3** (or SHIFT + PLAY), as long as nothing of yours is recorded
 - a part's tile: its loop button (hold a second: undo, SHIFT + click: mute)
 - `<` `>`: the selected part's sound · **LIVE** beside it: the LIVE tab's ENTER (a take from IN 1 into the selected
   part; it shows the level and turns into STOP while it listens or takes)
@@ -555,7 +568,9 @@ grid that follows its part again, A and B nothing, no effect ever punched), `s_h
 ◀ ▶ and a tap, and a tap that presses nothing of the page below), `s_first` (the first visit: PLAY's light breathing before
 a browser runs any sound, `held()` in the scenario; PLAY, the display's button, the stage's, K1 and the PLAY tab each
 pressed twice in a hurry, and the demo plays; a key in its first loop, one in its second; the buttons gone once it has
-sounded). `S.lightpad()` is the pretend pad: it takes setConfig and answers
+sounded), `s_demos` (the second and the third demo, by SHIFT + PLAY and by both buttons: four chords reached by gliding, the
+kit in time, each demo's sounds, knobs and mix), `s_demos_theirs` (a take of the player's beside a demo's loops: SHIFT + PLAY
+leaves them, and what to try goes away as it is tried), `s_levels` (every sound as loud as the next). `S.lightpad()` is the pretend pad: it takes setConfig and answers
 requestConfig as the real one does (its replies were checked against Evan's pad over USB).
 
 `test/host_test.sh` asks what a `.wasm` cannot answer, since a write past a buffer's end inside a `.wasm`'s memory
@@ -563,7 +578,8 @@ stops nothing: it builds the firmware's C with the SDK's C for this computer, un
 sanitizers, and plays it as a host does (`test/host_test.c`). The demo and held notes at 8 kHz to 768 kHz in blocks of
 1 to 256 frames; a host's broken numbers (NaN and infinite velocities, encoder turns and pointer places); SysEx of
 every length, ROLI's header on noise; and MIDI OUT switched off and on every few blocks while the demo plays, where the
-host must hold exactly the notes FINGERPAINT believes it sent; and the pack loader (`packs`), with a media host of its
+host must hold exactly the notes FINGERPAINT believes it sent; the second and the third demo from their first step to their
+last, a loop left in every part (`demos`); and the pack loader (`packs`), with a media host of its
 own, over the test pack and a pack of broken files (`test/make_brokenpack.py`: cut FLACs, WAV headers that lie, odd
 `.sfz` and XML, too many regions and sounds); and LIVE (`live`) at 8 kHz to 768 kHz: a sung note with a NaN and an
 infinity in it, taken, its region and loop inside the slot, found at 220 Hz, played; and CLK IN (`clk`) at 8 kHz to
@@ -583,12 +599,27 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 - Runs at any sample rate from 22.05 to 192 kHz and any block size. Two flows: the sound never waits for the picture;
   half the voices go to a second core where the host has one. Above 192 kHz it plays too: the room is smaller there
   and long echo times halve (the engine's lines are 192 kHz long).
-- Nothing clips: a limiter keeps the true peak (the one between the samples too) under -1.5 dB and gives the level
-  back in 60 ms. DRIVE saturates at the same loudness.
+- Nothing clips: a limiter keeps the true peak (the one between the samples too) under -1.5 dB. It sees a peak 1.3 ms
+  before it comes, is down by then along a ramp, and gives the level back in 60 ms. DRIVE saturates at the same loudness.
+- Every sound is as loud as the next under the same touch, within 0.1 LU; what is plucked or struck, and dies away, sits
+  1.5 LU over what is held (`test/s_levels.mjs`).
 
 ## Version history
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
+
+**What is new in 1.9.0** (a test build, not released): three demos, and every sound as loud as the next.
+
+- **Two more demos.** LONG GLIDES is what a pad with glide can do and a keyboard cannot: chords that bend, each finger its own
+  way, and a lead that never lifts. TWO STEP is quick and dry, with a voice that speaks and the punch-in effects played by
+  hand. A button beside the tempo, or SHIFT + PLAY, plays the next one, as long as nothing of yours is recorded.
+- **After a demo it says what to try:** drag on the grid, hold an effect, record a line, each until you have done it.
+- **Every sound as loud as the next.** Under the same touch GLASS KEYS was 9 LU louder than SWARM, and changing a part's sound
+  changed the mix. Now all thirty are within 0.1 LU, with plucks and kits 1.5 LU over what is held. The FM-1 edition has it
+  so since its 1.6.
+- **2 dB louder in all,** as loud as the other Vibes. The limiter looks 1.3 ms ahead for it, so a kick no longer bends when
+  it hits the ceiling.
+- A demo begins with the parts' knobs as they came, so what you turned before does not change it.
 
 **What is new in 1.8.4** (released 22 December 2026, with everything under 1.8.3): the demo has its drums.
 

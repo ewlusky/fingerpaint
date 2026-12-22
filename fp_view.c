@@ -139,6 +139,29 @@ static float breath(void)                              /* 0 to 1 and back, in 1.
   uint32_t t = br_ms % 1600u;
   return (float)(t < 800u ? t : 1600u - t) * (1.0f / 800.0f);
 }
+/* 1.9: another demo, as long as it is on offer: a button beside the stage's tempo, and on the display in the place of the
+   mode and the tempo (F1 says the mode too). Breathing for a while when a demo is over, else quiet */
+#define AS_X (RP_X + 256)
+#define AS_Y 6
+#define AS_W 96
+#define AS_H 44
+#define AD_X 380
+#define AD_Y 4
+#define AD_W 90
+#define AD_H 33
+static void another_box(int stage)
+{
+  int no = demo_offer(), on = !demo_fresh(), x = stage ? AS_X : AD_X, y = stage ? AS_Y : AD_Y, w = stage ? AS_W : AD_W, h = stage ? AS_H : AD_H;
+  if (!no) return;
+  char b[12], u[8];
+  uint32_t bg = on ? PANEL2 : vg_mix(PINK, 0xFFFFFF, 0.05f + 0.25f * breath()), tc = on ? PINK : 0x000000;
+  b[0] = 0; cat(b, "DEMO ", 12); cat(b, vg_itoa(no, u), 12);
+  vg_round(x, y, w, h, stage ? 8 : 6, bg);
+  int y1 = y + (stage ? 5 : 1), y2 = y + (stage ? 24 : 16);
+  vg_tri(x + 10, y1 + 3, x + 10, y1 + 15, x + 19, y1 + 9, tc);
+  vg_text(b, x + 26, y1, VG_BOLD, tc, VG_LEFT);
+  vg_text(demo_name(no), x + w / 2, y2, VG_SMALL, on ? DIM : 0x2A0A1E, VG_CENTER);
+}
 static int in_box(int x, int y, int bx, int by, int bw, int bh) { return x >= bx && x < bx + bw && y >= by && y < by + bh; }
 #define DO_X (TL_X + 4)                                /* the display's button, over the lower half of the four tiles */
 #define DO_Y 136
@@ -612,7 +635,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.8.4 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.9.0 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -649,7 +672,7 @@ static const char *const HELP_MAIN[] = {
   "PAD (MPE)", "strike · press · glide · slide · lift", "KEYS", "DUO, SHAPE, FIELD: notes · PAINT: loop + punch",
   "F1 MODE", "DUO · PAINT · SHAPE · SHAPE FX · FIELD · FX PAD", "REC", "rec / play / new layer (hold 1 s: undo)",
   "SHIFT + F1-F4", "the four parts' loop buttons", "SHIFT + REC", "mute the part",
-  "PLAY · STOP", "loops from the top (none yet: a demo) · stop", "SHIFT + STOP twice", "clear every loop and field",
+  "PLAY · STOP", "loops from the top (none yet: a demo; SHIFT: the next) · stop", "SHIFT + STOP twice", "clear every loop and field",
   "PADS 1-16", "punch-in effects (double tap: latch)", "F5 · DATA PUSH", "punch the picked effect · latch it",
   "SHIFT + F5 / ENTER", "every latched effect off", "DATA · A · B", "the effect · the part · its sound",
   "ENCODERS 1-4", "the four values (SHIFT: second row) · pushed: reset", "F2 F3 F4 F6", "undo · redo · mute · clear (twice)",
@@ -724,8 +747,10 @@ void view_draw(uint16_t *fb)
     b[0] = (char)('1' + sel); b[1] = 0; cat(b, " ", 48); cat(b, fp_sound_name(sound_of(sel)), 48);
     int room = 376 - (24 + tw);
     vg_text(b, 24 + tw, vg_text_width(b, VG_BIG) > room ? 12 : 7, vg_text_width(b, VG_BIG) > room ? VG_MED : VG_BIG, PCOL[sel], VG_LEFT);
-    vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
-    if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
+    int offer = demo_offer() && !shift && !fm;       /* (SHIFT's second row and a held effect say so there) */
+    if (offer) another_box(0); else vg_text(mode_name(), 468, 4, VG_MED, mode_col(), VG_RIGHT);
+    if (offer) { }
+    else if (shift && layer_name(page, 1)[0]) { b[0] = 0; cat(b, "SHIFT · ", 48); cat(b, layer_name(page, 1), 48); vg_text(b, 468, 21, VG_SMALL, YELLOW, VG_RIGHT); }   /* the knobs' second row */
     else if (fm) { int i = 0; while (i < FP_FX - 1 && !((fm >> i) & 1)) i++; vg_text(FP_FX_NAME[i], 468, 21, VG_SMALL, ORANGE, VG_RIGHT); }   /* an effect is held */
     else if (xy_any(b, 48)) vg_text(b, 468, 21, VG_SMALL, GREEN, VG_RIGHT);   /* 1.8: an FX PAD zone, where it is */
     else if (fp_st.master_len && fpv_clk == 3) {   /* 1.7: CLK IN is too far from the loops' tempo: both */
@@ -828,6 +853,7 @@ void view_touch(int id, int x, int y)
       else if (x >= 10 && i >= 0 && i < PG_COUNT) open_page(i);
       return;
     }
+    if (demo_offer() && !toast_t && !shift && !fp_st.fx_active && x >= AD_X - 8 && y < 40) { demo_another(); return; }   /* 1.9 */
     if (y < 40) { if (x > 380) cycle_mode(); else if (x > 150) select_part((sel + 1) % FP_PARTS); return; }
     if (y >= 70 && y < 200) {
       switch (page) {
@@ -886,7 +912,7 @@ void view_touch(int id, int x, int y)
 #define FX_Y  294                                    /* the effects: four rows of 36 */
 #define FX_H  36
 #define DM_Y  442                                    /* DICE and MOTION: what the selected part's dice and glide do */
-enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_LIVE, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS,
+enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_ANOTHER, SH_LIVE, SH_MODE, SH_PART = SH_MODE + MODE_COUNT, SH_FX = SH_PART + FP_PARTS,
        SH_XYK = SH_FX + FP_FX };                     /* (1.8: an FX PAD zone's < and >: its effect, as the FX tab's encoders) */
 #define MB_W (400 / MODE_COUNT)                      /* the mode buttons, side by side */
 static int st_ptr[16], st_shift[16];
@@ -910,6 +936,7 @@ static int stage_hit(int x, int y)
   }
   if (x >= CV_X && x < CV_X + CV_S && y >= CV_Y && y < CV_Y + CV_S) return SH_CANVAS;
   if (x < RP_X || x >= RP_X + 400) return SH_NONE;
+  if (demo_offer() && in_box(x, y, AS_X - 4, AS_Y - 4, AS_W + 8, AS_H + 8)) return SH_ANOTHER;
   if (y >= 58 && y < 88) { int m = (x - RP_X) / MB_W; return m < MODE_COUNT ? SH_MODE + m : SH_NONE; }
   if (y >= 92 && y < 122) return x >= RP_X + 320 ? SH_LIVE : x < RP_X + 158 ? SH_PREV : SH_NEXT;   /* (1.5: LIVE = the LIVE tab's ENTER) */
   if (y >= 126 && y < 286) { int c = (x - RP_X) / 204, r = (y - 126) / 84; if ((x - RP_X) % 204 < 196 && (y - 126) % 84 < 76) return SH_PART + r * 2 + c; }
@@ -934,6 +961,7 @@ void view_stage_event(const vibe_event *e)
     else if (h >= SH_MODE) set_mode(h - SH_MODE);
     else if (h == SH_DROP) fx_drop_all();
     else if (h == SH_DEMO) play_pressed();
+    else if (h == SH_ANOTHER) demo_another();
     else if (h == SH_LIVE) live_pressed();
     else if (h == SH_PREV) sound_step(sel, -1);
     else if (h == SH_NEXT) sound_step(sel, 1);
@@ -1072,6 +1100,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     if (fpv_clk == 3) { char cb[24]; cb[0] = 0; cat(cb, "BPM · CLK IN ", 24); cat(cb, vg_itoa((int)(fpv_clk_bpm + 0.5f), u8), 24); vg_text(cb, 940, 32, VG_SMALL, ORANGE, VG_RIGHT); }
     else vg_text(fpv_clk ? "BPM · CLK IN" : "BPM", 940, 32, VG_SMALL, fpv_clk ? GREEN : DIM, VG_RIGHT);
   }
+  another_box(1);
   /* the mode (F1) */
   static const char *const MN[MODE_COUNT] = { "DUO", "PAINT", "SHAPE", "SHAPE FX", "FIELD", "FX PAD" };
   for (int i = 0; i < MODE_COUNT; i++) {
@@ -1177,9 +1206,10 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
     vg_round(RP_X, 484, 396, 50, 8, PANEL);
     b[0] = 0; cat(b, "THE KEYS PLAY PART ", 48); cat(b, vg_itoa(kp + 1, u8), 48); cat(b, " · ", 48); cat(b, fp_sound_name(sound_of(kp)), 48);
     vg_text(b, RP_X + 198, 489, VG_BOLD, PCOL[kp], VG_CENTER);
-    vg_text(mode_now == MODE_DUO ? "and so does the pad · PAINT: the keys loop and punch"
+    const char *tip = tip_now();                     /* 1.9: after a demo, what to try */
+    vg_text(tip ? tip : mode_now == MODE_DUO ? "and so does the pad · PAINT: the keys loop and punch"
             : mode_now == MODE_FIELD ? "keys and pad paint the field · leaning in makes a note heavier"
             : surface_fx() ? "the pad's squares punch the effects in · harder = deeper"
-            : is_xy() ? "the pad is four XY effects · harder = more" : "the pad bends, swells and brightens them", RP_X + 198, 510, VG_SMALL, DIM, VG_CENTER);
+            : is_xy() ? "the pad is four XY effects · harder = more" : "the pad bends, swells and brightens them", RP_X + 198, 510, VG_SMALL, tip ? YELLOW : DIM, VG_CENTER);
   }
 }

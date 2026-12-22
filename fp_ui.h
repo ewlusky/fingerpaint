@@ -44,6 +44,12 @@ int   pad_ok(void);                                    /* a Lightpad answered an
 void  pad_text(char *b, int n);                        /* its state in a line, for SETUP */
 void  play_pressed(void);                              /* PLAY (the button, SPACE, the DEMO buttons) */
 int   demo_just(void);                                 /* 1.8.3: the demo was asked for less than 0.6 s ago: a double click's second */
+int   demo_offer(void);                                /* 1.9: the next demo's number while it may be asked for, else 0 */
+int   demo_playing(void);
+int   demo_fresh(void);                                /* it ended less than 20 s ago */
+const char *demo_name(int no);
+void  demo_another(void);                              /* play it (SHIFT + PLAY, the stage's and the display's button) */
+const char *tip_now(void);                             /* after a demo: what to try next, or 0 */
 
 float pget(int i);
 void  pset(int i, float v);
