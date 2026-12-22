@@ -2367,14 +2367,23 @@ static float ec_time, ec_lp[2], ec_z, ec_prev[2], echo_send;
 #ifndef FP_ROOM_N
 #define FP_ROOM_N 8192
 #endif
-static int16_t rv_buf[FP_ROOM_N] FP_BIG; static int rv_off[RVN], rv_len[RVN], rv_pos[RVN], rv_quiet = FP_ROOM_N;
+#ifdef FP_HOST
+static float rv_buf[FP_ROOM_N];
+#else
+static int16_t rv_buf[FP_ROOM_N] FP_BIG;
+#endif
+static int rv_off[RVN], rv_len[RVN], rv_pos[RVN], rv_quiet = FP_ROOM_N;
 static float rv_lp[RVN], rv_z, rv_prev[2];
 #ifdef FP_HOST
-/* the VIBE's lines, as they were: one scale for all they hold (DLSC) */
+/* The VIBE's lines are floats (1.8.2): the room there has no need to be small. They had the fault told below for the
+   FM-1's, cut off square at four times full level and nothing left under an 8192nd. What is under a millionth counts as
+   nothing, so a tail does end and the room goes idle; a line never holds more than 64 times full level, and never
+   something that is not a number. */
+static inline float rv_put(float x) { float a = x < 0.0f ? -x : x; return a > 1e-6f && a < 64.0f ? x : a >= 64.0f ? (x < 0.0f ? -64.0f : 64.0f) : 0.0f; }
 #define RV_MIN 9
 #define RV_OPEN
-#define RV_READ(a, j) (float)rv_buf[rv_off[a] + rv_pos[a]] * (1.0f / DLSC)
-#define RV_WRITE(a, j, x) int16_t wv = q16(x, DLSC); rv_buf[rv_off[a] + rv_pos[a]] = wv; if (++rv_pos[a] >= rv_len[a]) rv_pos[a] = 0; any |= wv;
+#define RV_READ(a, j) rv_buf[rv_off[a] + rv_pos[a]]
+#define RV_WRITE(a, j, x) float wv = rv_put(x); rv_buf[rv_off[a] + rv_pos[a]] = wv; if (++rv_pos[a] >= rv_len[a]) rv_pos[a] = 0; any |= wv != 0.0f;
 #define RV_CLOSE
 #else
 /* The FM-1's lines (1.7): each step of the engine (FP_SUB frames, sixteen of the room's) goes into the lines at a scale

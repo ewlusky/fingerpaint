@@ -687,6 +687,27 @@ void param_changed(int i)
   state_dirty = 1;
 }
 
+/* 1.8.2: encoders 1-4 pushed (they are buttons on a VIBE; on the web player a click on a knob, a tap on the iPad): the
+   value goes back to a new FINGERPAINT's, and pushed again the one you had comes back. Two pushes close together (a
+   double click) are one; a detent that comes with the push is the push's own. (Not taken by the firmware, a host plays
+   pads 1-4 for them, vibe_extras_own: a knob clicked punched an effect in, and clicked twice it latched one.) */
+static uint64_t knob_t[4];                           /* when each was last pushed (+ 1: 0 is never) */
+static int knob_just(int c, float s) { return knob_t[c] && now_f() + 1 - knob_t[c] < (uint64_t)(SR * s); }
+static void knob_push(int c)
+{
+  static int had[4] = { -1, -1, -1, -1 };            /* what the knob's last push put back, and the value it had */
+  static float had_v[4];
+  int p = help ? -1 : enc_param(page, shift, c);
+  if (p < 0 || knob_just(c, 0.35f)) return;
+  knob_t[c] = now_f() + 1;
+  float v = pget(p), to = PARAMS[p].def, tiny = (PARAMS[p].max - PARAMS[p].min) * 0.001f;
+  if (vd_absf(v - to) > tiny) { had[c] = p; had_v[c] = v; say("KNOB RESET - PUSH AGAIN TO UNDO"); }
+  else if (had[c] == p) { to = had_v[c]; had[c] = -1; say("YOUR VALUE IS BACK"); }
+  else { say("ALREADY AS IT CAME"); return; }
+  pset(p, to); param_changed(p);
+  if (p == P_GRIDLAY || p == P_PADGRID) grid_user = had[c] < 0;   /* (as it came, the grid follows the part and the pad) */
+}
+
 /* ---- MIDI that is not a note ------------------------------------------------------------------------------------ */
 static int mpe_mode(void) { return pint(P_MPE); }
 static int is_surface(int ch, int src)
@@ -900,7 +921,7 @@ static int pad_send(const uint8_t *m, int n)           /* 1: nothing waits (the 
 }
 static uint32_t ms_now(void) { return (uint32_t)(now_f() * 1000u / (uint64_t)(SR > 1000.0f ? SR : 48000.0f)); }
 int pad_ok(void) { return pad_on && fpad.who == FPAD_WHO_PAD && (fpad.answers == FPAD_ASK_YES || fpad.answers == FPAD_ASK_API); }
-/* 1.8.1: a ROLI block answered; fpm_pad.c asks it who it is first and sets up only a Lightpad (its serial LPB or LPM). A
+/* 1.8.2: a ROLI block answered; fpm_pad.c asks it who it is first and sets up only a Lightpad (its serial LPB or LPM). A
    LUMI Keys or a ROLI Piano M answers the same SysEx and would keep FINGERPAINT's settings in its own memory: it is told
    it is not a Lightpad, asked now and then whether it is still there, and played as a keyboard */
 static int32_t pad_who_said = FPAD_WHO_ASKING;
@@ -1319,6 +1340,7 @@ void vibe_on_init(float sample_rate)
   vibe_param_help(P_DRIVE, "Warmth on the whole mix, at the same loudness: 0 = clean.");
   vibe_notes(VIBE_NOTES);
   vf_mode(VF_ON_HOLD); vf_clicks(1);
+  vibe_extras_own(1);                                /* the encoders' pushes come here (knob_push), not as pads 1-4 */
   fpv_engine_init(SR);
   fp_fx_live = -1.0f;
   view_init(SR);
@@ -1395,7 +1417,9 @@ void vibe_on_event(const vibe_event *e)
                                                         note's velocity it went into the voice's filter, and from
                                                         there into every line that feeds itself: no sound until the
                                                         firmware was loaded again */
-  vf_enable(!packs_shown() && !live_shown());        /* (the PACKS list and the LIVE tab take DATA and ENTER themselves) */
+  vf_enable(!packs_shown() && !live_shown() && !help);   /* (the PACKS list, the LIVE tab and the controls' pages take DATA,
+                                                            ENTER and a tap themselves; 1.8.2: under the controls a tap
+                                                            pressed what the page below has there) */
   int id, r = vf_event(e, &id);
   if (r != VF_NO) return;
   switch (e->type) {
@@ -1429,10 +1453,12 @@ void vibe_on_event(const vibe_event *e)
   case VIBE_EV_ENCODER: {
     float v = e->value;
     if (!finite_f(v)) break;
-    if (e->id <= VE_4) { int p = enc_param(page, shift, e->id); if (p >= 0) { pturn(p, v, 0); param_changed(p); } }
+    if (e->id <= VE_4) { int p = knob_just(e->id, 0.15f) ? -1 : enc_param(page, shift, e->id); if (p >= 0) { pturn(p, v, 0); param_changed(p); } }
     else if (e->id == VE_A) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; select_part((sel + k + 4 * FP_PARTS) % FP_PARTS); } }
     else if (e->id == VE_B) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; sound_step(sel, k); state_dirty = 1; } }
-    else if (e->id == VE_DATA && help) { if (v > 0) help_pg = 1; else if (v < 0) help_pg = 0; }   /* the controls' pages */
+    else if (e->id == VE_DATA && help) {               /* the controls' pages, one a step */
+      static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; k += help_pg; help_pg = k < 0 ? 0 : k >= help_pages ? help_pages - 1 : k; }
+    }
     else if (e->id == VE_DATA && packs_shown()) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; packs_data(k); } }
     else if (e->id == VE_DATA && live_shown()) { static float acc; acc += v; int k = (int)acc; if (k) { acc -= k; pk_live_kind(k); } }   /* LIVE: LINE, MIC, GUITAR */
     else if (e->id == VE_DATA) {
@@ -1451,12 +1477,13 @@ void vibe_on_event(const vibe_event *e)
   case VIBE_EV_MEDIA: pk_media_event(e->id); break;
   case VIBE_EV_STAGE: view_stage_event(e); break;
   case VIBE_EV_SYSEX: { const uint8_t *b = vibe_sysex_in(); int n = (int)e->value; if (b && n > 0 && n <= 4096) pad_sysex(b, n); break; }   /* (4096: the SDK's buffer) */
-  case VIBE_EV_TOUCH: if (help && e->id == VIBE_TOUCH_DOWN) help_pg ^= 1;   /* (a tap on the controls: the other page) */
+  case VIBE_EV_TOUCH: if (help && e->id == VIBE_TOUCH_DOWN) help_pg = (help_pg + 1) % help_pages;   /* (a tap on the controls: the next page, round) */
     if (!help || e->id == VIBE_TOUCH_UP) view_touch(e->id, VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e)); break;   /* (a finger's end always counts) */
   case VIBE_EV_BUTTON: {
     int b = e->id;
     if (b == VB_SHIFT) { shift = e->down; break; }
     if (b >= VB_F1 && b <= VB_F6) { soft_key(b - VB_F1, e->down); break; }
+    if (b >= VB_X1) { if (e->down && b < VB_X1 + 4) knob_push(b - VB_X1); break; }   /* (A's and B's pushes: nothing) */
     if (b == VB_REC) {                               /* REC: the selected part's loop button; SHIFT + REC = mute */
       if (e->down && shift) { mute_toggle(sel); rec_shift = 1; break; }
       if (!e->down && rec_shift) { rec_shift = 0; break; }
@@ -1466,7 +1493,7 @@ void vibe_on_event(const vibe_event *e)
     }
     if (!e->down) break;
     if (b == VB_HOME) { help = !help; help_pg = 0; break; }
-    if (help && (b == VB_LEFT || b == VB_RIGHT || b == VB_DATA_PUSH)) { help_pg ^= 1; break; }   /* the controls' other page */
+    if (help && (b == VB_LEFT || b == VB_RIGHT || b == VB_DATA_PUSH)) { help_pg = (help_pg + (b == VB_LEFT ? help_pages - 1 : 1)) % help_pages; break; }   /* the controls' other pages */
     if (b == VB_RETURN) { if (help) help = 0; else open_page(PG_PLAY); break; }
     if (b >= VB_K1 && b <= VB_K6) {                  /* a page's key; again: PLAY (SOUND's: its PACKS tab, then LIVE, first) */
       int p = b - VB_K1;
