@@ -105,11 +105,53 @@ static void field_text(int t, char *b)               /* "5 NOTES PAINTED" */
 }
 static const uint32_t MODE_COL[MODE_COUNT] = { TEXT, PINK, CYAN, ORANGE, VIOLET, GREEN };
 static uint32_t mode_col(void) { return MODE_COL[mode_now >= 0 && mode_now < MODE_COUNT ? mode_now : 0]; }
-static int blank(void)                                 /* nothing recorded or painted anywhere: PLAY would start the demo */
+static int blank(void)                                 /* nothing recorded or painted anywhere */
 {
   if (fp_st.master_len > 0) return 0;
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] != PS_EMPTY || fp_st.f_n[t] > 0) return 0;
   return 1;
+}
+
+/* ---- the first visit (1.8.3) ----------------------------------------------------------------------------------------
+   PLAY plays the demo while nothing is recorded (not beside a DAW that runs). Until FINGERPAINT has made its first
+   sound everything that says PLAY starts it: a big button on the PLAY page, the lit PLAY tab and K1, whose page is open
+   already. The stage's button and PLAY's light, which breathes, offer it too, and again after six quiet seconds. */
+static int heard;                                      /* it has sounded since it was opened */
+static uint32_t heard_at;                              /* when it last did (br_now) */
+static uint32_t br_ms, br_seen;                        /* the breathing's clock: the sound's own, and while that waits (a browser
+                                                          holds the sound back until the first click) the pictures' */
+static int demo_is(void) { return blank() && !(vibe_transport()->has && vibe_transport()->playing); }   /* PLAY = the demo */
+int first_visit(void) { return !heard && demo_is(); }
+static uint32_t snd_ms(void) { return (uint32_t)(vibe_frames() * 1000u / (uint64_t)SR); }
+static void breath_tick(void)                          /* once a picture */
+{
+  static int still;
+  uint32_t ms = snd_ms();
+  still = ms == br_seen ? still + 1 : 0;
+  br_ms += still > 6 ? 33u : ms - br_seen;
+  br_seen = ms;
+}
+uint32_t br_now(void) { return br_ms + (snd_ms() - br_seen); }   /* (it goes on with no picture drawn: a closed window) */
+void heard_tick(void) { if (fp_st.voices > 0 || !blank()) { heard = 1; heard_at = br_now(); } }
+static int offered(void) { return demo_is() && fp_st.voices == 0 && (!heard || br_now() - heard_at > 6000u); }
+static float breath(void)                              /* 0 to 1 and back, in 1.6 seconds */
+{
+  uint32_t t = br_ms % 1600u;
+  return (float)(t < 800u ? t : 1600u - t) * (1.0f / 800.0f);
+}
+static int in_box(int x, int y, int bx, int by, int bw, int bh) { return x >= bx && x < bx + bw && y >= by && y < by + bh; }
+#define DO_X (TL_X + 4)                                /* the display's button, over the lower half of the four tiles */
+#define DO_Y 136
+#define DO_W 308
+#define DO_H 58
+static void demo_box(int x, int y, int w, int h, const char *how)   /* the button, breathing */
+{
+  int big = h > 80, tx = big ? x + 88 : x + 62, th = big ? 48 : 30, ty = y + (h - th) / 2;
+  vg_round(x - (big ? 6 : 4), y - (big ? 6 : 4), w + (big ? 12 : 8), h + (big ? 12 : 8), big ? 24 : 14, 0x10101C);
+  vg_round(x, y, w, h, big ? 20 : 12, vg_mix(PINK, 0xFFFFFF, 0.05f + 0.25f * breath()));
+  vg_tri(x + (big ? 30 : 22), ty, x + (big ? 30 : 22), ty + th, x + (big ? 70 : 47), ty + th / 2, 0x000000);
+  vg_text("PLAY THE DEMO", tx, y + (big ? 26 : 9), VG_BIG, 0x000000, VG_LEFT);
+  vg_text(how, tx, y + (big ? 60 : 36), VG_BOLD, 0x2A0A1E, VG_LEFT);
 }
 
 /* ---- 1.8: the FX PAD's zones ----------------------------------------------------------------------------------------
@@ -319,6 +361,7 @@ static void draw_play(void)
     int m = (int)(fp_st.peak[t] * 46); if (m > 46) m = 46;
     vg_rect(x + 71, 80, 2, 46, LINE); vg_rect(x + 71, 126 - m, 2, m, m > 42 ? RED : PCOL[t]);
   }
+  if (first_visit()) demo_box(DO_X, DO_Y, DO_W, DO_H, "tap, click, or press PLAY");   /* 1.8.3 */
 }
 
 static int scmp(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return (unsigned char)*a - (unsigned char)*b; }
@@ -569,7 +612,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.8.2 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.8.3 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
@@ -653,6 +696,8 @@ void view_draw(uint16_t *fb)
 {
   char b[48], t[16];
   trail_tick();
+  heard_tick();
+  breath_tick();
 
   /* lights */
   uint32_t fm = (uint32_t)fp_st.fx_active;
@@ -660,7 +705,7 @@ void view_draw(uint16_t *fb)
   for (int k = 0; k < 6; k++) { vibe_label(VB_F1 + k, soft_cap(k)); vibe_label(VB_K1 + k, PAGE_NAME[k]); vibe_led_button(VB_K1 + k, PAGE_COL[k], k == page ? 1.0f : 0.15f); }
   int anyrec = 0, anydub = 0; for (int i = 0; i < FP_PARTS; i++) { anyrec |= fp_st.state[i] == PS_REC; anydub |= fp_st.state[i] == PS_DUB; }
   vibe_led_button(VB_REC, anyrec ? RED : ORANGE, anyrec || anydub ? 1.0f : 0.1f);
-  vibe_led_button(VB_PLAY, GREEN, fp_st.running && fp_st.master_len ? 1.0f : 0.1f);
+  vibe_led_button(VB_PLAY, GREEN, fp_st.running && fp_st.master_len ? 1.0f : offered() ? 0.25f + 0.75f * breath() : 0.1f);
 
   draw_link();
   vg_begin(fb);
@@ -689,7 +734,7 @@ void view_draw(uint16_t *fb)
     }
     else if (fp_st.master_len) { b[0] = 0; if (fpv_clk) cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, fp_st.running ? TEXT : DIM, VG_RIGHT); }
     else if (fp_st.f_n[0] + fp_st.f_n[1] + fp_st.f_n[2] + fp_st.f_n[3] > 0) { b[0] = 0; if (fpv_clk) cat(b, "CLK ", 48); cat(b, vg_itoa((int)(fp_st.bpm + 0.5f), t), 48); cat(b, " BPM FIELD", 48); vg_text(b, 468, 21, VG_SMALL, VIOLET, VG_RIGHT); }
-    else if (blank()) vg_text("PLAY = A DEMO", 468, 21, VG_SMALL, PINK, VG_RIGHT);   /* a first visit: where the sound is */
+    else if (demo_is()) vg_text("PLAY = A DEMO", 468, 21, VG_SMALL, PINK, VG_RIGHT);   /* a first visit: where the sound is */
     else if (fpv_clk) { b[0] = 0; cat(b, "CLK IN ", 48); cat(b, vg_itoa((int)(fpv_clk_bpm + 0.5f), t), 48); cat(b, " BPM", 48); vg_text(b, 468, 21, VG_SMALL, TEXT, VG_RIGHT); }
     else vg_text("NO LOOP YET", 468, 21, VG_SMALL, DIM, VG_RIGHT);
   }
@@ -777,12 +822,18 @@ void view_touch(int id, int x, int y)
 {
   if (id == VIBE_TOUCH_DOWN) {
     tdrag = -1;
-    if (y >= 40 && y < 68) { int w = 460 / PG_COUNT, i = (x - 10) / w; if (x >= 10 && i >= 0 && i < PG_COUNT) open_page(i); return; }
+    if (y >= 40 && y < 68) {
+      int w = 460 / PG_COUNT, i = (x - 10) / w;
+      if (x >= 10 && i == PG_PLAY && page == PG_PLAY && first_visit()) play_pressed();   /* 1.8.3: it is lit and says PLAY */
+      else if (x >= 10 && i >= 0 && i < PG_COUNT) open_page(i);
+      return;
+    }
     if (y < 40) { if (x > 380) cycle_mode(); else if (x > 150) select_part((sel + 1) % FP_PARTS); return; }
     if (y >= 70 && y < 200) {
       switch (page) {
       case PG_PLAY:
-        if (x >= DG_X && x < DG_X + DG_S) ptr_down(10, (float)(x - DG_X) / DG_C, (float)(DG_Y + DG_S - y) / DG_C);
+        if ((first_visit() || demo_just()) && in_box(x, y, DO_X, DO_Y, DO_W, DO_H)) play_pressed();   /* 1.8.3: the DEMO button */
+        else if (x >= DG_X && x < DG_X + DG_S) ptr_down(10, (float)(x - DG_X) / DG_C, (float)(DG_Y + DG_S - y) / DG_C);
         else if (x >= TL_X) tile_tap((x - TL_X) / TL_W);
         break;
       case PG_SOUND: {
@@ -841,15 +892,18 @@ enum { SH_NONE, SH_CANVAS, SH_PREV, SH_NEXT, SH_DROP, SH_DEMO, SH_LIVE, SH_MODE,
 static int st_ptr[16], st_shift[16];
 static int xp_on; static float xp_x, xp_y;            /* SHAPE: a pointer on the field, and where */
 /* 1.3: a first visit sees a big DEMO button in the middle of the empty grid (a judge without a pad heard 10 s of
-   silence: the only pointer was the small line under the grid). It is there while nothing is recorded or sounding. */
+   silence: the only pointer was the small line under the grid). It is there while nothing is recorded or sounding, 1.8.3:
+   but not in the pauses of someone who plays: it came back in every one, and the next note on the grid's middle was the
+   demo, with its sounds in all four parts. */
 #define DB_X (CV_X + 100)
 #define DB_Y (CV_Y + 186)
 #define DB_W 300
 #define DB_H 104
-static int demo_btn(void) { return blank() && mode_now != MODE_FIELD && fp_st.voices == 0; }
+static int demo_btn(void) { return offered() && mode_now != MODE_FIELD; }
 static int stage_hit(int x, int y)
 {
-  if (demo_btn() && x >= DB_X && x < DB_X + DB_W && y >= DB_Y && y < DB_Y + DB_H) return SH_DEMO;
+  if ((demo_btn() || demo_just()) && in_box(x, y, DB_X, DB_Y, DB_W, DB_H)) return SH_DEMO;   /* (1.8.3: a double click's second
+                                                        half too: it played a pad there, which took the demo over at once) */
   if (is_xy()) for (int z = 0; z < FP_XY; z++) {     /* (an FX PAD zone's < and >, in its top corners) */
     float zx, zy, zw; zone_rect(z, CV_X, CV_Y, CV_S, &zx, &zy, &zw);
     if (y >= zy && y < zy + 52) { if (x >= zx && x < zx + 56) return SH_XYK + 2 * z; if (x >= zx + zw - 56 && x < zx + zw) return SH_XYK + 2 * z + 1; }
@@ -991,14 +1045,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
       if (!fp_st.v_loop[i]) vg_circle(x, y, r * 0.42f, 0xFFFFFF);
     }
   }
-  if (demo_btn()) {                                  /* the DEMO button, breathing */
-    float br = (float)(now % (uint64_t)(2.0f * SR)) / SR; br = br < 1.0f ? br : 2.0f - br;
-    vg_round(DB_X - 6, DB_Y - 6, DB_W + 12, DB_H + 12, 24, 0x10101C);
-    vg_round(DB_X, DB_Y, DB_W, DB_H, 20, vg_mix(PINK, 0xFFFFFF, 0.18f * br));
-    vg_tri(DB_X + 30, DB_Y + 28, DB_X + 30, DB_Y + 76, DB_X + 70, DB_Y + 52, 0x000000);
-    vg_text("PLAY THE DEMO", DB_X + 88, DB_Y + 26, VG_BIG, 0x000000, VG_LEFT);
-    vg_text("click · or press SPACE", DB_X + 88, DB_Y + 60, VG_BOLD, 0x2A0A1E, VG_LEFT);
-  }
+  if (demo_btn()) demo_box(DB_X, DB_Y, DB_W, DB_H, "click · or press SPACE");
   /* the beats of the first loop (or of the field's tempo), the one playing lit; the selected part's field steps above */
   int nb = fp_st.beats, M = fp_st.master_len;
   if (nb > 0 && M > 0 && nb <= 64) {
@@ -1011,7 +1058,7 @@ void vibe_on_stage(uint16_t *fbs, int w, int h)
   } else if (fp_st.f_n[sel] > 0) field_bar(sel, CV_X + 2, 524, 496);
   else if (is_xy())                                                                  /* 1.8: how the zones are played */
     vg_text("hold keys, drag in a zone: X and Y · wheel: Z · double-click: latch · < >: its effect", CV_X + 250, 521, VG_SMALL, GREEN, VG_CENTER);
-  else if (blank() && mode_now != MODE_FIELD)                                        /* a first visit: where the sound is */
+  else if (demo_is() && mode_now != MODE_FIELD)                                      /* a first visit: where the sound is */
     vg_text("nothing here yet: PLAY or SPACE plays a demo · or drag on this grid", CV_X + 250, 521, VG_SMALL, PINK, VG_CENTER);
   else vg_text(mode_now == MODE_FIELD ? "touch to paint notes in · they play on by dice · REC writes them down"
                : "play the pad, the keys or this grid · REC keeps it as a loop", CV_X + 250, 521, VG_SMALL, 0x5A5880, VG_CENTER);
