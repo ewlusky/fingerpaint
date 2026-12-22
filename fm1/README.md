@@ -70,8 +70,9 @@ asks for a fill by itself.
   the fill's last beats.)
 - **Pressed on the "one", it is that bar's.** A press meant for the "one" comes a moment before it as often as after.
   So a fill asked for in a bar's last sixteenth, when the last of its steps has gone by, is the fill of the bar that
-  begins at the line, the whole figure: the kit's loop plays on to the line, and the crash is on the line after. (With
-  a section such a press is the line's: the section goes there, with the crash.)
+  begins at the line, the whole figure, and the crash is on the line after. (With a section such a press is the
+  line's: the section goes there, with the crash.) And pressed by a line, before it or just after, the "one" sounds
+  once: the loop's own if you had heard it when you pressed, else the fill's.
 - **In your loop's own time.** A loop played by hand does not sit on a grid, so the fill reads the kit's loop when it
   is asked for: how far its hits sit from the first loop's beat (you press REC, and the first hit comes a moment
   after), where its off eighths fall (straight, or up to a shuffle's two thirds of the beat; a loop in three sits on

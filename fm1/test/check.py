@@ -2199,7 +2199,7 @@ def check_fill():
         whole = fill_loop(tr, 3, b0 + 1, b0 + 2) == fill_loop(tr, 3, b0 - 1, b0) and len(fill_loop(tr, 3, b0 + 1, b0 + 2)) == 12   # (the loop is two bars)
         inside = [x for x in fill_loop(tr, 3, b0 + 2, b0 + 3) if x[0] < bar - beat // 8]
         ok(whole and not inside and fill_loop(tr, 3, b0 + 3, b0 + 4) == fill_loop(tr, 3, b0 + 1, b0 + 2),
-           "fill: till that line the kit's loop plays on, in the fill's bar it is silent, and after it it is back (%s)" % name,
+           "fill: the bar before it is the loop's, whole, in the fill's bar the loop is silent, and after it it is back (%s)" % name,
            "the bar before whole: %s; %d of its notes in the fill's bar" % (whole, len(inside)))
     ev, b0 = fill_band()
     ask = fill_at(b0 + 1, 14.5)
@@ -2226,6 +2226,49 @@ def check_fill():
     st, tr = fill_run(ev + [(ask, "fill"), (ask + 4, "fill"), (ask + 6, "print fill"), (fill_at(b0 + 4), "print st")], "fill14")
     ok(not fill_hits(tr) and int(lines(tr, "fill")[0][2]) == 0 and len(fill_loop(tr, 3, b0 + 2, b0 + 3)) == 12,
        "fill: one that waits for the line is called off like any other: no hit, no crash, the loop plays", "%d hits" % len(fill_hits(tr)))
+
+    # by a bar line the "one" sounds once, the loop's or the fill's. A loop's "one" does not sit where its other hits
+    # do (a first loop's comes a moment after REC, the rest as they were played): here every hit but the loop's first is
+    # three blocks ahead of its place, so on the whole the loop sits before the beat (found on the FM-1: a fill asked for
+    # just before the line lost its "one", its time gone by, while the loop's own, a moment after the line, was the fill's
+    # to silence). near(): the kit's hits within an eighth of a beat of a line, the loop's (L: its kick and its hat) and
+    # the fill's kicks (I)
+    def near(tr, b):
+        t0 = F_TOP * 256 + b * bar
+        return ([f - t0 for f, n, _ in notes(tr, "L", 3) if abs(f - t0) < beat // 8], [f - t0 for f, n, v in notes(tr, "I") if n == 36 and abs(f - t0) < beat // 8])
+    for name, odd, before, loops, fills in (("the loop's top, its own \"one\" after the line", 0, F_STEP // 2, 0, 1),
+                                            ("a line the loop's \"one\" comes before, asked for before that", 1, F_STEP // 2, 0, 1),
+                                            ("a line the loop's \"one\" comes before, asked for after it", 1, 1, 1, 0)):
+        ev, b0 = fill_band(keys=False, early=3)
+        b1 = b0 + 2 + odd
+        st, tr = fill_run(ev + [(fill_at(b1) - before, "fill"), (fill_at(b1, 8), "print fill"), (fill_at(b1 + 3), "print st")], "fill15")
+        L, I = near(tr, b1)
+        late = fill_late(tr)
+        rest = sorted(int(round((f - F_TOP * 256 - b1 * bar) / float(step))) for f, n, v in notes(tr, "I") if n != 36 + 13 and f > F_TOP * 256 + b1 * bar + beat // 8)
+        want = sorted(q for d, row in figs[0] for q in range(1, 16) if row[q] != ".")
+        ok(late < -200 and (len(L) > 0, len(I)) == (loops > 0, fills) and (not I or abs(I[0] - late) <= 48) and rest == want and int(lines(tr, "fill")[0][2]) == 4,
+           "fill: asked for just before %s: one \"one\", and the whole bar after it" % name,
+           "the loop sits %.0f frames after the beat; by the line the loop's hits at %s, the fill's kicks at %s; then %s" % (late, L, I, rest))
+    # and just after a line: asked for on the line itself or a block after it, the loop's "one" (a block after the line)
+    # has not been heard, and the fill plays it; four blocks after, it has, and the fill begins with its next step
+    for name, after, loops, fills in (("on the line itself", 0, 0, 1), ("a block after the line", 1, 0, 1), ("four blocks after the line", 4, 1, 0)):
+        ev, b0 = fill_band(keys=False)
+        st, tr = fill_run(ev + [(fill_at(b0 + 2) + after, "fill"), (fill_at(b0 + 5), "print st")], "fill16")
+        L, I = near(tr, b0 + 2)
+        crash = [(b, int(s)) for b, s, d, v in fill_hits(tr) if d == 13]
+        ok((len(L) > 0, len(I)) == (loops > 0, fills) and crash == [(b0 + 3, 0)], "fill: asked for %s: one \"one\", and the fill is that bar's" % name,
+           "by the line the loop's hits at %s, the fill's kicks at %s; crash %s" % (L, I, crash))
+    # a loop with nothing on its "one": the fill asked for two blocks after the line still plays its own, at once
+    ev = [(0, "set sound3 %d" % ix("KIT 808")), (0, "set echo 0"), (0, "set reverb 0"), (1, "tap PART4"), (F_TOP, "tap REC")]
+    for b in range(8):
+        ev += [(F_TOP + b * F_BEAT + F_BEAT // 2, "key 6 70"), (F_TOP + b * F_BEAT + F_BEAT // 2 + 6, "key 6 0")]
+        if b % 2:
+            ev += [(F_TOP + b * F_BEAT + 1, "key 2 100"), (F_TOP + b * F_BEAT + 7, "key 2 0")]
+    ev += [(F_TOP + 8 * F_BEAT, "tap REC")]
+    st, tr = fill_run(ev + [(fill_at(4) + 2, "fill"), (fill_at(7), "print st")], "fill17")
+    L, I = near(tr, 4)
+    ok(not L and len(I) == 1 and 2 * 256 <= I[0] <= 3 * 256 + 64, "fill: over a loop with nothing on its \"one\", the fill asked for just after the line plays its own",
+       "the fill's kick %s frames after the line" % I)
 
     # the loop's own swing. A shuffle (the off eighths at two thirds of the beat): the fill's are there too, and its
     # off sixteenths halfway between; swung sixteenths under straight eighths: the fill's sixteenths swing as far
