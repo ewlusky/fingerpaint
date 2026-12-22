@@ -9,18 +9,30 @@ since 1.1 the glide and late vibrato of a chip-game lead (MOTION); since 1.2 a f
 play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3"); since 1.4 it keeps your loops and has a voice
 for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effects while the keys play ("New in 1.5"); since 1.6 the pad can be the loop
 pedal, the loops have four sections, chords and an arpeggiator play from one key, and it sends its parts and its
-screen to a computer ("New in 1.6").
+screen to a computer ("New in 1.6"); since 1.7 the kit plays a fill into the next section, and the room holds what it
+is given ("New in 1.7").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.6 is the release** (16 December 2026; "New in 1.6"). Its package, byte for byte the release's file,
-ran on a real FM-1 that evening with its sound at zero (as the last test build, 1.6-dev7; the test builds before it
-on 13 and 16 December): no crash, no block of sound late, idle 12 % of the time it has for each block of sound, eight
-keys and a loop at most 58 % (the same with an effect locked, while sections change and with the screen mirror on),
-keeping the loops while they play a stall of 2.1 ms, the sections back after a restart, an emptied section still
-empty, and the mirror's pictures whole with nothing lost on a busy screen. **Not yet done with 1.6: nobody has heard
-it on the FM-1 or played it there with a Lightpad** (the pad's notes were sent as MIDI), the mirror page has not been
-opened in a browser with the FM-1 on the cable, and the `.rfm1` has not been tried in the RemoteFM1 app.
+**Status: 1.7 is the release** (22 December 2026; "New in 1.7"). Its package ran on a real FM-1 that day with its sound
+at zero (a short run of its own after the full run of the build before it, from which it differs in 22 bytes of the
+package's headers): no crash, no block of sound late, idle 12 % of the time it has for each block of sound, eight keys
+and a loop at most 58 % (the same with FREEZE locked). A fill asked for in seven bars running, under eight held keys, a
+kit loop and a bass loop, took at most 59 %; over a kit loop of four layers at most 61 %, which is what that loop took
+before any fill. In a recording of the eight USB channels the fill's hits fell within 3 ms of the kit loop's own
+sixteenths and the crash within 5 ms of the loop's own kick, the loop's own notes were gone for the fill and back in
+the next bar, and the bass played on, its level the same to a tenth of a dB. Keeping the loops during a fill stalled it
+2.1 ms, and after a restart the loops were back and FX + SEQ still filled. The room measured as 1.6's does at the
+strength the FM-1's own keys play (a snare's tail within 0.05 dB through its first three seconds, eight held keys of
+SWELL PAD at the same level and spectrum, 61 % of the chip's time against 60), and its tail ended where the bench says
+it ends. What 1.7 changes in the room, a chord pressed hard on a pad and the last of a tail, is more than the FM-1's
+own keys and a 16-bit recording can show: that is measured on the bench. **Not yet done with 1.7: nobody has heard it
+on the FM-1, a fill least of all, or played it there with a Lightpad** (the run pressed the panel from a computer), the
+mirror page has not been opened in a browser with the FM-1 on the cable, and the `.rfm1` has not been tried in the
+RemoteFM1 app. **1.6** (16 December 2026) ran there the same way, as its last test build 1.6-dev7 and the test builds
+before it on 13 and 16 December: eight keys and a loop at most 58 % with an effect locked, while sections change and
+with the screen mirror on, the sections back after a restart, an emptied section still empty, and the mirror's pictures
+whole with nothing lost on a busy screen.
 **1.5 (the FX PAD, ten voices)** was installed on a real FM-1 on 13 December 2026 (in from FMLOOP 2.2.1 in 1.3
 minutes, no crash recorded) and measured there with its sound at zero: idle 10 %, ten held DRONE keys 53 %, the same
 with a finger in each of the four zones 62 %, with WOBBLE,
@@ -41,7 +53,7 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
-## Coming in 1.7
+## New in 1.7
 
 **A fill.** While the loops play, **FX + SEQ** has the kit play a fill from where you press to the next bar line, and
 the bar line gets a crash. **A section you ask for brings its fill along** (FX + PRESETS, or the pad's section
@@ -67,9 +79,12 @@ asks for a fill by itself.
 - The screen says **FILL TO THE BAR** and shows FILL in the tempo's place until the bar line. The fill is not written
   into a layer that is being recorded, and it goes to the kit's own line of the stems.
 
-On the bench the seven fills' bars come out 0 to 5 dB louder than a plain bar of the same kit at the same strike
-(the hits with the crash the most), on all four kits. **Nobody has heard a fill yet:** how they sit over real playing
-is the thing to listen for.
+On the bench the seven fills' bars come out 0 to 5 dB louder than a plain bar of the same kit at the same strike (the
+hits with the crash the most), on all four kits. On a real FM-1 (22 December 2026, its sound at zero, the eight USB
+channels recorded) a fill sat within 3 ms of the kit loop's own sixteenths (the loop's own hits, pressed from a
+computer, lay up to 6 ms off them) and the crash within 5 ms of the loop's kick; seven in seven bars under eight held
+keys and two loops took at most 59 % of the chip's time, and no block of sound was late. **Nobody has heard a fill
+yet:** how they sit over real playing is the thing to listen for.
 
 **The room holds what it is given.** The room keeps its eight lines in 16 bits, to fit the FM-1's memory, and until 1.6
 at one scale: a line held four times full level and no more, and nothing under an 8192nd of it. Eight hard keys with
@@ -82,8 +97,10 @@ lines at a scale of its own, the largest that still holds its loudest value. Not
 tail keeps all 16 bits as it dies: it follows the room with the lines that hold anything down to 108 dB under full
 level, and then it ends. Ordinary playing sounds as it did (the checks that hold the build to 1.3's sound, window by
 window, pass unchanged). The echo's two lines stay as they were: they are asked for more than they hold only at the
-very top (eight hard keys of SWELL PAD with the DUB ECHO zone full: 192 samples in five seconds). The VIBE edition's
-room is unchanged.
+very top (eight hard keys of SWELL PAD with the DUB ECHO zone full: 192 samples in five seconds). The VIBE edition
+had the same fault and got lines of floats for it in its 1.8.2. On a real FM-1 (22 December 2026) the room of 1.7
+measured as 1.6's at the strength the FM-1's own keys play, which is as it should be: those never ask a line for
+more than it held. The chords that did take a pad pressed hard.
 
 ## New in 1.6
 
@@ -109,7 +126,7 @@ move between them as you play.
   loop (a first loop of fewer than four beats: its top), and plays from its top there. Beside the tempo the screen
   says **A>B** until then, and the pad's square blinks. Ask for the section that is on and the one that waited is called
   off. With the loops stopped a section is the loops at once, and PLAY plays it.
-- **With a fill (1.7).** While a kit plays a loop, it plays a fill up to that bar line and a crash on it ("Coming in
+- **With a fill (1.7).** While a kit plays a loop, it plays a fill up to that bar line and a crash on it ("New in
   1.7"). FX + SEQ before the line calls the fill off, and the section still comes.
 - **A new section starts as a copy.** A section that never had a loop starts as a copy of the one you leave, so the
   music goes on: take a part out (FX + REC), play another into it, add a layer. What you change in one section does
