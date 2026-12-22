@@ -1,6 +1,6 @@
 # FINGERPAINT on one page
 
-A synth for your fingers that loops what they do. Version 1.9.1 for the VIBE FM. The full manual:
+A synth for your fingers that loops what they do. Version 1.9.2 for the VIBE FM. The full manual:
 [README](README.md).
 
 ## The first minute
@@ -26,7 +26,7 @@ A synth for your fingers that loops what they do. Version 1.9.1 for the VIBE FM.
 | SHIFT + F1 to F4 | the loop buttons of parts 1 to 4 |
 | SHIFT + F5, SHIFT + ENTER | every latched effect off (FX PAD's zones too) |
 | REC | the selected part's loop button; held 1 s: undo; SHIFT + REC: mute |
-| PLAY · STOP | all loops from the top · stop; SHIFT + STOP twice: clear every loop and field; SHIFT + PLAY: another demo |
+| PLAY · STOP | all loops from the top · stop, and a latched REPEAT, RISE, DOUBLE, FREEZE or TAPE STOP lets go; SHIFT + STOP twice: clear every loop and field; SHIFT + PLAY: another demo |
 | A · B · ◀ ▶ | the part · its sound · the previous or next part |
 | Encoders 1 to 4 | the page's four values (SHIFT: its second row) · pushed, or clicked on the web player: the value as it came, again: yours |
 | RETURN · HOME | back to PLAY · what every control does on this page |

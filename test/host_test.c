@@ -32,10 +32,16 @@
  *                            held on them (through STOP and PLAY, and a clock 0.4 % faster), one 25 % faster is not followed,
  *                            CLEAR ALL, 24 a quarter at 400 BPM and taps at 30 lead at their tempo, and with no pulse for
  *                            a while nothing leads: no broken number, nothing over full level
+ *   stop <Hz> <what>         STOP is silence (1.9.2): each of the sixteen effects latched over two loops, the FX PAD's zones too,
+ *                            then STOP by the button, by a DAW's word, and by a DAW that gives its place while the window is
+ *                            shut: nothing sounds a few seconds later, what holds a sound or the tape (REPEAT, RISE, DOUBLE,
+ *                            FREEZE, TAPE STOP) has let go, everything else is still latched, and PLAY is heard. A hand's
+ *                            FREEZE goes on until the hand lets go; a note that two keyboards hold leaves no effect behind
  *   keep project             a DAW's project (1.9.1): what one firmware saves when the host says so, the next one opens (each
  *                            in a process of its own): loops, layers, a loop shorter than the first and a field come back
  *                            stopped, the same notes at the same times; a layer that was open is left out; nothing is lost
- *                            where there is no room, or with a later version's file, or loops too long for the rate
+ *                            where there is no room, or with a later version's file, or loops too long for the rate. With
+ *                            FREEZE and REPEAT latched as it was saved, it is heard at PLAY (1.9.2)
  *   keep rates               the same from sample rate to sample rate, saved at each, and back at the first
  *   keep full                a loop memory that is full to its last move, there and back
  *   keep spoilt              twenty thousand damaged files, most with a checksum that is right: nothing is read or written
@@ -62,6 +68,7 @@ void *vibe_wasm_midi_out(void);
 uint8_t *vibe_wasm_sysex_buf(void);
 void vibe_wasm_sysex_in(int n);
 void *vibe_wasm_rear(void);
+void *vibe_wasm_transport(void);
 
 /* ---- the host: nothing stored (but in "keep"); media only for "packs": one source, "card", a folder ---- */
 #include <dirent.h>
@@ -572,6 +579,86 @@ static void sel_part(int p) { vibe_wasm_param_set(param("mix_select"), (float)p)
 static void tap(int ch, int nn, double secs) { note(ch, nn, 1, 0.8f); run(secs, KN); note(ch, nn, 0, 0.5f); run(0.05, KN); }
 static void midi3(int st, int d1, int d2) { vibe_wasm_event(VIBE_EV_MIDI, 0, 0, 0, st | d1 << 8 | d2 << 16); }
 static void host_saves(void) { vibe_wasm_event(VIBE_EV_SAVE, 0, 0, 0, 0); }
+
+/* ---- stop (1.9.2) ---- */
+extern uint32_t fx_latch, xy_latch;                    /* (main.c: what a double tap latched) */
+void fx_drop_all(void);
+static double loudest(double secs) { meter0(); run(secs, KN); return (double)peak; }
+static void pad(int p, int down) { vibe_wasm_event(VIBE_EV_PAD, p, down, down ? 0.8f : 0.0f, 0); run(0.05, KN); }
+static void two_loops(void)                            /* a line and a low part, a bar each or so */
+{
+  sel_part(1); button(VB_REC, KN); tap(1, 60, 0.4); tap(2, 67, 0.4); button(VB_REC, KN);
+  sel_part(2); button(VB_REC, KN); tap(1, 40, 0.3); tap(2, 47, 0.5); button(VB_REC, KN); run(0.3, KN);
+}
+static double daw_at;
+static void daw(double secs, int plays)                /* a DAW that gives its place, the plugin's window shut: no event, no picture */
+{
+  vibe_transport_info *t = vibe_wasm_transport();
+  for (long k = (long)(secs * rate / KN + 0.5); k-- > 0; ) {
+    t->has = 1; t->playing = plays; t->bpm = 120.0f; t->sig_num = t->sig_den = 4; t->beat = daw_at; t->bar_start = floor(daw_at / 4.0) * 4.0;
+    block(KN); if (plays) daw_at += KN / (double)rate * 2.0;
+  }
+}
+static void latched_then_stop(int i, int zone, int way)   /* effect i, or (zone 1) an FX PAD zone of kind i */
+{
+  const char *nm = zone ? FP_XY_NAME[i] : FP_FX_NAME[i];
+  int holds = zone ? i == XY_REPEAT : (int)(FP_FX_HOLDS >> i & 1u), rings = !zone && i == 14, on, left, said;
+  double before, after, again;
+  if (way == 2) daw(1.0, 1); else { button(VB_PLAY, KN); run(0.5, KN); }
+  if (zone) { vibe_wasm_param_set(param("mode"), (float)MODE_FXPAD); vibe_wasm_param_set(param("fxpad_zone1"), (float)i); }
+  for (int k = 0; k < 4; k++) {                        /* a double tap */
+    if (zone && k & 1) note(3, 48, 0, 0.5f);
+    else if (zone) { note(3, 48, 1, 0.8f); midi3(0xD3, 90, 0); midi3(0xB3, 74, 70); }
+    else vibe_wasm_event(VIBE_EV_PAD, i, !(k & 1), k & 1 ? 0.0f : 0.8f, 0);
+    if (way == 2) daw(0.05, 1); else run(0.05, KN);
+  }
+  vibe_wasm_param_set(param("mode"), 0.0f);
+  on = zone ? xy_latch == 1u && fp_xy[0].on == 2 : fx_latch == 1u << i;
+  if (way == 2) {
+    daw(0.5, 1); meter0(); daw(0.5, 1); before = peak; daw(2.5, 0); meter0(); daw(0.25, 0); after = peak;
+    vibe_wasm_draw(); said = strstr(toast, "STOPPED:") != 0; ((vibe_transport_info *)vibe_wasm_transport())->has = 0;
+  } else {
+    run(0.5, KN); before = loudest(0.5);
+    if (way) vibe_wasm_event(VIBE_EV_TRANSPORT, VIBE_TRANSPORT_PLAY, 0, 0, 0); else button(VB_STOP, KN);
+    run(0.1, KN); said = strstr(toast, "STOPPED:") != 0; run(rings ? 7.9 : 2.4, KN); after = loudest(0.25);
+  }
+  left = zone ? (int)xy_latch : (int)fx_latch;
+  button(VB_PLAY, KN); run(0.2, KN); again = loudest(0.7); button(VB_STOP, KN);
+  WANT(on && after < 0.001 && !fp_st.running && left == (holds ? 0 : zone ? 1 : 1 << i) && said == holds && again > 0.01,
+       "%s%s latched, STOP by %s: %.4f %s s later (%.3f before), %s, PLAY is heard again (%.3f)", zone ? "the FX PAD's " : "", nm,
+       way == 2 ? "a DAW, the window shut" : way ? "a DAW's word" : "the button", after, rings ? "8" : "2.5", before, left ? "still latched" : "let go", again);
+  if (fx_latch || xy_latch) fx_drop_all();
+  run(0.2, KN);
+}
+static int t_stop(const char *what)
+{
+  kp_bad = 0; run(0.1, KN); two_loops(); button(VB_STOP, KN); run(1.0, KN);
+  if (!strcmp(what, "effects")) for (int i = 0; i < FP_FX; i++) latched_then_stop(i, 0, i & 1);
+  else if (!strcmp(what, "daw")) {
+    for (int i = 0; i < FP_FX; i++) if (FP_FX_HOLDS >> i & 1u) latched_then_stop(i, 0, 2);
+    latched_then_stop(XY_REPEAT, 1, 2);
+  } else {
+    latched_then_stop(XY_REPEAT, 1, 0); latched_then_stop(XY_FILTER, 1, 1);
+    /* a hand's own */
+    button(VB_PLAY, KN); run(0.8, KN); pad(15, 1); run(0.3, KN); button(VB_STOP, KN); run(2.5, KN);
+    double held_ = loudest(0.5), let; pad(15, 0); run(2.5, KN); let = loudest(0.25);
+    WANT(held_ > 0.003 && let < 0.001 && !fx_latch, "FREEZE held by a hand over STOP goes on (%.3f) until the hand lets go (%.4f)", held_, let);
+    /* TAPE STOP latched while the loops play, and PLAY without a STOP */
+    button(VB_PLAY, KN); run(0.5, KN); for (int k = 0; k < 4; k++) pad(FP_FX_TAPE, !(k & 1)); run(2.5, KN);
+    double stands = loudest(0.5), runs; button(VB_PLAY, KN); run(0.3, KN); runs = loudest(0.7);
+    WANT(stands < 0.001 && runs > 0.01 && !fx_latch, "TAPE STOP latched: the tape stands (%.4f), PLAY sets it going again (%.3f)", stands, runs);
+    button(VB_STOP, KN); run(2.0, KN);
+    /* the VIBE's own key and a MIDI keyboard's on the same note, which mean two effects in PAINT */
+    vibe_wasm_param_set(param("mode"), (float)MODE_PAINT); vibe_wasm_param_set(param("mpe"), 2.0f);
+    const int A3 = 57 + 12 * vibe_keys_octave_get(); uint32_t own, both;
+    vibe_wasm_event(VIBE_EV_NOTE, A3, 1, 0.8f, VIBE_NOTE_KEYS << 8); run(0.05, KN); own = fpv_fx;
+    note(0, A3, 1, 0.8f); run(0.05, KN); both = fpv_fx;
+    note(0, A3, 0, 0.0f); run(0.05, KN); vibe_wasm_event(VIBE_EV_NOTE, A3, 0, 0.0f, VIBE_NOTE_KEYS << 8); run(0.05, KN);
+    WANT(own && both && own != both && !fpv_fx, "one note from two keyboards, two effects (%x, then %x): none is left once both let go (%x)", (unsigned)own, (unsigned)both, (unsigned)fpv_fx);
+  }
+  if (bad_samples || peak > 1.0f) return fail("a broken number, or over full level");
+  return kp_bad ? fail("something sounds on after STOP, or PLAY is not heard") : 0;
+}
 static void clear_all(void)
 {
   vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 1, 0, 0); button(VB_STOP, KN); button(VB_STOP, KN); vibe_wasm_event(VIBE_EV_BUTTON, VB_SHIFT, 0, 0, 0); run(0.05, KN);
@@ -697,6 +784,19 @@ static void k_no_room(void)
   rate = kp_rate; vibe_wasm_init(rate); run(0.1, KN); ST->full = 1; host_saves(); ST->full = 0;
   WANT(ST->writes > w && st_find(KP_NAME) == k && ST->f[k].len == len && strstr(toast, "NO ROOM"), "a store with no room: it says so, the file there stays");
 }
+static uint32_t kp_fx;
+static void k_latched(void)                            /* FREEZE or REPEAT, and CRUSH, latched over a loop that plays, as the host saves */
+{
+  rate = kp_rate; vibe_wasm_init(rate); run(0.1, KN); two_loops();
+  for (int i = 0; i < FP_FX; i++) if (kp_fx >> i & 1u) { pad(i, 1); pad(i, 0); pad(i, 1); pad(i, 0); }
+  run(0.4, KN); host_saves(); WANT(fx_latch == kp_fx, "saved with the effects %x latched, which stay so here", (unsigned)fx_latch);
+}
+static void k_latched_open(void)
+{
+  rate = kp_rate; vibe_wasm_init(rate); run(0.5, KN); button(VB_PLAY, KN); run(0.3, KN);
+  double l = loudest(1.5);
+  WANT(l > 0.01 && fx_latch == (kp_fx & ~FP_FX_HOLDS), "opened: PLAY is heard (%.3f), latched now: %x", l, (unsigned)fx_latch);
+}
 static void put_file(const void *d, int len) { ST->n = 1; strcpy(ST->f[0].name, KP_NAME); memcpy(ST->f[0].d, d, (size_t)len); ST->f[0].len = len; }
 static void k_later(void)                              /* a later version's: not opened, not lost, until something new is played */
 {
@@ -765,6 +865,9 @@ static int t_keep(const char *what)
     apart(k_open);
     printf("keep: a loop shorter than the first\n"); memset(ST, 0, sizeof *ST); kp_secs = 3.6; apart(k_short); apart(k_open);
     printf("keep: what must not be lost\n"); apart(k_no_room); apart(k_later);
+    printf("keep: saved with an effect latched\n");
+    static const uint32_t LF[3] = { 1u << 15 | 1u << 12, 1u << 0 | 1u << 12, 1u << 3 | 1u << 7 };
+    for (int i = 0; i < 3; i++) { memset(ST, 0, sizeof *ST); kp_fx = LF[i]; apart(k_latched); apart(k_latched_open); }
     static const float LR[3] = { 48000.0f, 96000.0f, 44100.0f };
     for (int i = 0; i < 3; i++) { kp_rate = LR[i]; apart(k_long); }
   } else if (!strcmp(what, "rates")) {
@@ -801,8 +904,9 @@ int main(int argc, char **argv)
   else if (!strcmp(what, "packs") && argc > 2) r = t_packs(argv[2]);
   else if (!strcmp(what, "live") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_live(atoi(argv[3])); }
   else if (!strcmp(what, "clk") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_clk(atoi(argv[3])); }
+  else if (!strcmp(what, "stop") && argc > 3) { rate = (float)atof(argv[2]); vibe_wasm_init(rate); r = t_stop(argv[3]); }
   else if (!strcmp(what, "keep") && argc > 2) r = t_keep(argv[2]);
-  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block> | keep project, rates, full or spoilt\n");
+  else printf("usage: host_test rate <Hz> <block> | nan | sysex | midiout <block> <every> | packs <dir> | live <Hz> <block> | clk <Hz> <block> | stop <Hz> effects, daw or hands | keep project, rates, full or spoilt\n");
   if (!r && rear_bad) r = fail("CV OUT or GATE OUT outside 0..5 V (or not a number)");   /* (every case: 1.6's rear) */
   return r;
 }

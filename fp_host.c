@@ -21,7 +21,7 @@ void fpv_engine_init(float sr) { fp_engine_init(sr); }
 static fp_cmd cq[CQN];
 static volatile uint32_t cqw, cqr;
 volatile int32_t fpv_theirs;
-volatile uint32_t fpv_fx;
+volatile uint32_t fpv_fx, fpv_fxh, fpv_stops;
 void fpv_send(int cmd, int a, int b, int c, float v, float w)
 {
   uint32_t wi = cqw, ri = cqr;
@@ -59,11 +59,18 @@ static void cmds_in(void)                            /* into the engine's own qu
    or a note painted. So does a project's start: what it brings back waits. Loops that are stopped keep the fields quiet as
    they did. (To the engine a resting field is a muted part's: what is played by hand sounds all the same.) */
 static int field_rest;
+/* 1.9.2: a latched effect that holds a sound (FP_FX_HOLDS, the FX PAD's REPEAT) went on with it after STOP, for ever. STOP
+   lets go of it: here at once, and the latch itself goes where it is kept (main.c fx_stopped), as soon as that flow runs
+   (a plugin's window may be closed). One that a hand holds is the hand's. */
+static uint32_t fx_off;
 static void rest_in(void)                            /* after everything this block does is asked for */
 {
   for (int k = 0; k < aqn; k++) {
     const fp_cmd *c = &aq[k];
-    if (c->cmd == C_STOP) field_rest = 1;
+    if (c->cmd == C_STOP) {
+      field_rest = 1; fx_off = FP_FX_HOLDS; fpv_stops = fpv_stops + 1u;
+      for (int z = 0; z < FP_XY; z++) if (fp_xy[z].on == 2 && fp_prm.xy_kind[z] == XY_REPEAT) fp_xy[z].on = 0;
+    }
     else if (c->cmd == C_PLAY || c->cmd == C_REC || (c->cmd == C_ON && ((int)c->w & ON_PAINT))) field_rest = 0;
   }
   if (field_rest) for (int i = 0; i < FP_PARTS; i++) { fp_prm.part[i].mute = 1; fp_prm.part[i].stay = FP_STAYS - 1; }
@@ -505,9 +512,10 @@ static void render(int want, int pend, int at)
   params_in(pend);
   host_in(n);
   demo_run(n);                                       /* (before the control flow's commands: a take-over follows its stop) */
-  fp_fx_mask = fpv_fx | dm_fx;                       /* (1.9: the hands' effects and the demo's) */
   cmds_in();
   rest_in();
+  fx_off &= fpv_fx & ~fpv_fxh;                       /* (the latch is off by now, or a hand is on it) */
+  fp_fx_mask = (fpv_fx & ~fx_off) | dm_fx;           /* (1.9: the hands' effects and the demo's) */
   fp_block_begin(n);
   clk_after(n);
   vibe_jobs_begin(1u, n);                            /* the second half of the voices on another core, where there is one */
