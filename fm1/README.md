@@ -14,9 +14,19 @@ is given ("New in 1.7"). 1.7.1 is 1.7 with seven repairs ("New in 1.7.1").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.7.1 is 1.7 with seven repairs** ("New in 1.7.1"; 23 December 2026). It is built on GitHub and passes
-the bench and the simulator below; it has not yet run on an FM-1. **1.7 is the release** (22 December 2026; "New in
-1.7"). It ran on a real FM-1 three times that day with its
+**Status: 1.7.1 is 1.7 with seven repairs** ("New in 1.7.1"; 23 December 2026). It ran on a real FM-1 that day with
+its sound at zero, after 1.7 on the same FM-1 for the fault: 1.7 kept a loop of two bars and one of one bar (640 bytes
+in the flash) and after a restart brought back neither; 1.7.1, installed over it, brought back both from those same
+bytes, and they played, one round every 4.0 s and the other every 2.0 s. The shorter loop's layer came off and came
+back with SEQ, SAVE held wrote the same 640 bytes, and after another restart both loops were back again. A painted
+field with no loop: PLAY, and the screen said FIELD STOPS, PLAY's light went out, the paint stayed, and after the tail
+every sample was zero; PLAY again, FIELD PLAYS, and the first note came 22 ms after the press; REC had it play on and
+recorded it. PLAY in a first take closed it and the loop went round with its one note; with REPEAT 1 locked, STOP let
+go of it; with TAPE STOP locked, PLAY was heard 178 ms after the press; a fill came to the bar. No crash and no block
+of sound late: idle 12 % of the time it has for each block of sound, eight keys and a loop at most 58 %, the two loops
+of unequal length at most 61 %. **Not done with 1.7.1: nobody has heard it,** and what a locked effect sounds like
+after STOP and PLAY was not recorded there (the punch-in effects are in the main output, silent in such a run: the
+bench listens to that). **1.7** (22 December 2026; "New in 1.7") is the release before it. It ran on a real FM-1 three times that day with its
 sound at zero, as it grew: the first build in full, then the two late changes (a fill pressed on the "one", the
 effects' rounded recording channels), then the release's own package, for the "one" the second run had found missing.
 No crash and no block of sound late in any of them: idle 12 % of the time it has for each block of sound, eight keys
