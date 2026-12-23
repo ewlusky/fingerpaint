@@ -1338,6 +1338,7 @@ static part_t PP[FP_PARTS];
 static uint32_t clk, origin, freeclk;                /* the loop clock (runs while playing); where the first loop began */
 #ifndef FP_HOST
 static uint32_t free_org;                            /* (1.6) where the free clock's bar begins (C_PHASE) */
+static int f_rest;                                   /* (1.7.1) the fields rest (C_REST): only while there is no loop */
 static uint32_t lt_t0[FP_TOUCH];                     /* (1.6) where a touch began: on the clock that ran then, */
 static uint8_t lt_free[FP_TOUCH];                    /*   on the free clock (no loop running), or on the loops' */
 static uint8_t lt_clk[FP_TOUCH];                     /*   the arp put it on the beat (ON_CLOCK) */
@@ -1746,7 +1747,11 @@ static void part_redo(int pi)
   part_t *p = &PP[pi];
   if (!p->nredo || rec_open(p) || p->ntakes >= FP_TAKES) return;
   if (!p->L) {
+#ifndef FP_HOST
+    if (M && p->Lsave % M && (p->Lsave <= 0 || M % p->Lsave)) { p->nredo = 0; part_trim(pi); return; }   /* (1.7.1: or a whole part of it, as rec_finalize leaves one) */
+#else
     if (M && p->Lsave % M) { p->nredo = 0; part_trim(pi); return; }
+#endif
     p->L = p->Lsave;
     if (!M) { M = p->L; origin = p->top + (clk - p->top) / (uint32_t)M * (uint32_t)M; }   /* (the clock goes on from where its loop is) */
   }
@@ -1773,6 +1778,9 @@ static void stop_all(void)
   for (int i = 0; i < FP_PARTS; i++) for (int k = 0; k < FP_TAKES; k++) gon[i][k] = 0;
 }
 static void play_from(uint32_t off);
+#ifndef FP_HOST
+static int beats_of(int len, float *bpm);            /* (1.7.1, play_from) */
+#endif
 static void play_all(void) { play_from(0); }          /* every loop from its top */
 static void play_host(void)                          /* the host starts (or jumps): every loop where the song is */
 {
@@ -1793,6 +1801,15 @@ static void play_from(uint32_t off)
   if (!Lmax) return;
   voices_off_where(-1, -1, 1);
   int32_t rel = (int32_t)(clk - origin), n = (rel > 0 ? rel / Lmax : 0) + 1;
+#ifndef FP_HOST
+  if (M > 0 && !off) {                               /* (1.7.1) a first loop of fewer than eight beats: the phrase the dice count
+                                                        in is that loop twice, four or eight times (fp_block_begin), and PLAY
+                                                        begins the phrase at its top too, not at any of its loops' */
+    float bpm; int b = beats_of(M, &bpm); uint32_t len = (uint32_t)M;
+    while (b < 8) { b *= 2; len *= 2; }
+    for (int k = 0; k < 8 && ((uint32_t)n * (uint32_t)Lmax) % len; k++) n++;
+  }
+#endif
   clk = origin + (uint32_t)n * (uint32_t)Lmax + off;
   for (int i = 0; i < FP_PARTS; i++) {
     part_t *p = &PP[i];
@@ -2176,7 +2193,9 @@ int fp_keep_check(const uint8_t *src, int n)
     keep_part r;
     if (at + (int)sizeof r > n) return 0;
     memcpy(&r, src + at, sizeof r); at += (int)sizeof r;
-    if (r.L < (int32_t)h.M || r.L > 0xFFFFF0 || r.L % (int32_t)h.M || r.ntakes < 1 || r.ntakes > FP_TAKES || r.nlaps < 1 || r.nlaps > FP_LAPS
+    /* (1.7.1: a part's loop is the first loop's length, or 2, 4 or 8 times it, or it goes into it a whole number of
+       times: a first layer that waited for its bar while a longer one set the length keeps its bar, rec_finalize) */
+    if (r.L < 64 || r.L > 0xFFFFF0 || (r.L % (int32_t)h.M && (int32_t)h.M % r.L) || r.ntakes < 1 || r.ntakes > FP_TAKES || r.nlaps < 1 || r.nlaps > FP_LAPS
         || r.nev < 0 || r.nev > FP_EVMAX || r.top >= (uint32_t)r.L) return 0;
     int need = (r.nev + FP_EV_CHUNK - 1) / FP_EV_CHUNK;
     if (at + r.ntakes * (int)sizeof(take_t) + r.nlaps * (int)sizeof(keep_lap) + (v2 ? keep_pad(need) : r.nev * (int)sizeof(fp_ev)) > n) return 0;
@@ -2518,6 +2537,9 @@ static void field_step(int pi, int k, uint32_t cyc, float step_len)
 /* one step of the block (FP_SUB frames): notes that have had their time end, and a field whose step has come plays it */
 static void fields_play(void)
 {
+#ifndef FP_HOST
+  if (f_rest) { for (int pi = 0; pi < FP_PARTS; pi++) field_quiet(pi); return; }   /* (1.7.1) they rest: PLAY stopped them */
+#endif
   float at = (float)ph_pos / (float)ph_len;
   for (int pi = 0; pi < FP_PARTS; pi++) {
     field_t *f = &FD[pi];
@@ -3019,6 +3041,7 @@ void fp_engine_init(float sr)
     if (m) { int k = (int)(m - &MS[0][0]); V[i].r.s = ms_src[k / 2][k % 2] >= 0 ? &SOUNDS[ms_src[k / 2][k % 2]] : &SOUNDS[0]; }
   }
   for (int i = 0; i < FP_PARTS; i++) { ms_cur[i] = 0; ms_src[i][0] = ms_src[i][1] = -1; }   /* (1.6: built at the first block) */
+  f_rest = 0;
 #endif
   for (int i = 0; i <= 1025; i++) {                    /* the sine, from its series, a quarter at a time */
     int qd = (i >> 8) & 3, r = i & 255;
@@ -3097,6 +3120,7 @@ static void command(const fp_cmd *c)
 #ifndef FP_HOST
     lt_free[s] = !running; lt_t0[s] = running ? clk : freeclk + (uint32_t)(cur_sub * FP_SUB);   /* (running: clk is the step's) */
     lt_clk[s] = ((int)c->w & ON_CLOCK) != 0;
+    if (t->paint) f_rest = 0;                        /* (1.7.1) paint: the fields that rested play on */
 #endif
     if (t->paint) { field_paint(pi, t->note, 0.4f + 0.6f * t->vel); field_heard(pi, t->note); }   /* as heavy as it was struck */
     voice_on((uint32_t)s + 1, G_LIVE, pi, t->note, t->vel, t->autop);
@@ -3132,6 +3156,9 @@ static void command(const fp_cmd *c)
     break; }
   case C_REC: {
     int pi = c->a & 3; part_t *p = &PP[pi];
+#ifndef FP_HOST
+    f_rest = 0;                                      /* (1.7.1) a layer: the fields that rested play on, and it writes them down */
+#endif
     if (rec_open(p)) rec_stop(pi);
     else {
       for (int i = 0; i < FP_PARTS; i++) if (i != pi && rec_open(&PP[i]) && !PP[i].target) rec_stop(i);   /* one layer at a time */
@@ -3153,6 +3180,10 @@ static void command(const fp_cmd *c)
     else if (sec_pend < 0 && fill_with) fill_end();  /* (called off: the fill that came with it too) */
     break;
   case C_FILL: if (c->b) fill_end(); else fill_ask(c->a, 0); break;   /* (1.7) a fill to the bar line; b: the one that is on is called off */
+  case C_REST: {                                     /* (1.7.1) with no loop and no take, PLAY stops the painted fields and starts them */
+    int open = 0; for (int i = 0; i < FP_PARTS; i++) open |= rec_open(&PP[i]);
+    f_rest = c->a && !M && !open;
+    break; }
 #else
   case C_CLEAR_ALL: for (int i = 0; i < FP_PARTS; i++) part_clear(i); running = 0; M = 0; break;
 #endif
@@ -3373,7 +3404,15 @@ void fp_block_begin(int frames)
     if (changed) for (int i = 0; i < FP_PARTS; i++) { FD[i].cyc = ph_cyc; FD[i].k = (int32_t)((float)ph_pos / (float)len * (float)(b * F_SPB[PR[i].rate])); }
     drift_t = ph_cyc * (uint32_t)(b * 128) + (uint32_t)((float)ph_pos * (128.0f / beat_len));
   }
+#ifndef FP_HOST
+  if (f_rest) {                                      /* (1.7.1) they rest only while there is no loop and there is paint */
+    int n = 0; for (int i = 0; i < FP_PARTS; i++) n += FD[i].n;
+    if (M || !n) f_rest = 0;
+  }
+  fields_tend(frames, (running || !M) && !f_rest);   /* (nothing fades while they rest) */
+#else
   fields_tend(frames, running || !M);
+#endif
 
   /* the loops and the fields: every event of the block, on its step */
   if (running) {
@@ -3913,14 +3952,18 @@ void fp_block_end(float *out_l, float *out_r)
   for (int i = 0; i < FP_PARTS; i++) {
     const field_t *f = &FD[i];
     for (int k = 0; k < f->n; k++) { fp_st.f_note[i][k] = f->note[k]; fp_st.f_w[i][k] = f->w[k]; }
+#ifndef FP_HOST
+    fp_st.f_n[i] = f->n; fp_st.f_steps[i] = f->steps; fp_st.f_step[i] = f->n && !f_rest && (running || !M) ? f->k : -1;
+#else
     fp_st.f_n[i] = f->n; fp_st.f_steps[i] = f->steps; fp_st.f_step[i] = f->n && (running || !M) ? f->k : -1;
+#endif
   }
   if (M > 0) { int32_t r = (int32_t)(clk - origin) % M; fp_st.m_pos = r < 0 ? r + M : r; } else fp_st.m_pos = 0;
   fp_st.master_len = M; fp_st.running = running; fp_st.fx_active = (int32_t)mask; fp_st.ev_free = ch_nfree * FP_EV_CHUNK;
 #ifndef FP_HOST
   { int has = 0; for (int k = 0; k < FP_SECS * FP_PARTS; k++) if (PPS[k >> 2][k & 3].L) has |= 1 << (k >> 2);
     fp_st.sec = sec_cur; fp_st.sec_next = sec_pend; fp_st.sec_has = has; fp_st.sec_own = has | sec_own;
-    fp_st.fill = fill_on ? 1 + fill_part + 4 * fill_fig : 0; }
+    fp_st.fill = fill_on ? 1 + fill_part + 4 * fill_fig : 0; fp_st.f_rest = f_rest; }
 #endif
   fp_st.out_peak = opk > fp_st.out_peak ? opk : fp_st.out_peak * 0.85f;
   fp_st.blocks++;

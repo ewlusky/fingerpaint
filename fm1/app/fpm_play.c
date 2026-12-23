@@ -41,7 +41,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
     { 0, "IS EMPTY" }, { "CLEAR ALL?", "FX+PLAY AGAIN" }, { "ALL LOOPS", "CLEARED" }, { 0, "LOCKED" }, { 0, "LET GO" },
     { "EFFECTS", "OFF" }, { "MEMORY FULL", "LOOP CLOSED" }, { "PAD GRID", 0 }, { "PAD GRID", "SET IT IN SETUP" }, { "LOOPS", "PLAY" },
     { "LOOPS", "STOP" }, { "NO LOOPS", "YET" }, { 0, "FIELD CLEARED" }, { 0, 0 }, { "SUSTAIN", 0 }, { 0, "LATCHED" }, { 0, "LET GO" },
-    { "PHRASE", 0 }, { 0, "REC AT THE BAR" }, { "", "" }, { "FILL", 0 } };
+    { "PHRASE", 0 }, { 0, "REC AT THE BAR" }, { "", "" }, { "FILL", 0 }, { "FIELD", 0 } };
   if (code < 0 || code >= SAY_COUNT) code = SAY_NONE;
   *a = T[code][0]; *b = T[code][1];
   if (code == SAY_SECTION) {                         /* (1.6) arg: the section, and above its two bits how it comes */
@@ -59,7 +59,7 @@ void fpp_say_text(int code, int arg, const char **a, const char **b)
   if (!*a) *a = code == SAY_LATCHED || code == SAY_LATCH_OFF ? FP_FX_NAME[arg & (FP_FX - 1)] : PART[arg & 3];
   if (code == SAY_SIDE) *b = fp_sound_name(fp_prm.part[arg & 3].sound);
   else if (code == SAY_SUSTAIN) *b = arg ? "HELD" : "OFF";
-  else if (code == SAY_PHRASE) *b = arg ? "PLAYS" : "STOPS";
+  else if (code == SAY_PHRASE || code == SAY_FIELD) *b = arg ? "PLAYS" : "STOPS";   /* (SAY_FIELD 1.7.1: PLAY over a field, no loop) */
   else if (!*b) *b = FPP_LAYOUT_NAME[arg < 0 || arg >= LY_N ? 0 : arg];
 }
 
@@ -187,13 +187,26 @@ static int nothing_in(void)                            /* (1.7.1) no loop has a 
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.events[t] > 0 || fp_st.f_n[t] > 0) return 0;
   return 1;
 }
+static int arp_runs(void);                             /* (fpm_mods.h) an arp plays, on the beat clock */
+static int field_alone(void)                           /* (1.7.1) there is no loop, and a field is painted: it plays by
+                                                         itself on SETUP's tempo, and PLAY is its stop and start */
+{
+  if (fp_st.master_len > 0) return 0;
+  for (int t = 0; t < FP_PARTS; t++) if (fp_st.f_n[t] > 0) return 1;
+  return 0;
+}
 static void play_stop(void)                            /* PLAY: the phrase stops; the loops stop, or play from the top;
-                                                         with no loop, the phrase plays (1.6) */
+                                                         with no loop, a painted field stops, or plays from its
+                                                         phrase's top (1.7.1), and with no field the phrase plays (1.6) */
 {
   int take = -1, closing = 0;                          /* (1.7.1) the first loop is being recorded: there is none to stop yet, */
   if (fp_st.master_len <= 0)
     for (int t = 0; t < FP_PARTS; t++) if (fp_st.state[t] == PS_REC) { if (fp_st.target[t] > 0) closing = 1; else take = t; }
-  if (phrase_on) { phrase_stop(); latches_go(FX_HOLDS, 1); say(SAY_PHRASE, 0); }
+  if (phrase_on) {                                     /* (a field painted meanwhile stops with it: STOP is silence) */
+    phrase_stop(); latches_go(FX_HOLDS, 1);
+    if (field_alone() && take < 0 && !closing) fp_send_audio(C_REST, 1, 0, 0, 0, 0);
+    say(SAY_PHRASE, 0);
+  }
   else if (fpp_st.rec_wait) { int t = fpp_st.rec_wait - 1; fpp_st.rec_wait = 0; say(SAY_TAKE_CANCELLED, t); }
   else if (take >= 0) {                                /*   and the phrase began, and went into the loop. PLAY closes the
                                                          take, as its own button does, and it plays (at its bar's end
@@ -204,6 +217,12 @@ static void play_stop(void)                            /* PLAY: the phrase stops
   }
   else if (closing || (fp_st.running && fp_st.master_len > 0)) { fp_send_audio(C_STOP, 0, 0, 0, 0, 0); latches_go(FX_HOLDS, 1); say(SAY_STOP, 0); }
   else if (fp_st.master_len > 0 && !nothing_in()) { latches_go(1u << FX_TAPE, 0); fp_send_audio(C_PLAY, 0, 0, 0, 0, 0); say(SAY_PLAY, 0); }
+  else if (field_alone() && !fp_st.f_rest) { fp_send_audio(C_REST, 1, 0, 0, 0, 0); latches_go(FX_HOLDS, 1); say(SAY_FIELD, 0); }
+  else if (field_alone()) {                            /* (from its phrase's top, unless an arp counts the bar) */
+    latches_go(1u << FX_TAPE, 0);
+    if (!arp_runs()) fp_send_audio(C_PHASE, 0, 0, 0, 0, 0);
+    fp_send_audio(C_REST, 0, 0, 0, 0, 0); say(SAY_FIELD, 1);
+  }
   else { latches_go(1u << FX_TAPE, 0); phrase_go(); say(SAY_PHRASE, 1); }
 }
 /* (1.6) the loops' section, A to D: at once while the loops are stopped, at the next bar line while they play. One that

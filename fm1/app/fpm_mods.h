@@ -557,6 +557,7 @@ static int in_time(void)                             /* something plays on the b
   for (int t = 0; t < FP_PARTS; t++) if (fp_st.f_step[t] >= 0) return 1;   /* (a field with paint, playing) */
   return 0;
 }
+static int arp_runs(void) { return ar_live; }         /* (1.7.1, PLAY over a field with no loop) */
 static void ar_shift(float by)                       /* the arp's clock goes round: its steps' count with it */
 {
   ar_T += by;

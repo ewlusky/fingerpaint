@@ -818,6 +818,19 @@ int app_file_read(uint32_t i, uint32_t off, uint8_t *dst, uint32_t n)
     return 0;
 }
 
+/* (1.7.1) PLAY has something to stop, and is lit: the loops, the phrase, or with no loop yet a painted field that
+   plays by itself */
+static int fa_plays(void)
+{
+    int t;
+    if (fpp_st.phrase || (fp_st.running && fp_st.master_len > 0))
+        return 1;
+    for (t = 0; t < FP_PARTS && fp_st.master_len <= 0; t++)
+        if (fp_st.f_step[t] >= 0)
+            return 1;
+    return 0;
+}
+
 int app_file_busy(void)
 {
     return fp_st.running || fpp_st.phrase || fa_kp.step || fa_ui.keys != 0u;
@@ -1155,8 +1168,8 @@ static uint32_t fa_loops_word(int sq, const uint32_t *pcol)
                                           : has ? FGRID_GRADIENT : FGRID_OUTLINE)
                    | (!on && !has && (fp_st.sec_own >> sc & 1) ? 0x584078u : 0xC090FFu);
         }
-        return FGRID_OWN | FGRID_LOOK(fpp_st.phrase || (fp_st.running && fp_st.master_len > 0) ? FGRID_SOLID
-                                      : fp_st.master_len <= 0 ? FGRID_DARK : FGRID_OUTLINE) | 0x3CE070u;
+        return FGRID_OWN | FGRID_LOOK(fa_plays() ? FGRID_SOLID
+                                      : fp_st.master_len <= 0 && !fp_st.f_rest ? FGRID_DARK : FGRID_OUTLINE) | 0x3CE070u;
     }
     pc = pcol[col];
     st = fp_st.state[col];
@@ -1915,7 +1928,7 @@ static void fa_leds(uint32_t btn, uint32_t keys, uint32_t now)
 {
     static const uint8_t WK[16] = PLAT_WHITE_KEYS, BK[11] = PLAT_BLACK_KEYS;
     uint32_t b = 0, kl = 0, i, mask = fp_fx_mask;
-    int sel = fp_sel & 3, rec = 0, run = (fp_st.running && fp_st.master_len > 0) || fpp_st.phrase;   /* (PLAY: the loops or the phrase) */
+    int sel = fp_sel & 3, rec = 0, run = fa_plays();   /* (PLAY: the loops, the phrase, or a field with no loop) */
     uint32_t blink = (now >> 8) & 1u;
     for (i = 0; i < FP_PARTS; i++)
         if (fp_st.state[i] == PS_REC || fp_st.state[i] == PS_DUB)
@@ -2216,7 +2229,7 @@ static void fa_loops_scene(void)
             cv_rect(x, y, 22, 22, fa_rgb16(rgb, lvl));
         ink = look == FGRID_OUTLINE || !lvl ? fa_rgb16(rgb, 16u) : look == FGRID_DARK ? fa_rgb16(rgb, 7u) : C_BLACK;
         if (c == 4) {                    /* PLAY (a triangle) while the loops wait, STOP (a square) while they play */
-            if (r == FPP_LQ_LOOP && ((fp_st.running && fp_st.master_len > 0) || fpp_st.phrase)) {
+            if (r == FPP_LQ_LOOP && fa_plays()) {
                 cv_rect(cx - 4, cy - 4, 9, 9, ink);
             } else if (r == FPP_LQ_LOOP) {
                 int k;
@@ -3354,6 +3367,8 @@ int app_expect(const char *what, int *got)
         *got = (int)fpp_st.loops_held;
     else if (!strcmp(what, "phrase"))               /* PLAY's phrase plays */
         *got = fpp_st.phrase;
+    else if (!strcmp(what, "plays"))                /* (1.7.1) PLAY is lit: it has something to stop */
+        *got = fa_plays();
     else if (!strcmp(what, "chordn"))               /* (1.6) chords heard, */
         *got = (int)fpp_st.ch_n;
     else if (!strcmp(what, "chordroot"))            /*   the last one's note, */

@@ -18,13 +18,13 @@
 #   fm1/build.sh [package]   prepare, then the FM-1 package: fm1/out/fingerpaint-fm1-<version>.fwsc. It needs
 #                            JieLi's toolchain (Linux x86-64): fm1-base's tools/setup_toolchain.sh fetches it, pinned
 #                            by hash; .github/workflows/fm1-build.yml does all of it on GitHub
-# FINGERPAINT_FM1_VERSION sets the release's version (X.Y). A release needs fm1/docs/screen.png (the hubs' card);
+# FINGERPAINT_FM1_VERSION sets the release's version (X.Y or X.Y.Z). A release needs fm1/docs/screen.png (the hubs' card);
 # without it the build is a development build ("DEV" on the SETUP page, identity FM-1_95300).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 PIN=a62027dd80f663e1bec8e22662c8343872d76cb8
 BSP_PIN=135fe4ba3ae1c7988a0c95e41eda4cf22d556844
-VERSION="${FINGERPAINT_FM1_VERSION:-1.7}"
+VERSION="${FINGERPAINT_FM1_VERSION:-1.7.1}"
 B="${FM1_BASE_DIR:-$HERE/work/fm1-base}"
 MODE="${1:-package}"
 
