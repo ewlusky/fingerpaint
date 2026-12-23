@@ -71,8 +71,11 @@ void fp_send_audio(int cmd, int a, int b, int c, float v, float w);   /* the aud
 enum { C_PHASE = C_PANIC + 1,
        C_SECTION,                     /* (1.6) a = the section the loops are to be, 0..FP_SECS-1 (below); (1.7) b: with a
                                          fill up to its bar line, c = the part whose kit plays it, if it can be */
-       C_FILL };                      /* (1.7) a fill from here to the next bar line (below): a = the part whose kit
+       C_FILL,                        /* (1.7) a fill from here to the next bar line (below): a = the part whose kit
                                          plays it, if it can be. b 1: the fill that is on is called off */
+       C_REST };                      /* (1.7.1) a 1: with no loop yet, the painted fields rest (PLAY stops them: they
+                                         are quiet and keep their paint, which does not fade meanwhile); a 0: they play
+                                         on. A layer begun (C_REC) or a note painted has them play on too */
 #define FP_SECS 4                     /* sections: four sets of the four parts' loops, A to D */
 #define FP_AT(step) ((step) << 2)
 #define ON_CLOCK 4                    /* C_ON flag: a note the arp put on the beat. A layer lays it where it fell (a
@@ -216,6 +219,7 @@ typedef struct {
      of the first loop, in place of what that part's loop and field would play; the other parts play on, and the bar
      line gets a crash. fill: 0 none, else 1 + the kit's part + 4 * which of the seven figures it is. */
   volatile int32_t fill;
+  volatile int32_t f_rest;             /* (1.7.1) the fields rest (C_REST): f_step[] is -1 meanwhile */
 #endif
 } fp_state_t;
 extern fp_state_t fp_st;

@@ -10,11 +10,13 @@ play in; since 1.3 it takes charge of a ROLI Lightpad ("New in 1.3"); since 1.4 
 for the FM-1's own speaker ("New in 1.4"); since 1.5 the pad can be four XY effects while the keys play ("New in 1.5"); since 1.6 the pad can be the loop
 pedal, the loops have four sections, chords and an arpeggiator play from one key, and it sends its parts and its
 screen to a computer ("New in 1.6"); since 1.7 the kit plays a fill into the next section, and the room holds what it
-is given ("New in 1.7").
+is given ("New in 1.7"). 1.7.1 is 1.7 with seven repairs ("New in 1.7.1").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.7 is the release** (22 December 2026; "New in 1.7"). It ran on a real FM-1 three times that day with its
+**Status: 1.7.1 is 1.7 with seven repairs** ("New in 1.7.1"; 23 December 2026). It is built on GitHub and passes
+the bench and the simulator below; it has not yet run on an FM-1. **1.7 is the release** (22 December 2026; "New in
+1.7"). It ran on a real FM-1 three times that day with its
 sound at zero, as it grew: the first build in full, then the two late changes (a fill pressed on the "one", the
 effects' rounded recording channels), then the release's own package, for the "one" the second run had found missing.
 No crash and no block of sound late in any of them: idle 12 % of the time it has for each block of sound, eight keys
@@ -53,7 +55,7 @@ the speaker's voice). 1.3 installs from and back to the other firmwares and M-VA
 14 minutes on 7 December: a loop records and plays, an effect punches in, no crash, no dropouts. The speaker's
 voice has not yet been heard on the FM-1. Its sound engine and
 player are also tested on a bench (`fm1/test/check.py`:
-429 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-eight scripts press the
+443 checks listen to what they play), the whole firmware in fm1-base's host simulator (twenty-nine scripts press the
 buttons and keys and send the pad's MIDI, with a picture of the screen at every step), and its package is built on
 GitHub. Three things are still to try with the Lightpad on the hardware: whether the pad pairs over Bluetooth, whether
 it shows up on the USB port behind a powered hub, and FINGERPAINT's own program on the pad. Installing any firmware on
@@ -62,10 +64,29 @@ an FM-1 is at your own risk; the way back is under "Getting back".
 It was written around the **ROLI Lightpad Block M**: the picture on the screen follows the pad's own 5 x 5 grid and its
 small 4 x 4, 2 x 2 and one-pad grids. Any MPE controller works, and so does a plain MIDI keyboard.
 
-## Since 1.7 (in the sources; no package yet)
+## New in 1.7.1
 
-Faults that a player on the bench found who presses, turns and slides anything (`fm1/test/randomtest.c`: 32 of 200 of
-them ended with something that went on after STOP, and none of 600 does now). They are in 1.7 and before:
+Repairs, and nothing else. They are in 1.7 and before.
+
+- **Kept loops that did not come back.** Over a field or an arp a part's first loop waits for the end of its bar, so
+  another part can begin a first take of its own meanwhile. When the first then closes at two bars and the other at
+  one, the other is a loop half as long as the first loop (or a quarter, an eighth) and plays twice in it. SAVE held
+  kept such loops, and the check at power-on refused them, so no loop came back at all. 1.7.1 takes them. What 1.7 or
+  an older one kept that way is still in the flash, and 1.7.1 loads it. A layer taken off such a loop and brought back
+  with SEQ was dropped; it comes back now.
+- **A painted field with no loop had no stop.** PLAY began the phrase on top of it, and only FX + REC, which clears
+  the field, ended it. PLAY is now its stop and its start: **FIELD STOPS**, and it is quiet, keeps its paint, and
+  nothing of it fades while it rests; **FIELD PLAYS**, and it goes on from its phrase's top (with an arp running: from
+  where the arp's bar is). REC has it play on too and writes it down, and so does a note painted into it. PLAY is lit
+  while a field plays. With nothing painted and no loop, PLAY is the phrase as before.
+- **PLAY begins the dice's phrase at its top.** Over a first loop shorter than two bars, the phrase the dice count in
+  is that loop twice, four or eight times. PLAY put the loops at their top and the phrase at its top or somewhere
+  in its middle, as the count stood, so a field over a one-bar loop began one way or another from one PLAY to the
+  next. It is the top every time now.
+
+The next four were found by a player on the bench who presses, turns and slides anything (`fm1/test/randomtest.c`: of
+200 such players, 32 ended with something that went on after STOP; none of 600 does now, and they now leave their
+fields painted when they stop):
 
 - **PLAY pressed while the first loop is being recorded** began PLAY's phrase, and its notes went into the loop. Now it
   closes the loop, as REC does, and the loop plays; PLAY again stops it. With nothing played yet there is no loop. Over
@@ -276,7 +297,8 @@ under you. Now only a press under 0.3 s is a tap.
 the selected part plays a phrase of its kind (AFTERGLOW's): two bars of eighths at the tempo, in the key and the
 scale, round and round until PLAY again. A kit plays a beat, a bass a line, a lead a tune, a pad a chord that swells,
 keys a chord and its top note, over the chords I vi IV V. The keys play along, SEL changes who plays it, and REC takes
-the part: the phrase stops and the take begins. The part's tile says PHRASE and PLAY is lit while it plays.
+the part: the phrase stops and the take begins. The part's tile says PHRASE and PLAY is lit while it plays. (1.7.1:
+with a field painted and no loop, PLAY is the field's stop and start, and the phrase is for when nothing is painted.)
 
 **Keeping the loops, the sound goes on.** SAVE held stops the loops and writes them into the flash, and every 4 KiB of
 flash erased for them held the whole FM-1 still for about 17 ms (measured on an FM-1 in 1.4), cutting whatever still
@@ -595,8 +617,9 @@ leaned on. The field plays on by itself, a step at a time:
   pad's picture and lit on the keys.
 
 The field plays in every way to play once it is painted, so you can paint, press ARP, and play over it. A muted part's
-field is quiet. Before there is a loop it goes by SETUP's TEMPO; after, by the loops' clock, and PLAY stops and starts
-it with them.
+field is quiet. Before there is a loop it goes by SETUP's TEMPO; after, by the loops' clock. PLAY stops and starts
+it: with the loops, and before there is one by itself (1.7.1: FIELD STOPS, FIELD PLAYS; it keeps its paint while it
+rests, and REC or new paint has it play on).
 
 **REC writes the field down.** A layer recorded on a part while its field plays gets the field's notes exactly as they
 were heard, beside whatever you play yourself, and the field is spent: the loop plays on in its place, and DENSITY and
@@ -678,7 +701,7 @@ The wavetables are computed from sums of harmonics by `fm1/tools/wt_make.py`; no
 | OCT-, OCT+ | The keys an octave down or up, and the Lightpad's grid with them. **FX + OCT**: the key a semitone down or up. Both at once: back to the middle. |
 | SEL, ENV, LFO, EDIT | Parts 1 to 4. With **FX** held: mute the part, or bring it back. |
 | REC | The selected part's loop button. Empty: record, and REC again closes the loop. Playing: a new layer, and REC again lays it. Held a second: the last layer comes off. **FX + REC**: the part's field is gone, or, when it has none, the part is empty again. |
-| PLAY | Every loop from its top, or stop. While the first loop is being recorded: it closes, and plays (with nothing played yet: there is no loop; 1.7.1). With no loop yet: the selected part plays a phrase of its kind until PLAY again (1.6). Stopping lets go of a locked effect that holds a piece of sound (1.7.1). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
+| PLAY | Every loop from its top, or stop. While the first loop is being recorded: it closes, and plays (with nothing played yet: there is no loop; 1.7.1). With no loop yet: a painted field stops, and plays again from its phrase's top (1.7.1); with nothing painted the selected part plays a phrase of its kind until PLAY again (1.6). Stopping lets go of a locked effect that holds a piece of sound (1.7.1). **FX + PLAY**, twice: every part is empty again (in every section, 1.6). |
 | SEQ | The layer taken off comes back. **FX + SEQ**: a fill, from here to the next bar line, on the kit that plays (1.7); again while it plays: called off. |
 | FX held | The keys are the loop pedal and the effects, as in PAINT (below): an effect starts at its own DEPTH, and pressing harder on its key takes it deeper; while one is held, KNOB 1 to 3 are its settings and KNOB 4 its lock (1.6). Tapped alone: the locked effects let go (and the FX PAD's latched zones). |
 | ARP | Tapped: the way to play, DUO, PAINT, SHAPE, SHAPE FX, FIELD, FX PAD, LOOPS (no pad linked: DUO and FIELD). Held: sustain, what you let go of rings on until ARP comes up (an arp: latched, 1.6). |

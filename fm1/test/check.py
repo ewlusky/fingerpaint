@@ -43,7 +43,10 @@ What it holds the build to:
            "one", the other parts playing on; a section asked for brings one; called off, the loop is back
   play     (1.7.1) PLAY while the first loop is being recorded closes it (no phrase in it), over loops with no note in
            them it is the phrase; STOP is silence whatever effect is locked, and PLAY after it is heard; a finger down
-           while the pad is being linked does not hang
+           while the pad is being linked does not hang; with no loop PLAY stops a painted field and starts it from
+           its phrase's top, and over a first loop of one bar PLAY begins the phrase at its top every time
+  short    (1.7.1) a loop that goes into the first one twice (made over a field): kept and loaded it is back and plays
+           where it did, its layer taken off comes back, and a fill by a bar line leaves the "one" to its own kick
   hands    (1.7.1) 120 players who press, turn and slide anything for 20 seconds, then stop (fm1/test/randomtest.c)
   field    paint plays on the beat and from the painted notes only, repeats, thins to the note, turns with the dice
            number, fades in STAY's time, follows a loop's clock, stops and starts with the loops, is written into a
@@ -2384,6 +2387,92 @@ def check_fill():
     ok(len(one) == 1 and one[0] < F_TOP * 256 + 6 * bar, "fill: and the loop's early \"one\" is heard after it", "%s" % one)
 
 
+# ------------------------------------------------------------------------ a loop shorter than the first (1.7.1) ----
+# Over a field (or an arp in time) a first layer is 1, 2, 4 or 8 bars and waits for its end. One that still waits while
+# another part's sets the first loop's length keeps its own when that goes into the first a whole number of times
+# (rec_finalize): a loop half as long as the first. 1.7 and before refused such loops when they were kept: at the next
+# power-on every loop was gone.
+def short_base(kit):
+    """part 1's first loop over a field: two bars (4 s at 120), with a note in it. While it waits for its end, part 2
+    (or, with kit, part 4 with KIT 808) begins and ends a first layer of one bar; its kick comes just after the bar
+    line that ends part 1's take. -> the script, up to 3 s after both loops play"""
+    sc = field_pre(["set echo 0", "set reverb 0", "set sound3 %d" % ix("KIT 808")]) + paint_line([7, 11, 14]) + ["set mode 0", "wait 40"]
+    sc += ["tap REC", "mark top", "wait 100", "key 9 100", "wait 200", "key 9 0", "wait 2900", "tap REC"]
+    sc += ["tap PART%d" % (4 if kit else 2), "wait 20", "tap REC", "wait 600", "tap REC", "wait 130"]
+    if kit:
+        sc += ["key 0 110", "wait 60", "key 0 0", "wait 440", "key 2 100", "wait 60", "key 2 0"]
+    else:
+        sc += ["key 12 100", "wait 200", "key 12 0"]
+    return sc + ["wait 3000", "print st"]
+
+
+SHORT_A = 53 + 9                                     # the note played into part 1's take (the field's are others)
+
+
+def short_st(tr, i=-1):
+    f = lines(tr, "st")[i]
+    return int(f[5]), [int(f[12 + 6 * p]) for p in range(4)], [int(f[13 + 6 * p]) for p in range(4)]   # the first loop, each part's length, its layers
+
+
+def check_short():
+    """(1.7.1) a loop that goes into the first one twice: kept and loaded, taken off and brought back, under a fill"""
+    # kept and loaded (SAVE held, and the next power-on), both loops are back, and they play as far apart as before
+    for kit in (0, 1):
+        part = 3 if kit else 1
+        _, tr = run(short_base(kit) + ["wait 6s", "tap PLAY", "wait 200", "mark kept", "keep", "wait 100", "print st", "tap PLAY", "wait 9s", "print st"],
+                    "short%d" % kit)
+        M, L, T = short_st(tr, 0)
+        k = lines(tr, "keep")[0]
+        m = marks(tr)
+        ok(M == 176400 and L[0] == M and L[part] == M // 2, "short: over a field, a first layer that waits for its bar while a longer one ends keeps its bar (%s)"
+           % ("a kit" if kit else "keys"), "first loop %d, the parts %s" % (M, L))
+        ok(k[7] == "1" and k[9] == "1" and short_st(tr, 1) == (M, L, T), "short: kept and loaded, both loops are back (%s)" % ("a kit" if kit else "keys"),
+           "%s, then %s" % (" ".join(k), short_st(tr, 1)))
+        gaps = []
+        for lo, hi in ((0, m["kept"]), (m["kept"], 1 << 62)):
+            a = [f for f, n, _ in notes(tr, "L", 0) if lo <= f < hi and n == SHORT_A]
+            b = [f for f, n, _ in notes(tr, "L", part) if lo <= f < hi and (n == 36 or not kit)]   # (the kit's kick; the keys' one note)
+            gaps.append((b[-1] - a[-1]) % (M // 2) if a and b else None)
+        ok(None not in gaps and abs(gaps[0] - gaps[1]) <= 2 * FP_SUB and len([1 for f, _, _ in notes(tr, "L", part) if f > m["kept"]]) >= (6 if kit else 3),
+           "short: and they play as far apart as before (%s)" % ("a kit" if kit else "keys"), "%s frames apart" % gaps)
+
+    # its one layer taken off (REC held), SEQ brings it back
+    _, tr = run(short_base(0) + ["btn REC 1", "wait 1100", "btn REC 0", "wait 200", "print st", "mark off", "wait 4s", "mark back", "tap REDO", "wait 100",
+                                 "print st", "wait 7s"], "short_redo")
+    m = marks(tr)
+    M, L, T = short_st(tr, 0)
+    gone, back = short_st(tr, 1), short_st(tr, 2)
+    heard = [f for f, _, _ in notes(tr, "L", 1)]
+    ok(gone[1][1] == 0 and back == (M, L, T) and not [f for f in heard if m["off"] < f < m["back"]] and len([f for f in heard if f > m["back"]]) >= 3,
+       "short: its layer taken off comes back with SEQ", "taken off %s, back %s" % (gone, back))
+
+    # a fill asked for just after a bar line, with the kit's own kick on that line already heard: the fill leaves the
+    # "one" to it. The kit's loop is at each of the first loop's two bar lines (1.7 does this too: a lap's round is
+    # where its loop is now)
+    pre = short_base(1) + ["mark here"]
+    _, tr = run(pre, "short_f0")
+    m = marks(tr)
+    M, L, T = short_st(tr, 0)
+    bar, beat = M // 2, M // 8
+    kicks = [f for f, n, _ in notes(tr, "L", 3) if n == 36]
+    line0 = m["top"] + ((kicks[-1] - m["top"] + bar // 2) // bar) * bar          # the bar line that kick sits by
+    late = kicks[-1] - line0
+    res = []
+    for which in (0, 1):                                 # the first loop's top, and its middle
+        n = (m["here"] - m["top"]) // M + 2
+        line = m["top"] + n * M + which * bar
+        ask = line + late + 3 * 256                      # three blocks after the kit's kick there
+        _, tr = run(pre + ["wait %dk" % ((ask - m["here"]) // 256), "fill", "mark asked", "wait 3s", "print fill"], "short_f%d" % (1 + which))
+        mm = marks(tr)
+        own = [f - line for f, n, _ in notes(tr, "I") if n != 49]
+        first = min(own) if own else None
+        loop1 = [f - line for f, n, _ in notes(tr, "L", 3) if n == 36 and abs(f - line) < beat // 4]
+        res.append((mm["asked"] - line, loop1, first, len(own)))
+    ok(all(0 < late < beat // 8 and len(l1) == 1 and l1[0] < a and n >= 2 and first is not None and first > beat // 8 for a, l1, first, n in res),
+       "short: a fill asked for just after a bar line leaves the \"one\" to a short kit loop's own kick, at both of the first loop's bar lines",
+       "the kick %d frames after its line; asked, the loop's kicks by the line, the fill's first hit, its hits: %s" % (late, res))
+
+
 # ---------------------------------------------------------------------------------- PLAY, STOP and random hands ----
 def part_now(st, p=0):
     """a "st" line's part -> state, events"""
@@ -2423,6 +2512,46 @@ def check_play():
     ok(part_now(a1, 1)[0] == 1 and part_now(a2, 1)[0] == 2 and int(a2[3]) == 0 and int(a3[3]) == 1
        and [1 for f, _, _ in notes(tr, "L", 1) if f >= marks(tr)["again"]] and not notes(tr, "T", 0)[2:],
        "play: a take that waits for its bar: PLAY closes it, PLAY again stops, PLAY plays it", "%s / %s" % (a1, a2))
+
+    # (1.7.1) no loop, and a painted field plays by itself: PLAY is its stop (before: the phrase began on top of it, and
+    # nothing but clearing the field ended it), it keeps its paint and nothing fades meanwhile, and PLAY has it play on
+    # from its phrase's top; a layer or new paint has it play on too
+    fld = field_pre(["set echo 0", "set reverb 0"]) + PAINT
+    a, tr = run(fld + ["wait 900", "mark stop", "tap PLAY", "wait 9s", "print field 0", "mark play", "tap PLAY", "wait 50",
+                       "print field 0", "wait 1750", "mark stop2", "tap PLAY", "wait 2317", "mark play2", "tap PLAY", "wait 1800", "mark end"], "play_rest")
+    m = marks(tr)
+    f, f1, f2 = notes(tr, "F"), *lines(tr, "field")
+    quiet = [x for x in f if m["stop"] + 64 < x[0] < m["play"]] + [x for x in f if m["stop2"] + 64 < x[0] < m["play2"]]
+    ok(len([1 for x in f if x[0] < m["stop"]]) >= 2 and not quiet and not notes(tr, "T")[3:] and rms(a[m["play"] - SR // 2:m["play"]]) < 1e-4
+       and f1[6] == "-1" and f1[8] == "3" and f2[6] != "-1",
+       "play: with no loop PLAY stops a painted field, and no phrase begins", "%d of its notes after STOP, %d notes of hands or the phrase, %.0f dB, %s" % (
+           len(quiet), len(notes(tr, "T")), db(rms(a[m["play"] - SR // 2:m["play"]])), " ".join(f1[5:9])))
+    _, tr = run(field_pre(["set stay0 0"]) + PAINT + ["wait 100", "tap PLAY", "wait 300", "print field 0", "wait 9s", "print field 0"], "play_rest_stay")
+    f0, f1 = lines(tr, "field")
+    ok(f0[8] == "3" and f1[6] == "-1" and f1[8:] == f0[8:], "play: a field that rests keeps its paint, and none of it fades (STAY BARS 1)",
+       "%s / %s" % (" ".join(f0[5:]), " ".join(f1[5:])))
+    g1 = [(round((x[0] - m["play"]) / 64), x[1]) for x in f if m["play"] <= x[0] < m["play"] + int(1.7 * SR)]
+    g2 = [(round((x[0] - m["play2"]) / 64), x[1]) for x in f if m["play2"] <= x[0] < m["play2"] + int(1.7 * SR)]
+    ok(len(g1) >= 4 and g1 == g2 and g1[0][0] <= 6, "play: and PLAY has it play on, each time from its phrase's top", "%s / %s" % (g1[:6], g2[:6]))
+    _, tr = run(fld + ["wait 900", "tap PLAY", "wait 2s", "mark rec", "tap REC", "wait 1900", "print st", "print field 0"], "play_rest_rec")
+    st, fl = lines(tr, "st")[0], lines(tr, "field")[0]
+    ok(len([1 for x in notes(tr, "F") if x[0] >= marks(tr)["rec"]]) >= 3 and part_now(st)[1] >= 3,
+       "play: a layer begun over a field that rests has it play on, and writes it down", "%s / %s" % (st, fl))
+    _, tr = run(fld + ["wait 900", "tap PLAY", "wait 2s", "mark paint", "key 9 100", "wait 200", "key 9 0", "wait 1500", "print field 0"], "play_rest_paint")
+    ok(len([1 for x in notes(tr, "F") if x[0] >= marks(tr)["paint"]]) >= 3, "play: and so does a note painted into it")
+
+    # (1.7.1) a first loop of one bar: the phrase the dice count in is two of it, and PLAY begins the phrase at its top
+    # whenever it comes (before: at its top or its middle, as the loop's count stood)
+    sc = fld + ["wait 600", "set mode 0", "wait 20", "tap PART2", "wait 20", "tap REC", "wait 5", "key 4 100", "wait 150", "key 4 0", "wait 1200", "tap REC",
+                "wait 3s", "print st"]
+    for i, w in enumerate((700, 2700, 1500, 3900)):
+        sc += ["tap PLAY", "wait %d" % w, "mark p%d" % i, "tap PLAY", "wait 4200"]
+    _, tr = run(sc, "play_top")
+    m, f = marks(tr), notes(tr, "F", 0)
+    g = [[(round((x[0] - m["p%d" % i]) / 64), x[1]) for x in f if m["p%d" % i] <= x[0] < m["p%d" % i] + 4 * SR] for i in range(4)]
+    ok(lines(tr, "st")[0][5] == "88200" and len(g[0]) >= 12 and g[1] == g[0] and g[2] == g[0] and g[3] == g[0],
+       "play: over a first loop of one bar PLAY begins the field's phrase of two bars at its top, every time",
+       "%s" % [[n for _, n in x[:8]] for x in g])
 
     # REC that waits for the bar of an arp: PLAY calls it off
     _, tr = run(glass + ["set arp0 1", "key 7 100", "wait 700", "tap REC", "wait 100", "tap PLAY", "wait 3s", "print st", "key 7 0"], "play_wait")
@@ -2474,7 +2603,7 @@ def check_hands():
     ok(not any(p.returncode for p in four), "hands: 120 players press anything for 20 s; STOP is silence, no bad number, no hang", "\n".join(said)[-1500:])
 
 
-CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room), ("fill", check_fill), ("play", check_play), ("hands", check_hands)]
+CHECKS = [("v09", check_v09), ("sounds", check_sounds), ("density", check_density), ("drift", check_drift), ("field", check_field), ("ear", check_ear), ("motion", check_motion), ("qa", check_qa), ("lightpad", check_lightpad), ("pad", check_pad), ("grid", check_grid), ("fx", check_fx), ("fxk", check_fxk), ("xy", check_xy), ("fxpad", check_fxpad), ("mods", check_mods), ("macros", check_macros), ("stems", check_stems), ("levels", check_levels), ("arcade", check_arcade), ("sections", check_sections), ("room", check_room), ("fill", check_fill), ("short", check_short), ("play", check_play), ("hands", check_hands)]
 
 if __name__ == "__main__":
     if len(sys.argv) >= 3 and sys.argv[1] == "--v09":

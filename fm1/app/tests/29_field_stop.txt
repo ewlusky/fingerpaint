@@ -1,0 +1,71 @@
+# FINGERPAINT FM-1 1.7.1 in the host simulator: with no loop yet a painted field plays by itself, and PLAY is its stop
+# and its start. (Before, PLAY began the phrase on top of it, and only FX + REC, which clears the field, ended it.) It
+# keeps its paint while it rests, PLAY is lit while it plays, and REC has it play on and writes it down.
+wait 1300
+master 4096
+expect looplen 0
+expect plays 0
+# ARP to FIELD (no pad linked), and two keys painted
+tap ARP
+expect mode 4
+key 7 down
+wait 150
+key 9 down
+wait 150
+key 7 up
+key 9 up
+wait 1500
+expect field0 2
+expect fstep0 >-1
+expect plays 1
+# PLAY: it stops, no phrase begins, the paint stays
+listen
+tap PLAY
+wait 60
+said FIELD STOPS
+expect phrase 0
+expect fstep0 -1
+expect field0 2
+expect plays 0
+wait 5000
+peakreset
+wait 500
+expect peak_db_max -70
+expect field0 2
+# PLAY again: it plays on
+listen
+tap PLAY
+wait 60
+said FIELD PLAYS
+expect phrase 0
+expect fstep0 >-1
+expect plays 1
+peakreset
+wait 1500
+expect peak_db_min -50
+# stopped once more, then REC: a first loop over it, with the field's notes in it
+tap PLAY
+wait 60
+expect fstep0 -1
+tap REC
+wait 60
+expect state0 1
+expect fstep0 >-1
+wait 2500
+expect events0 >1
+# with nothing painted PLAY is the phrase, as before
+press FX
+tap PLAY
+wait 60
+tap PLAY
+wait 60
+release FX
+wait 100
+expect looplen 0
+expect field0 0
+tap PLAY
+wait 60
+expect phrase 1
+tap PLAY
+wait 60
+expect phrase 0

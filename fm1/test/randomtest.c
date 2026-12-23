@@ -8,10 +8,12 @@
  * press and slide, or on one that is only being linked, its side button, a keyboard on MIDI, the link lost and found.
  * Then everything is let go and PLAY pressed until the instrument says that it stopped. It fails when a sanitizer finds
  * something, when the sound has a number that is none or far too big, when the loop memory's count is off, when a player
- * takes longer than two minutes (a hang), and when STOP is not silence: when anything still sounds 14 seconds later.
+ * takes longer than two minutes (a hang), when a fill goes on past its bar, when the loops as SAVE held would keep them
+ * are refused at the next power-on or come back other than they were (1.7.1), and when STOP is not silence: when
+ * anything still sounds 14 seconds later.
  *
- * What may go on: a field that is painted while there is no loop (it plays by itself until it is cleared), so the fields
- * are cleared after STOP. A seed plays the same every time. SAY=17 prints what seed 17 does. */
+ * A field that is painted while there is no loop plays by itself: PLAY stops it too (1.7.1; before, the fields were
+ * cleared here after STOP). A seed plays the same every time. SAY=17 prints what seed 17 does. */
 #include <math.h>
 #include <signal.h>
 #include <stdint.h>
@@ -154,7 +156,8 @@ static void something(void)
     else if (r < 0.93) setting();
     else if (r < 0.945) post("sustain", PE_SUSTAIN, sus_down = !sus_down, 0);
     else if (r < 0.96) { side_down = !side_down; post("side", PE_SIDE_HOLD, side_down, side_down ? 0 : upto(256)); }
-    else if (r < 0.97) post("side", PE_SIDE, 0, 0);
+    else if (r < 0.965) post("side", PE_SIDE, 0, 0);
+    else if (r < 0.97) post("fill", PE_FILL, 0, 0);
     else if (r < 0.98) post("section", PE_SECTION, upto(FP_SECS), 0);
     else if (r < 0.985) { if (fpp_st.fx_edit >= 0) post("lock", PE_FX_LOCK, fpp_st.fx_edit, upto(2)); }
     else if (r < 0.99) link_lost();
@@ -162,6 +165,7 @@ static void something(void)
 }
 
 /* ---- some seconds of sound, with so many things done a second; back comes the loudest of it ---- */
+static double fill_for;                      /* frames a fill has been on */
 static double play(double seconds, double hands)
 {
     static float l[FP_BLOCK], r[FP_BLOCK];
@@ -189,6 +193,15 @@ static double play(double seconds, double hands)
             peak = fmax(peak, fmax(a, c));
         }
         now += (double)block / RATE;
+        if (fp_st.fill && fp_st.master_len > 0) {    /* a fill: to the next bar line, or the one after it */
+            double bar = (double)fp_st.master_len / (fp_st.beats >= 4 ? fp_st.beats / 4 : 1);
+            fill_for += block;
+            if (fill_for > 2 * bar + RATE) {
+                printf("seed %d: a fill is still on %.1f s after it began (a bar is %.1f s), at %.2f s\n", seed, fill_for / RATE, bar / RATE, now);
+                exit(1);
+            }
+        } else
+            fill_for = 0;
     }
     if (!fp_test_pool()) {
         printf("seed %d: the loop memory's count is off at %.2f s\n", seed, now);
@@ -209,12 +222,43 @@ static void sounds(void)                     /* what is still on, for a failed s
         printf(" | part %d state %d events %d paint %d", i + 1, (int)fp_st.state[i], (int)fp_st.events[i], (int)fp_st.f_n[i]);
     printf("\n");
 }
-static int goes(void)                        /* the loops, a take or the phrase: what PLAY stops */
+static uint8_t kept[1 << 17];
+static void keep_trip(void)                  /* the loops as SAVE held keeps them (they are stopped), and as the next power-on finds them */
 {
-    int take = fpp_st.rec_wait;
+    int size = fp_keep_size(), off = 0, n, len[FP_PARTS], takes[FP_PARTS], events[FP_PARTS], m = fp_st.master_len, sec = fp_st.sec, has = fp_st.sec_has;
+    if (size <= 0 || size > (int)sizeof kept) {
+        printf("seed %d: the kept loops are %d bytes\n", seed, size);
+        exit(1);
+    }
+    while (off < size && (n = fp_keep_read((uint32_t)off, kept + off, size - off > 256 ? 256 : size - off)) > 0)
+        off += n;
+    for (int i = 0; i < FP_PARTS; i++) {
+        int k = fp_st.takes[i] > 0 && fp_st.len[i] > 0;      /* (a layer taken off is not kept, nor a part without a loop) */
+        len[i] = k ? fp_st.len[i] : 0; takes[i] = k ? fp_st.takes[i] : 0; events[i] = k ? fp_st.events[i] : 0;
+    }
+    if (off != size || !fp_keep_check(kept, size) || !fp_keep_load(kept, size)) {
+        printf("seed %d: the loops that SAVE held keeps (%d bytes, %d read) are refused at power-on\n", seed, size, off);
+        sounds();
+        exit(1);
+    }
+    play(0.05, 0);
     for (int i = 0; i < FP_PARTS; i++)
+        if (fp_st.len[i] != len[i] || fp_st.takes[i] != takes[i] || fp_st.events[i] != events[i] || (has && fp_st.master_len != m) || fp_st.sec_has != has
+            || (size > 16 && fp_st.sec != sec)) {
+            printf("seed %d: the kept loops come back other than they were: part %d was %d frames, %d layers, %d touches (first loop %d, section %d, loops in %x)\n",
+                   seed, i + 1, len[i], takes[i], events[i], m, sec, (unsigned)has);
+            sounds();
+            exit(1);
+        }
+}
+static int goes(void)                        /* the loops, a take, the phrase, or with no loop a field: what PLAY stops */
+{
+    int take = fpp_st.rec_wait, field = 0;
+    for (int i = 0; i < FP_PARTS; i++) {
         take |= fp_st.state[i] == PS_REC || fp_st.state[i] == PS_DUB;
-    return fpp_st.phrase || take || (fp_st.running && fp_st.master_len > 0);
+        field |= fp_st.master_len <= 0 && fp_st.f_step[i] >= 0;
+    }
+    return fpp_st.phrase || take || field || (fp_st.running && fp_st.master_len > 0);
 }
 static void visit(double seconds)
 {
@@ -247,8 +291,8 @@ static void visit(double seconds)
         sounds();
         exit(1);
     }
-    for (int i = 0; i < FP_PARTS; i++)
-        fp_send(C_CLEAR, i, 1, 0, 0, 0);     /* the fields (see the top) */
+    play(0.05, 0);
+    keep_trip();
     play(14, 0);
     left = db(play(1, 0));
     if (left > -60) {
