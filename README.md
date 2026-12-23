@@ -633,7 +633,7 @@ scenario on each push (`.github/workflows/vibe-build.yml`).
 
 Newest first. The FM-1 edition's own history is in [fm1/README.md](fm1/README.md).
 
-**What is new in 1.9.4** (23 December 2026): the FM-1 edition 1.7.1 (see [fm1/README.md](fm1/README.md), "New in
+**What is new in 1.9.4** (22 December 2026): the FM-1 edition 1.7.1 (see [fm1/README.md](fm1/README.md), "New in
 1.7.1"), which is 1.7 with seven repairs: loops kept with SAVE that did not come back at power-on, a painted field that
 PLAY could not stop, and what its own random players found. The VIBE's files are 1.9.3's.
 
