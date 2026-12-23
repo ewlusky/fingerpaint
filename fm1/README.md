@@ -14,7 +14,7 @@ is given ("New in 1.7"). 1.7.1 is 1.7 with seven repairs ("New in 1.7.1").
 
 ![FINGERPAINT on the FM-1's screen: two parts loop, two fingers play a third, an effect is held](docs/screen.png)
 
-**Status: 1.7.1 is 1.7 with seven repairs** ("New in 1.7.1"; 23 December 2026). It ran on a real FM-1 that day with
+**Status: 1.7.1 is 1.7 with seven repairs** ("New in 1.7.1"; 22 December 2026, in the evening). It ran on a real FM-1 that evening with
 its sound at zero, after 1.7 on the same FM-1 for the fault: 1.7 kept a loop of two bars and one of one bar (640 bytes
 in the flash) and after a restart brought back neither; 1.7.1, installed over it, brought back both from those same
 bytes, and they played, one round every 4.0 s and the other every 2.0 s. The shorter loop's layer came off and came
