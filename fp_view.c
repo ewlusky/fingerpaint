@@ -32,7 +32,7 @@ void view_init(float sample_rate)
 {
   SR = sample_rate;
   for (int s = 0; s < FP_SOUNDS; s++) for (int c = 0; c < CAT_COUNT; c++) if (CAT_ORDER[c] == fp_sound_cat(s) && cat_n[c] < 8) cat_list[c][cat_n[c]++] = s;
-  vibe_stage(stage_px, STW, STH, BG, 0);             /* the stage: where a host shows one (never needed to play) */
+  vibe_stage(stage_px, STW, STH, BG, VIBE_STAGE_REPLACES);           /* the stage: where a host shows one (never needed to play) */
 }
 
 /* ================================================================ helpers ======================================== */
@@ -636,7 +636,7 @@ static void draw_setup(void)
   b[0] = 0; cat(b, "room for ", 96); cat(b, vg_itoa(fr, t), 96); cat(b, " more moves · ", 96);
   cat(b, vg_itoa(fp_st.voices, t), 96); cat(b, " of ", 96); cat(b, vg_itoa(FP_VOICES, t), 96); cat(b, " voices sound", 96);
   vg_text("LOOPS", 22, 158, VG_BOLD, DIM, VG_LEFT); vg_text(b, 84, 158, VG_SMALL, DIM, VG_LEFT);
-  vg_text("FINGERPAINT 1.9.3 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
+  vg_text("FINGERPAINT 1.9.5 · MIT · built with the VIBE FM SDK", 458, 178, VG_SMALL, 0x5A5880, VG_RIGHT);
 }
 
 /* the FM-1 (VIBE FM Link): a 240 x 240 picture of the four parts for its screen */
